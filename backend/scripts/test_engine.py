@@ -32,6 +32,9 @@ IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
 # tersimpan di backend/engine/models dan import `manga_translator` berhasil.
 sys.path.insert(0, str(ENGINE_DIR))
 
+# Download model HuggingFace lewat HTTPS biasa (protokol Xet sering diblokir proxy/firewall).
+os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
+
 
 @dataclass
 class RegionResult:
@@ -63,7 +66,14 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--target-lang", default="IND", help="Kode bahasa target engine (default: IND)")
     p.add_argument("--detector", default=None, help="Override detector (default engine: default)")
     p.add_argument("--ocr", default=None, help="Override OCR (mis. 48px, mocr)")
+    p.add_argument("--ocr-prob", type=float, default=None, help="Ambang minimum probabilitas OCR (mis. 0.1)")
     p.add_argument("--inpainter", default=None, help="Override inpainter (mis. lama_large, none)")
+    p.add_argument(
+        "--direction",
+        default="horizontal",
+        choices=["auto", "horizontal", "vertical"],
+        help="Arah teks hasil render (default: horizontal, cocok untuk Bahasa Indonesia)",
+    )
     p.add_argument("--use-gpu", action="store_true", help="Pakai GPU (CUDA/MPS) kalau tersedia")
     p.add_argument("-v", "--verbose", action="store_true", help="Simpan gambar debug engine")
     return p.parse_args()
@@ -74,11 +84,16 @@ def build_config(args: argparse.Namespace) -> Any:
 
     cfg: dict[str, Any] = {
         "translator": {"translator": args.translator, "target_lang": args.target_lang},
+        "render": {"direction": args.direction},
     }
     if args.detector:
         cfg["detector"] = {"detector": args.detector}
-    if args.ocr:
-        cfg["ocr"] = {"ocr": args.ocr}
+    if args.ocr or args.ocr_prob is not None:
+        cfg["ocr"] = {}
+        if args.ocr:
+            cfg["ocr"]["ocr"] = args.ocr
+        if args.ocr_prob is not None:
+            cfg["ocr"]["prob"] = args.ocr_prob
     if args.inpainter:
         cfg["inpainter"] = {"inpainter": args.inpainter}
     return Config(**cfg)
@@ -88,11 +103,13 @@ def build_engine_params(args: argparse.Namespace) -> dict[str, Any]:
     """Ambil default parameter resmi engine lewat parser CLI-nya, lalu timpa seperlunya."""
     from manga_translator.args import parser as engine_parser
 
-    argv = ["local", "-i", str(args.input)]
+    # Opsi global engine (-v, --use-gpu) harus berada sebelum subcommand `local`.
+    argv: list[str] = []
     if args.use_gpu:
         argv.append("--use-gpu")
     if args.verbose:
         argv.append("-v")
+    argv += ["local", "-i", str(args.input)]
     return vars(engine_parser.parse_args(argv))
 
 
