@@ -17,8 +17,18 @@ Rencana lengkap ada di `PLAN.md`. Kerjakan per fase, dan jangan lanjut ke fase b
 ## Perintah umum
 ```bash
 cd backend && source .venv/bin/activate
-python scripts/test_engine.py            # uji engine (Fase 0)
+pip install -r engine/requirements.txt -r requirements.txt
+python -m pytest                                   # tes unit
+python scripts/test_engine.py                      # uji engine dengan translator bawaan (Fase 0)
+python scripts/translate_llm.py --source-lang ja   # terjemahan LLM (Fase 1)
+python scripts/glossary.py add "Judul" "先輩" "Senpai"
 ```
+
+## Struktur pipeline
+- `app/pipeline/llm_translator.py`: translator LLM (Claude / OpenAI-compatible), satu request per halaman, validasi JSON + retry.
+- `app/pipeline/prompt.py`: system prompt (gaya, honorifik, SFX) dan prompt per halaman (glosarium).
+- `app/pipeline/engine.py`: subclass engine yang mengganti tahap terjemahan dengan LLM.
+- `app/services/glossary.py` + `app/models.py`: glosarium per judul di SQLite.
 
 ## Catatan
 - Pemakaian pribadi saja: jangan publikasikan hasil terjemahan (hak cipta).

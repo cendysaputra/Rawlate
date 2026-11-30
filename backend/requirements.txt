@@ -1,0 +1,11 @@
+# Dependency backend (di luar engine). Engine: pip install -r engine/requirements.txt
+anthropic>=2.14,<3
+openai>=3.28,<4
+pydantic>=2.14,<3
+pydantic-settings>=2.16,<3
+sqlmodel>=0.0.50
+python-dotenv>=1.2
+
+# Dev
+pytest>=9.2
+pytest-asyncio>=1.0
