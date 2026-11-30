@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Secrets
+.env
+*.env.local
+
+# Storage (sampel, hasil, cache) — jangan commit
+backend/storage/*
+!backend/storage/.gitkeep
+!backend/storage/samples/
+backend/storage/samples/*
+!backend/storage/samples/.gitkeep
+
+# Node / Expo
+node_modules/
+.expo/
