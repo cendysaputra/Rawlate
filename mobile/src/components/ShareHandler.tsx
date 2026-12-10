@@ -50,7 +50,7 @@ export function ShareHandler() {
       router.navigate('/upload');
       clearSharedPayloads();
     } else if (link) {
-      router.navigate({ pathname: '/browser', params: { url: link } });
+      router.navigate({ pathname: '/', params: { url: link } });
       clearSharedPayloads();
     }
   }, [resolvedSharedPayloads, isResolving, clearSharedPayloads]);

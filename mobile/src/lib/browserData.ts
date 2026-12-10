@@ -1,0 +1,71 @@
+import { useCallback, useEffect, useState } from 'react';
+
+import { loadJson, saveJson } from './jsonStore';
+
+export interface SiteEntry {
+  url: string;
+  title: string;
+  /** ms sejak epoch */
+  at: number;
+}
+
+const HISTORY_MAX = 100;
+
+/** Situs populer sebagai pintasan awal (hanya tautan; app tidak terafiliasi dengan situs ini). */
+export const QUICK_SITES: { title: string; url: string }[] = [
+  { title: 'Webtoon', url: 'https://www.webtoons.com' },
+  { title: 'Naver Comic', url: 'https://comic.naver.com' },
+  { title: 'Kakao Page', url: 'https://page.kakao.com' },
+  { title: 'Pixiv Comic', url: 'https://comic.pixiv.net' },
+  { title: 'Shonen Jump+', url: 'https://shonenjumpplus.com' },
+  { title: 'Bilibili Comics', url: 'https://manga.bilibili.com' },
+];
+
+export function hostOf(url: string): string {
+  try {
+    return new URL(url).host.replace(/^www\./, '');
+  } catch {
+    return url;
+  }
+}
+
+/** Riwayat + bookmark, tersimpan di perangkat. */
+export function useBrowserData() {
+  const [history, setHistory] = useState<SiteEntry[]>([]);
+  const [bookmarks, setBookmarks] = useState<SiteEntry[]>([]);
+
+  useEffect(() => {
+    void loadJson<SiteEntry[]>('history', []).then(setHistory);
+    void loadJson<SiteEntry[]>('bookmarks', []).then(setBookmarks);
+  }, []);
+
+  const addHistory = useCallback((url: string, title: string) => {
+    if (!/^https?:/i.test(url)) return;
+    setHistory((prev) => {
+      const next = [{ url, title: title || hostOf(url), at: Date.now() }, ...prev.filter((h) => h.url !== url)].slice(
+        0,
+        HISTORY_MAX,
+      );
+      void saveJson('history', next);
+      return next;
+    });
+  }, []);
+
+  const clearHistory = useCallback(() => {
+    setHistory([]);
+    void saveJson('history', []);
+  }, []);
+
+  const toggleBookmark = useCallback((url: string, title: string) => {
+    setBookmarks((prev) => {
+      const exists = prev.some((b) => b.url === url);
+      const next = exists ? prev.filter((b) => b.url !== url) : [{ url, title: title || hostOf(url), at: Date.now() }, ...prev];
+      void saveJson('bookmarks', next);
+      return next;
+    });
+  }, []);
+
+  const isBookmarked = useCallback((url: string) => bookmarks.some((b) => b.url === url), [bookmarks]);
+
+  return { history, bookmarks, addHistory, clearHistory, toggleBookmark, isBookmarked };
+}

@@ -22,15 +22,15 @@ export default function TabsLayout() {
     >
       <Tabs.Screen
         name="index"
+        options={{ title: 'Browser', headerShown: false, tabBarIcon: ({ color }) => <Icon glyph="◎" color={color} /> }}
+      />
+      <Tabs.Screen
+        name="library"
         options={{ title: 'Pustaka', tabBarIcon: ({ color }) => <Icon glyph="▤" color={color} /> }}
       />
       <Tabs.Screen
         name="upload"
         options={{ title: 'Unggah', tabBarIcon: ({ color }) => <Icon glyph="⇪" color={color} /> }}
-      />
-      <Tabs.Screen
-        name="browser"
-        options={{ title: 'Browser', headerShown: false, tabBarIcon: ({ color }) => <Icon glyph="◎" color={color} /> }}
       />
       <Tabs.Screen
         name="settings"

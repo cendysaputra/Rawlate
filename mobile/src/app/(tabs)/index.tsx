@@ -1,174 +1,538 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
-import { Image } from 'expo-image';
-import { router, useFocusEffect } from 'expo-router';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Directory, File, Paths } from 'expo-file-system';
+import { router, useLocalSearchParams } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { Badge, Body, Button, Card, Chips, ErrorText, ProgressBar, Screen, statusColor, useColors } from '@/components/ui';
-import { api, authHeaders, originalImageUrl, pageImageUrl, STATUS_LABELS } from '@/lib/api';
-import { usePolling } from '@/lib/hooks';
-import { listOffline, type OfflineMeta } from '@/lib/offline';
+import { BrowserHome } from '@/components/BrowserHome';
+import { Body, Button, ErrorText, ProgressBar, Toggle, useColors } from '@/components/ui';
+import { WebViewCompat, type WebView, type WebViewMessageEvent, type WebViewNavigation } from '@/components/WebViewCompat';
+import { api, authHeaders, createJob, pageImageUrl } from '@/lib/api';
+import { useBrowserData } from '@/lib/browserData';
+import {
+  extFromMime,
+  looksLikeSlicedWebtoon,
+  runFetch,
+  runReplace,
+  runRestore,
+  runScan,
+  type PageMessage,
+  type ScannedImage,
+} from '@/lib/browserScript';
 import { isConfigured, useSettings } from '@/lib/settings';
-import type { Job } from '@/lib/types';
+import type { Job, UploadFile } from '@/lib/types';
 
-type Filter = 'all' | 'active' | 'done' | 'offline';
+type Scan = { images: ScannedImage[]; pageUrl: string; title: string; userAgent: string };
 
+type Phase =
+  | { kind: 'idle' }
+  | { kind: 'scanning'; auto: boolean }
+  | { kind: 'found'; scan: Scan }
+  | { kind: 'downloading'; done: number; total: number }
+  | { kind: 'uploading'; progress: number }
+  | { kind: 'translating'; job: Job; replaced: number }
+  | { kind: 'done'; job: Job; showing: boolean };
+
+/** Minimal gambar besar di halaman supaya dianggap halaman chapter (mode otomatis). */
+const AUTO_MIN_IMAGES = 2;
 const ACTIVE = new Set(['queued', 'processing']);
 
-export default function LibraryScreen() {
-  const c = useColors();
-  const { settings, loaded } = useSettings();
-  const configured = isConfigured(settings);
-  const [filter, setFilter] = useState<Filter>('all');
-  const [offline, setOffline] = useState<OfflineMeta[]>([]);
+function normalizeUrl(input: string): string {
+  const t = input.trim();
+  if (/^https?:\/\//i.test(t)) return t;
+  if (/^[\w-]+(\.[\w-]+)+(:\d+)?(\/|$)/.test(t)) return `https://${t}`;
+  return `https://www.google.com/search?q=${encodeURIComponent(t)}`;
+}
 
-  const { data, error, loading, refresh } = usePolling(() => api.library(settings), {
-    enabled: loaded && configured,
-    key: `${settings.serverUrl}|${settings.apiKey}`,
-    intervalMs: 3000,
-    shouldPoll: (jobs) => !jobs || jobs.some((j) => ACTIVE.has(j.status)),
-  });
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-  const loadOffline = useCallback(() => {
-    listOffline().then(setOffline).catch(() => setOffline([]));
-  }, []);
-
-  useFocusEffect(
-    useCallback(() => {
-      loadOffline();
-      if (configured) void refresh();
-    }, [configured, loadOffline, refresh]),
-  );
-  useEffect(loadOffline, [loadOffline]);
-
-  const offlineIds = useMemo(() => new Set(offline.map((o) => o.job.id)), [offline]);
-
-  const items: Job[] = useMemo(() => {
-    if (filter === 'offline') return offline.map((o) => o.job);
-    const jobs = data ?? (error ? offline.map((o) => o.job) : []);
-    if (filter === 'active') return jobs.filter((j) => ACTIVE.has(j.status));
-    if (filter === 'done') return jobs.filter((j) => j.status === 'done');
-    return jobs;
-  }, [data, error, filter, offline]);
-
-  if (loaded && !configured) {
+export default function BrowserScreen() {
+  if (Platform.OS === 'web') {
     return (
-      <Screen style={{ padding: 16, gap: 16 }}>
-        <Card>
-          <Body>Belum terhubung ke server. Isi alamat backend (mis. http://192.168.1.10:8000) dan API key dulu.</Body>
-          <Button title="Buka Pengaturan" onPress={() => router.navigate('/settings')} />
-        </Card>
-      </Screen>
+      <View style={{ flex: 1, padding: 16, justifyContent: 'center', gap: 12 }}>
+        <Body muted>Browser in-app hanya tersedia di aplikasi Android/iOS.</Body>
+        <Button title="Buka Pustaka" onPress={() => router.navigate('/library')} />
+      </View>
     );
   }
+  return <NativeBrowser />;
+}
 
-  const open = (job: Job) => {
-    const isOffline = offlineIds.has(job.id);
-    if (job.status === 'done' || (error && isOffline) || filter === 'offline') {
-      router.push({ pathname: '/reader/[id]', params: { id: job.id } });
-    } else {
-      router.push({ pathname: '/job/[id]', params: { id: job.id } });
+function NativeBrowser() {
+  const c = useColors();
+  const insets = useSafeAreaInsets();
+  const params = useLocalSearchParams<{ url?: string }>();
+  const { settings, update } = useSettings();
+  const data = useBrowserData();
+  const webRef = useRef<WebView>(null);
+  const [url, setUrl] = useState<string | null>(params.url ? normalizeUrl(params.url) : null);
+  const [address, setAddress] = useState(url ?? '');
+  const [nav, setNav] = useState<WebViewNavigation | null>(null);
+  const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
+  const [stitch, setStitch] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const pendingFetch = useRef(new Map<number, (r: { dataUrl?: string; error?: string }) => void>());
+  /** Naik setiap pindah halaman / batal: proses lama berhenti sendiri. */
+  const run = useRef(0);
+  const phaseRef = useRef(phase);
+  phaseRef.current = phase;
+  const navRef = useRef(nav);
+  navRef.current = nav;
+  const lastAutoUrl = useRef<string | null>(null);
+  const configured = isConfigured(settings);
+
+  const inject = (js: string) => webRef.current?.injectJavaScript(js);
+
+  const cancel = () => {
+    run.current += 1;
+    setPhase({ kind: 'idle' });
+    setError(null);
+  };
+
+  const open = (input: string) => {
+    const u = normalizeUrl(input);
+    cancel();
+    lastAutoUrl.current = null;
+    setUrl(u);
+    setAddress(u);
+  };
+
+  useEffect(() => {
+    if (params.url) open(params.url);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [params.url]);
+
+  const goHome = () => {
+    cancel();
+    setUrl(null);
+    setAddress('');
+    setNav(null);
+  };
+
+  // ---------- ambil gambar dari halaman ----------
+
+  const fetchInPage = (i: number) =>
+    new Promise<{ dataUrl?: string; error?: string }>((resolve) => {
+      pendingFetch.current.set(i, resolve);
+      inject(runFetch(i));
+      setTimeout(() => {
+        if (pendingFetch.current.delete(i)) resolve({ error: 'timeout' });
+      }, 30000);
+    });
+
+  /** Unduh native dengan Referer halaman (lolos proteksi hotlink); kalau ditolak, ambil lewat halaman. */
+  const saveImage = async (img: ScannedImage, dir: Directory, scan: Scan): Promise<UploadFile> => {
+    const base = String(img.i + 1).padStart(4, '0');
+    if (/^https?:/i.test(img.src)) {
+      try {
+        const target = new File(dir, `${base}.${extFromMime(undefined, img.src)}`);
+        const file = await File.downloadFileAsync(img.src, target, {
+          headers: { Referer: scan.pageUrl, 'User-Agent': scan.userAgent, Accept: 'image/avif,image/webp,image/*,*/*;q=0.8' },
+          idempotent: true,
+        });
+        const type = file.type || 'image/jpeg';
+        if (type.startsWith('image/')) return { uri: file.uri, name: target.name, type };
+        file.delete();
+      } catch {
+        // lanjut ke cara kedua
+      }
+    }
+    const res = await fetchInPage(img.i);
+    if (!res.dataUrl) throw new Error(`Gambar ${img.i + 1} gagal diambil (${res.error ?? 'tidak diketahui'})`);
+    const [meta, b64] = res.dataUrl.split(',', 2);
+    const mime = meta.match(/data:([^;]+)/)?.[1] ?? 'image/png';
+    const target = new File(dir, `${base}.${extFromMime(mime, '')}`);
+    target.write(b64, { encoding: 'base64' });
+    return { uri: target.uri, name: target.name, type: mime };
+  };
+
+  // ---------- ganti gambar di halaman ----------
+
+  const injectResult = async (job: Job, pageIndex: number, version: string | null, mode: 'swap' | 'insert', k: number, total: number) => {
+    const dir = new Directory(Paths.cache, 'browser-result');
+    if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
+    const file = await File.downloadFileAsync(
+      pageImageUrl(settings, job.id, pageIndex, version),
+      new File(dir, `${job.id}-${pageIndex}.png`),
+      { headers: authHeaders(settings), idempotent: true },
+    );
+    const b64 = await file.base64();
+    file.delete();
+    inject(runReplace(mode, k, `data:image/png;base64,${b64}`, total));
+  };
+
+  /**
+   * Pantau job dan ganti gambar bertahap.
+   * swap  : jumlah halaman = jumlah gambar di situs → tiap gambar diganti begitu halamannya selesai.
+   * insert: halaman disambung ulang (webtoon) → hasil disisipkan setelah semua selesai, gambar asli disembunyikan.
+   */
+  const monitor = async (initial: Job, scannedCount: number, token: number) => {
+    let job = initial;
+    const replaced = new Set<number>();
+    for (;;) {
+      if (token !== run.current) return;
+      const pages = job.pages ?? [];
+      const stitched = pages.some((p) => p.name.startsWith('strip-'));
+      const mode: 'swap' | 'insert' = !stitched && pages.length === scannedCount ? 'swap' : 'insert';
+      const finished = !ACTIVE.has(job.status) && !pages.some((p) => p.rerender_pending);
+      try {
+        if (mode === 'swap') {
+          for (let k = 0; k < pages.length; k++) {
+            const p = pages[k];
+            if (p.status !== 'done' || replaced.has(p.index)) continue;
+            await injectResult(job, p.index, p.version, 'swap', k, pages.length);
+            if (token !== run.current) return;
+            replaced.add(p.index);
+          }
+        } else if (finished) {
+          for (let k = 0; k < pages.length; k++) {
+            if (pages[k].status !== 'done') continue;
+            await injectResult(job, pages[k].index, pages[k].version, 'insert', k, pages.length);
+            if (token !== run.current) return;
+            replaced.add(pages[k].index);
+          }
+        }
+      } catch (e) {
+        setError(`Gagal menampilkan hasil: ${(e as Error).message}`);
+      }
+      if (finished) {
+        setPhase({ kind: 'done', job, showing: replaced.size > 0 });
+        return;
+      }
+      setPhase({ kind: 'translating', job, replaced: replaced.size });
+      await sleep(2500);
+      try {
+        job = await api.job(settings, job.id);
+      } catch (e) {
+        setError((e as Error).message);
+        await sleep(4000);
+      }
     }
   };
 
+  /** Pakai ulang chapter yang sudah pernah diterjemahkan (URL sama), atau unduh + unggah. */
+  const translate = async (scan: Scan, useStitch: boolean) => {
+    const token = run.current;
+    setError(null);
+    try {
+      const existing = (await api.jobsBySourceUrl(settings, scan.pageUrl)).find((j) => j.status !== 'failed');
+      if (existing) {
+        await monitor(await api.job(settings, existing.id), scan.images.length, token);
+        return;
+      }
+      const dir = new Directory(Paths.cache, 'browser', String(Date.now()));
+      dir.create({ intermediates: true });
+      try {
+        const files: UploadFile[] = [];
+        for (const img of scan.images) {
+          if (token !== run.current) return;
+          setPhase({ kind: 'downloading', done: files.length, total: scan.images.length });
+          files.push(await saveImage(img, dir, scan));
+        }
+        setPhase({ kind: 'uploading', progress: 0 });
+        const job = await createJob(
+          settings,
+          {
+            files,
+            source_lang: settings.sourceLang,
+            honorifics: settings.honorifics,
+            translate_sfx: settings.translateSfx,
+            font: settings.font || undefined,
+            model: settings.model || undefined,
+            name: scan.title.slice(0, 120) || undefined,
+            source: 'browser',
+            source_url: scan.pageUrl,
+            stitch: useStitch,
+          },
+          (p) => {
+            if (token === run.current) setPhase({ kind: 'uploading', progress: p });
+          },
+        );
+        await monitor(job, scan.images.length, token);
+      } finally {
+        if (dir.exists) dir.delete();
+      }
+    } catch (e) {
+      if (token !== run.current) return;
+      setError((e as Error).message);
+      setPhase({ kind: 'idle' });
+    }
+  };
+
+  const startScan = (auto: boolean) => {
+    setError(null);
+    setPhase({ kind: 'scanning', auto });
+    inject(runScan());
+  };
+
+  const onMessage = (event: WebViewMessageEvent) => {
+    let msg: PageMessage;
+    try {
+      msg = JSON.parse(event.nativeEvent.data) as PageMessage;
+    } catch {
+      return;
+    }
+    if (msg.type === 'fetched') {
+      const resolve = pendingFetch.current.get(msg.i);
+      pendingFetch.current.delete(msg.i);
+      resolve?.(msg);
+      return;
+    }
+    if (msg.type === 'error') {
+      setError(msg.message);
+      setPhase({ kind: 'idle' });
+      return;
+    }
+    if (msg.type !== 'scan') return;
+    const current = phaseRef.current;
+    if (current.kind !== 'scanning') return; // hasil scan lama setelah pindah halaman
+    const scan: Scan = { images: msg.images, pageUrl: msg.pageUrl, title: msg.title, userAgent: msg.userAgent };
+    if (msg.images.length < (current.auto ? AUTO_MIN_IMAGES : 1)) {
+      if (!current.auto) setError('Tidak ada gambar chapter yang ditemukan di halaman ini.');
+      setPhase({ kind: 'idle' });
+      return;
+    }
+    const webtoon = looksLikeSlicedWebtoon(msg.images);
+    setStitch(webtoon);
+    if (current.auto) {
+      setPhase({ kind: 'downloading', done: 0, total: msg.images.length });
+      void translate(scan, webtoon);
+    } else {
+      setPhase({ kind: 'found', scan });
+    }
+  };
+
+  const onNavigation = (n: WebViewNavigation) => {
+    const prev = navRef.current;
+    if (n.loading && prev && n.url !== prev.url) {
+      run.current += 1; // halaman berganti: hentikan proses lama
+      setPhase({ kind: 'idle' });
+    }
+    setNav(n);
+    if (!n.loading) {
+      setAddress(n.url);
+      data.addHistory(n.url, n.title);
+    }
+  };
+
+  // Mode otomatis: setelah halaman selesai dimuat, coba deteksi chapter.
+  useEffect(() => {
+    if (!nav || nav.loading || !settings.autoTranslate || !configured) return;
+    if (lastAutoUrl.current === nav.url || phaseRef.current.kind !== 'idle') return;
+    lastAutoUrl.current = nav.url;
+    const t = setTimeout(() => startScan(true), 1500);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nav?.url, nav?.loading, settings.autoTranslate, configured]);
+
+  const bookmarked = !!nav && data.isBookmarked(nav.url);
+
   return (
-    <Screen>
-      <View style={styles.filters}>
-        <Chips<Filter>
-          value={filter}
-          onChange={setFilter}
-          options={[
-            { value: 'all', label: 'Semua' },
-            { value: 'active', label: 'Diproses' },
-            { value: 'done', label: 'Selesai' },
-            { value: 'offline', label: `Offline (${offline.length})` },
-          ]}
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: c.bg }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      {url === null ? (
+        <BrowserHome
+          history={data.history}
+          bookmarks={data.bookmarks}
+          onOpen={open}
+          onClearHistory={data.clearHistory}
+          topInset={insets.top}
         />
-        {error && filter !== 'offline' ? <ErrorText>{error}</ErrorText> : null}
-      </View>
-      <FlatList
-        data={items}
-        keyExtractor={(j) => j.id}
-        contentContainerStyle={{ padding: 16, paddingTop: 4, gap: 12 }}
-        refreshControl={
-          <RefreshControl
-            refreshing={loading && !!data}
-            onRefresh={() => {
-              loadOffline();
-              void refresh();
+      ) : (
+        <>
+          <View style={[styles.bar, { paddingTop: insets.top + 6, backgroundColor: c.card, borderColor: c.border }]}>
+            <TextInput
+              value={address}
+              onChangeText={setAddress}
+              onSubmitEditing={() => open(address)}
+              selectTextOnFocus
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="url"
+              returnKeyType="go"
+              placeholder="Cari atau masukkan URL"
+              placeholderTextColor={c.muted}
+              style={[styles.address, { color: c.text, backgroundColor: c.bg, borderColor: c.border }]}
+            />
+            <Pressable onPress={() => webRef.current?.reload()} style={styles.iconBtn} accessibilityLabel="Muat ulang">
+              <Text style={{ color: c.text, fontSize: 18 }}>↻</Text>
+            </Pressable>
+          </View>
+          <WebViewCompat
+            ref={webRef}
+            source={{ uri: url }}
+            style={{ flex: 1 }}
+            onMessage={onMessage}
+            onNavigationStateChange={onNavigation}
+            setSupportMultipleWindows={false}
+            allowsBackForwardNavigationGestures
+            sharedCookiesEnabled
+            thirdPartyCookiesEnabled
+            javaScriptEnabled
+            domStorageEnabled
+            mediaPlaybackRequiresUserAction
+            pullToRefreshEnabled
+          />
+          <StatusPanel
+            phase={phase}
+            error={error}
+            configured={configured}
+            stitch={stitch}
+            setStitch={setStitch}
+            onScan={() => startScan(false)}
+            onTranslate={(scan) => void translate(scan, stitch)}
+            onCancel={cancel}
+            onRestore={(job) => {
+              inject(runRestore());
+              setPhase({ kind: 'done', job, showing: false });
             }}
-            tintColor={c.accent}
+            onShow={(job) => {
+              const token = ++run.current;
+              void monitor(job, job.total_pages, token);
+            }}
           />
-        }
-        ListEmptyComponent={
-          <Body muted>
-            {filter === 'offline'
-              ? 'Belum ada chapter yang disimpan offline.'
-              : loading
-                ? 'Memuat…'
-                : 'Belum ada chapter. Unggah halaman di tab Unggah, atau buka situs di tab Browser.'}
-          </Body>
-        }
-        renderItem={({ item }) => (
-          <JobRow
-            job={item}
-            offline={offlineIds.has(item.id)}
-            cover={
-              item.status === 'done' ? pageImageUrl(settings, item.id, 1) : originalImageUrl(settings, item.id, 1)
-            }
-            headers={authHeaders(settings)}
-            onPress={() => open(item)}
-            onLongPress={() => router.push({ pathname: '/job/[id]', params: { id: item.id } })}
-          />
-        )}
-      />
-    </Screen>
+        </>
+      )}
+
+      <View style={[styles.toolbar, { paddingBottom: insets.bottom ? 4 : 8, backgroundColor: c.card, borderColor: c.border }]}>
+        <ToolButton label="‹" disabled={!nav?.canGoBack || url === null} onPress={() => webRef.current?.goBack()} />
+        <ToolButton label="›" disabled={!nav?.canGoForward || url === null} onPress={() => webRef.current?.goForward()} />
+        <ToolButton label="⌂" onPress={goHome} />
+        <ToolButton
+          label={bookmarked ? '★' : '☆'}
+          disabled={!nav || url === null}
+          onPress={() => nav && data.toggleBookmark(nav.url, nav.title)}
+        />
+        <Pressable
+          onPress={() => update({ autoTranslate: !settings.autoTranslate })}
+          style={[styles.autoPill, { backgroundColor: settings.autoTranslate ? c.accent : c.chip }]}
+          accessibilityLabel="Terjemah otomatis"
+        >
+          <Text style={{ color: settings.autoTranslate ? c.accentText : c.text, fontWeight: '700', fontSize: 12 }}>
+            {settings.autoTranslate ? 'ID otomatis' : 'ID manual'}
+          </Text>
+        </Pressable>
+      </View>
+    </KeyboardAvoidingView>
   );
 }
 
-function JobRow({
-  job,
-  cover,
-  headers,
-  offline,
-  onPress,
-  onLongPress,
-}: {
-  job: Job;
-  cover: string;
-  headers: Record<string, string>;
-  offline: boolean;
-  onPress: () => void;
-  onLongPress: () => void;
-}) {
+function ToolButton({ label, onPress, disabled }: { label: string; onPress: () => void; disabled?: boolean }) {
   const c = useColors();
   return (
-    <Pressable onPress={onPress} onLongPress={onLongPress} accessibilityRole="button">
-      <Card style={{ flexDirection: 'row', gap: 12, padding: 10 }}>
-        <Image source={{ uri: cover, headers }} style={[styles.cover, { backgroundColor: c.chip }]} contentFit="cover" />
-        <View style={{ flex: 1, gap: 6 }}>
-          <Text style={{ color: c.text, fontSize: 16, fontWeight: '700' }} numberOfLines={2}>
-            {job.name}
-          </Text>
-          {job.title ? (
-            <Text style={{ color: c.muted }} numberOfLines={1}>
-              {job.title}
-            </Text>
-          ) : null}
-          <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
-            <Badge text={STATUS_LABELS[job.status] ?? job.status} color={statusColor(c, job.status)} />
-            <Badge text={`${job.done_pages}/${job.total_pages} hlm`} />
-            {job.failed_pages ? <Badge text={`${job.failed_pages} gagal`} color={c.danger} /> : null}
-            {offline ? <Badge text="offline" color={c.ok} /> : null}
-            {job.source !== 'upload' ? <Badge text={job.source} /> : null}
-          </View>
-          {ACTIVE.has(job.status) ? <ProgressBar value={job.progress} /> : null}
-        </View>
-      </Card>
+    <Pressable onPress={onPress} disabled={disabled} style={styles.iconBtn} hitSlop={6}>
+      <Text style={{ color: disabled ? c.border : c.text, fontSize: 24 }}>{label}</Text>
     </Pressable>
   );
 }
 
+function StatusPanel({
+  phase,
+  error,
+  configured,
+  stitch,
+  setStitch,
+  onScan,
+  onTranslate,
+  onCancel,
+  onRestore,
+  onShow,
+}: {
+  phase: Phase;
+  error: string | null;
+  configured: boolean;
+  stitch: boolean;
+  setStitch: (v: boolean) => void;
+  onScan: () => void;
+  onTranslate: (scan: Scan) => void;
+  onCancel: () => void;
+  onRestore: (job: Job) => void;
+  onShow: (job: Job) => void;
+}) {
+  const c = useColors();
+  let body: ReactNode = null;
+  if (!configured) {
+    body = <Button title="Atur server dulu" kind="secondary" small onPress={() => router.navigate('/settings')} />;
+  } else if (phase.kind === 'idle') {
+    body = <Button title="Terjemahkan halaman ini" small onPress={onScan} />;
+  } else if (phase.kind === 'scanning') {
+    body = <Body muted>Mencari gambar chapter…</Body>;
+  } else if (phase.kind === 'found') {
+    body = (
+      <>
+        <Body>{phase.scan.images.length} gambar ditemukan.</Body>
+        <Toggle label="Webtoon terpotong: sambung dulu" value={stitch} onChange={setStitch} />
+        <View style={styles.row}>
+          <Button title="Batal" kind="secondary" small onPress={onCancel} style={{ flex: 1 }} />
+          <Button title="Terjemahkan" small onPress={() => onTranslate(phase.scan)} style={{ flex: 2 }} />
+        </View>
+      </>
+    );
+  } else if (phase.kind === 'downloading') {
+    body = (
+      <>
+        <Body muted>
+          Mengambil gambar {Math.min(phase.done + 1, phase.total)}/{phase.total}…
+        </Body>
+        <ProgressBar value={phase.done / phase.total} />
+      </>
+    );
+  } else if (phase.kind === 'uploading') {
+    body = (
+      <>
+        <Body muted>Mengirim ke server… {Math.round(phase.progress * 100)}%</Body>
+        <ProgressBar value={phase.progress} />
+      </>
+    );
+  } else if (phase.kind === 'translating') {
+    const j = phase.job;
+    body = (
+      <>
+        <Body muted>
+          Menerjemahkan {j.done_pages + j.failed_pages}/{j.total_pages}
+          {phase.replaced ? ` · ${phase.replaced} sudah tampil` : ''}…
+        </Body>
+        <ProgressBar value={j.progress} />
+      </>
+    );
+  } else {
+    const j = phase.job;
+    body = (
+      <View style={styles.row}>
+        {phase.showing ? (
+          <Button title="Lihat asli" kind="secondary" small onPress={() => onRestore(j)} style={{ flex: 1 }} />
+        ) : (
+          <Button title="Tampilkan terjemahan" small onPress={() => onShow(j)} style={{ flex: 1 }} />
+        )}
+        <Button
+          title="Buka di reader"
+          kind="secondary"
+          small
+          onPress={() => router.push({ pathname: '/reader/[id]', params: { id: j.id } })}
+          style={{ flex: 1 }}
+        />
+      </View>
+    );
+  }
+  return (
+    <View style={[styles.panel, { backgroundColor: c.card, borderColor: c.border }]}>
+      <ErrorText>{error}</ErrorText>
+      {body}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
-  filters: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 8, gap: 8 },
-  cover: { width: 64, height: 90, borderRadius: 6 },
+  bar: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingBottom: 8, borderBottomWidth: StyleSheet.hairlineWidth },
+  address: { flex: 1, borderWidth: 1, borderRadius: 18, paddingHorizontal: 14, paddingVertical: 7, fontSize: 14 },
+  iconBtn: { minWidth: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
+  panel: { paddingHorizontal: 10, paddingVertical: 8, gap: 6, borderTopWidth: StyleSheet.hairlineWidth },
+  toolbar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-around',
+    paddingTop: 4,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  autoPill: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 14 },
+  row: { flexDirection: 'row', gap: 8 },
 });

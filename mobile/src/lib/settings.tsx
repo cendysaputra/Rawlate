@@ -13,6 +13,8 @@ export interface Settings {
   model: string;
   font: string;
   readerMode: ReaderMode;
+  /** Browser: terjemahkan otomatis halaman chapter yang dibuka. */
+  autoTranslate: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -24,6 +26,7 @@ export const DEFAULT_SETTINGS: Settings = {
   model: '',
   font: '',
   readerMode: 'vertical',
+  autoTranslate: true,
 };
 
 const STORAGE_KEY = 'panelingo.settings';

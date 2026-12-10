@@ -73,6 +73,8 @@ function json(body: unknown): RequestInit {
 export const api = {
   health: (c: Conn) => request<Health>(c, '/health', {}, 8000),
   library: (c: Conn) => request<{ items: Job[] }>(c, '/library?limit=200').then((r) => r.items),
+  jobsBySourceUrl: (c: Conn, sourceUrl: string) =>
+    request<{ items: Job[] }>(c, `/library?limit=5&source_url=${encodeURIComponent(sourceUrl)}`).then((r) => r.items),
   job: (c: Conn, id: string) => request<Job>(c, `/jobs/${id}`),
   deleteJob: (c: Conn, id: string) => request<void>(c, `/jobs/${id}`, { method: 'DELETE' }),
   pageText: (c: Conn, id: string, index: number) => request<PageText>(c, `/jobs/${id}/pages/${index}/text`),
