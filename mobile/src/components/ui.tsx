@@ -14,30 +14,33 @@ import {
   type ViewStyle,
 } from 'react-native';
 
+// Tema "tinta & kertas": netral hangat, aksen tinta (terang) / kuning stabilo (gelap).
 const light = {
-  bg: '#f6f6f4',
+  bg: '#f6f4ef',
   card: '#ffffff',
-  text: '#16161a',
-  muted: '#6b6b76',
-  border: '#e2e2e6',
-  accent: '#d9480f',
+  text: '#151515',
+  muted: '#6f6b64',
+  border: '#e4e0d7',
+  accent: '#151515',
   accentText: '#ffffff',
+  highlight: '#ffd84d',
   danger: '#c92a2a',
   ok: '#2b8a3e',
-  chip: '#ececef',
+  chip: '#ece8df',
 };
 
 const dark: typeof light = {
-  bg: '#101013',
-  card: '#1b1b20',
-  text: '#f1f1f3',
-  muted: '#9a9aa6',
-  border: '#2c2c33',
-  accent: '#ff7a3d',
-  accentText: '#16161a',
+  bg: '#0f0f10',
+  card: '#19191b',
+  text: '#f2f0eb',
+  muted: '#98948c',
+  border: '#2b2b2e',
+  accent: '#ffd84d',
+  accentText: '#151515',
+  highlight: '#ffd84d',
   danger: '#ff6b6b',
   ok: '#69db7c',
-  chip: '#26262d',
+  chip: '#242427',
 };
 
 export type Palette = typeof light;

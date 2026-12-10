@@ -1,10 +1,24 @@
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { router } from 'expo-router';
 
+import { SiteIcon } from './SiteIcon';
 import { useColors } from './ui';
 import { hostOf, QUICK_SITES, type SiteEntry } from '@/lib/browserData';
+import { useSettings } from '@/lib/settings';
 
-/** Beranda browser: bilah cari/URL, riwayat, bookmark, pintasan situs. */
+function timeAgo(at: number): string {
+  const m = Math.floor((Date.now() - at) / 60000);
+  if (m < 1) return 'baru saja';
+  if (m < 60) return `${m} mnt lalu`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h} jam lalu`;
+  const d = Math.floor(h / 24);
+  return d < 30 ? `${d} hari lalu` : new Date(at).toLocaleDateString('id-ID');
+}
+
+/** Beranda browser: cari/URL, lanjut baca (riwayat), bookmark, daftar sumber. */
 export function BrowserHome({
   history,
   bookmarks,
@@ -19,52 +33,109 @@ export function BrowserHome({
   topInset: number;
 }) {
   const c = useColors();
+  const { settings } = useSettings();
   const [query, setQuery] = useState('');
+  const [focused, setFocused] = useState(false);
 
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: c.bg }} keyboardShouldPersistTaps="handled">
-      <View style={[styles.hero, { paddingTop: topInset + 18, backgroundColor: c.accent }]}>
-        <Text style={styles.brand}>Panelingo</Text>
-        <Text style={styles.tagline}>Baca manga, manhwa, manhua langsung dalam Bahasa Indonesia</Text>
+    <ScrollView
+      style={{ flex: 1, backgroundColor: c.bg }}
+      contentContainerStyle={{ paddingTop: topInset + 14, paddingBottom: 32 }}
+      keyboardShouldPersistTaps="handled"
+    >
+      <View style={styles.header}>
+        <View style={styles.brandRow}>
+          <View style={[styles.mark, { backgroundColor: c.highlight }]}>
+            <Text style={styles.markText}>ID</Text>
+          </View>
+          <Text style={[styles.brand, { color: c.text }]}>panelingo</Text>
+        </View>
+        <Pressable
+          onPress={() => router.navigate('/settings')}
+          hitSlop={10}
+          accessibilityLabel="Pengaturan"
+          style={[styles.roundBtn, { backgroundColor: c.card, borderColor: c.border }]}
+        >
+          <Ionicons name="options-outline" size={18} color={c.text} />
+        </Pressable>
+      </View>
+
+      <View style={[styles.search, { backgroundColor: c.card, borderColor: focused ? c.text : c.border }]}>
+        <Ionicons name="search" size={18} color={c.muted} />
         <TextInput
           value={query}
           onChangeText={setQuery}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
           onSubmitEditing={() => query.trim() && onOpen(query)}
-          placeholder="Cari atau masukkan URL"
-          placeholderTextColor="#8a8a93"
+          placeholder="Cari judul atau tempel URL chapter"
+          placeholderTextColor={c.muted}
           autoCapitalize="none"
           autoCorrect={false}
           keyboardType="web-search"
           returnKeyType="go"
-          style={styles.search}
+          style={[styles.searchInput, { color: c.text }]}
         />
+        {query ? (
+          <Pressable onPress={() => setQuery('')} hitSlop={8} accessibilityLabel="Kosongkan">
+            <Ionicons name="close-circle" size={18} color={c.muted} />
+          </Pressable>
+        ) : null}
       </View>
 
-      <Section title="Riwayat" action={history.length ? { label: 'Hapus', onPress: onClearHistory } : undefined}>
-        {history.length === 0 ? (
-          <Text style={{ color: c.muted, paddingHorizontal: 16 }}>Belum ada. Situs yang kamu buka muncul di sini.</Text>
-        ) : (
-          <Row items={history.slice(0, 20)} onOpen={onOpen} />
-        )}
+      <View style={styles.modeRow}>
+        <View style={[styles.dot, { backgroundColor: settings.autoTranslate ? c.ok : c.muted }]} />
+        <Text style={{ color: c.muted, fontSize: 12, flex: 1 }}>
+          {settings.autoTranslate
+            ? 'Terjemahan otomatis aktif: buka chapter, gambarnya langsung diganti'
+            : 'Mode manual: ketuk "Terjemahkan" di halaman chapter'}
+        </Text>
+      </View>
+
+      {history.length > 0 ? (
+        <Section title="Lanjut baca" action={{ label: 'Hapus', onPress: onClearHistory }}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ paddingHorizontal: 16, gap: 10 }}
+          >
+            {history.slice(0, 15).map((h) => (
+              <Pressable
+                key={h.url}
+                onPress={() => onOpen(h.url)}
+                style={({ pressed }) => [
+                  styles.recent,
+                  { backgroundColor: c.card, borderColor: c.border, opacity: pressed ? 0.85 : 1 },
+                ]}
+              >
+                <View style={styles.recentTop}>
+                  <SiteIcon url={h.url} size={22} />
+                  <Text style={{ color: c.muted, fontSize: 12, flex: 1 }} numberOfLines={1}>
+                    {hostOf(h.url)}
+                  </Text>
+                </View>
+                <Text style={{ color: c.text, fontSize: 14, fontWeight: '600', lineHeight: 19 }} numberOfLines={2}>
+                  {h.title}
+                </Text>
+                <Text style={{ color: c.muted, fontSize: 11 }}>{timeAgo(h.at)}</Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+        </Section>
+      ) : null}
+
+      {bookmarks.length > 0 ? (
+        <Section title="Bookmark">
+          <List items={bookmarks.map((b) => ({ url: b.url, title: b.title }))} onOpen={onOpen} />
+        </Section>
+      ) : null}
+
+      <Section title="Sumber">
+        <List items={QUICK_SITES} onOpen={onOpen} />
       </Section>
 
-      <Section title="Bookmark">
-        {bookmarks.length === 0 ? (
-          <Text style={{ color: c.muted, paddingHorizontal: 16 }}>Tekan ☆ di bilah bawah untuk menyimpan halaman.</Text>
-        ) : (
-          <Row items={bookmarks} onOpen={onOpen} />
-        )}
-      </Section>
-
-      <Section title="Situs populer">
-        <View style={styles.grid}>
-          {QUICK_SITES.map((s) => (
-            <Tile key={s.url} title={s.title} url={s.url} onPress={() => onOpen(s.url)} />
-          ))}
-        </View>
-      </Section>
       <Text style={[styles.note, { color: c.muted }]}>
-        Saat halaman chapter dibuka, gambar dikirim ke server Panelingo kamu dan diganti hasil terjemahan. Hanya untuk dibaca
+        Gambar chapter dikirim ke server Panelingo milikmu, bukan ke pihak lain. Hasil terjemahan hanya untuk dibaca
         sendiri.
       </Text>
     </ScrollView>
@@ -82,12 +153,12 @@ function Section({
 }) {
   const c = useColors();
   return (
-    <View style={{ marginTop: 20, gap: 10 }}>
+    <View style={{ marginTop: 26, gap: 10 }}>
       <View style={styles.sectionHead}>
-        <Text style={{ color: c.text, fontSize: 19, fontWeight: '700' }}>{title}</Text>
+        <Text style={[styles.sectionTitle, { color: c.muted }]}>{title.toUpperCase()}</Text>
         {action ? (
           <Pressable onPress={action.onPress} hitSlop={8}>
-            <Text style={{ color: c.muted }}>{action.label}</Text>
+            <Text style={{ color: c.muted, fontSize: 13 }}>{action.label}</Text>
           </Pressable>
         ) : null}
       </View>
@@ -96,45 +167,78 @@ function Section({
   );
 }
 
-function Row({ items, onOpen }: { items: SiteEntry[]; onOpen: (url: string) => void }) {
-  return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, gap: 10 }}>
-      {items.map((h) => (
-        <Tile key={h.url} title={h.title} url={h.url} onPress={() => onOpen(h.url)} />
-      ))}
-    </ScrollView>
-  );
-}
-
-function Tile({ title, url, onPress }: { title: string; url: string; onPress: () => void }) {
+function List({ items, onOpen }: { items: { url: string; title: string }[]; onOpen: (url: string) => void }) {
   const c = useColors();
-  const host = hostOf(url);
   return (
-    <Pressable
-      onPress={onPress}
-      style={({ pressed }) => [styles.tile, { backgroundColor: c.card, borderColor: c.border, opacity: pressed ? 0.8 : 1 }]}
-    >
-      <View style={[styles.badge, { backgroundColor: c.chip }]}>
-        <Text style={{ color: c.accent, fontWeight: '800', fontSize: 20 }}>{host.charAt(0).toUpperCase()}</Text>
-      </View>
-      <Text style={{ color: c.text, fontSize: 13 }} numberOfLines={1}>
-        {title}
-      </Text>
-      <Text style={{ color: c.muted, fontSize: 11 }} numberOfLines={1}>
-        {host}
-      </Text>
-    </Pressable>
+    <View style={[styles.list, { backgroundColor: c.card, borderColor: c.border }]}>
+      {items.map((s, i) => (
+        <Pressable
+          key={s.url}
+          onPress={() => onOpen(s.url)}
+          style={({ pressed }) => [styles.listRow, { backgroundColor: pressed ? c.chip : 'transparent' }]}
+        >
+          <SiteIcon url={s.url} size={34} />
+          <View
+            style={[
+              styles.listText,
+              i < items.length - 1 && { borderBottomWidth: StyleSheet.hairlineWidth, borderColor: c.border },
+            ]}
+          >
+            <View style={{ flex: 1 }}>
+              <Text style={{ color: c.text, fontSize: 15, fontWeight: '600' }} numberOfLines={1}>
+                {s.title}
+              </Text>
+              <Text style={{ color: c.muted, fontSize: 12 }} numberOfLines={1}>
+                {hostOf(s.url)}
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={16} color={c.muted} />
+          </View>
+        </Pressable>
+      ))}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  hero: { paddingHorizontal: 16, paddingBottom: 18, gap: 8 },
-  brand: { color: '#fff', fontSize: 26, fontWeight: '800', textAlign: 'center' },
-  tagline: { color: 'rgba(255,255,255,0.85)', textAlign: 'center', marginBottom: 6 },
-  search: { backgroundColor: '#fff', borderRadius: 10, paddingHorizontal: 14, paddingVertical: 12, fontSize: 16, color: '#16161a' },
-  sectionHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 16 },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, paddingHorizontal: 16 },
-  tile: { width: 108, padding: 10, borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, alignItems: 'center', gap: 6 },
-  badge: { width: 44, height: 44, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
-  note: { fontSize: 12, padding: 16, paddingBottom: 30 },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16 },
+  brandRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  mark: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+    borderBottomLeftRadius: 1,
+    transform: [{ rotate: '-4deg' }],
+  },
+  markText: { color: '#151515', fontWeight: '900', fontSize: 13, letterSpacing: 0.5 },
+  brand: { fontSize: 24, fontWeight: '800', letterSpacing: -0.8 },
+  roundBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  search: {
+    marginTop: 18,
+    marginHorizontal: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 14,
+    borderRadius: 14,
+    borderWidth: 1,
+  },
+  searchInput: { flex: 1, paddingVertical: 13, fontSize: 16 },
+  modeRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 18, marginTop: 10 },
+  dot: { width: 7, height: 7, borderRadius: 4 },
+  sectionHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 18 },
+  sectionTitle: { fontSize: 12, fontWeight: '700', letterSpacing: 1.2 },
+  recent: { width: 196, padding: 12, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, gap: 8 },
+  recentTop: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  list: { marginHorizontal: 16, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
+  listRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingLeft: 12 },
+  listText: { flex: 1, flexDirection: 'row', alignItems: 'center', paddingVertical: 11, paddingRight: 12, gap: 8 },
+  note: { fontSize: 12, lineHeight: 17, paddingHorizontal: 18, paddingTop: 22 },
 });

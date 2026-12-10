@@ -1,14 +1,15 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Directory, File, Paths } from 'expo-file-system';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Ionicons from '@expo/vector-icons/Ionicons';
 
 import { BrowserHome } from '@/components/BrowserHome';
 import { Body, Button, ErrorText, ProgressBar, Toggle, useColors } from '@/components/ui';
 import { WebViewCompat, type WebView, type WebViewMessageEvent, type WebViewNavigation } from '@/components/WebViewCompat';
 import { api, authHeaders, createJob, pageImageUrl } from '@/lib/api';
-import { useBrowserData } from '@/lib/browserData';
+import { hostOf, useBrowserData } from '@/lib/browserData';
 import {
   extFromMime,
   looksLikeSlicedWebtoon,
@@ -77,6 +78,7 @@ function NativeBrowser() {
   const webRef = useRef<WebView>(null);
   const [url, setUrl] = useState<string | null>(params.url ? normalizeUrl(params.url) : null);
   const [address, setAddress] = useState(url ?? '');
+  const [editing, setEditing] = useState(false);
   const [nav, setNav] = useState<WebViewNavigation | null>(null);
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
   const [stitch, setStitch] = useState(false);
@@ -336,6 +338,7 @@ function NativeBrowser() {
   }, [nav?.url, nav?.loading, settings.autoTranslate, configured]);
 
   const bookmarked = !!nav && data.isBookmarked(nav.url);
+  const secure = !!url && url.startsWith('https://');
 
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: c.bg }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
@@ -349,23 +352,39 @@ function NativeBrowser() {
         />
       ) : (
         <>
-          <View style={[styles.bar, { paddingTop: insets.top + 6, backgroundColor: c.card, borderColor: c.border }]}>
-            <TextInput
-              value={address}
-              onChangeText={setAddress}
-              onSubmitEditing={() => open(address)}
-              selectTextOnFocus
-              autoCapitalize="none"
-              autoCorrect={false}
-              keyboardType="url"
-              returnKeyType="go"
-              placeholder="Cari atau masukkan URL"
-              placeholderTextColor={c.muted}
-              style={[styles.address, { color: c.text, backgroundColor: c.bg, borderColor: c.border }]}
-            />
-            <Pressable onPress={() => webRef.current?.reload()} style={styles.iconBtn} accessibilityLabel="Muat ulang">
-              <Text style={{ color: c.text, fontSize: 18 }}>↻</Text>
-            </Pressable>
+          <View style={[styles.bar, { paddingTop: insets.top + 6, backgroundColor: c.bg }]}>
+            <View style={[styles.address, { backgroundColor: c.card, borderColor: editing ? c.text : c.border }]}>
+              <Ionicons
+                name={editing ? 'search' : secure ? 'lock-closed' : 'globe-outline'}
+                size={13}
+                color={c.muted}
+              />
+              <TextInput
+                value={editing ? address : nav?.title && !nav.loading ? hostOf(nav.url) : hostOf(address)}
+                onChangeText={setAddress}
+                onFocus={() => {
+                  setEditing(true);
+                  setAddress(nav?.url ?? address);
+                }}
+                onBlur={() => setEditing(false)}
+                onSubmitEditing={() => open(address)}
+                selectTextOnFocus
+                autoCapitalize="none"
+                autoCorrect={false}
+                keyboardType="url"
+                returnKeyType="go"
+                placeholder="Cari atau masukkan URL"
+                placeholderTextColor={c.muted}
+                style={[styles.addressInput, { color: c.text, textAlign: editing ? 'left' : 'center' }]}
+              />
+              <Pressable
+                onPress={() => (nav?.loading ? webRef.current?.stopLoading() : webRef.current?.reload())}
+                hitSlop={8}
+                accessibilityLabel={nav?.loading ? 'Berhenti' : 'Muat ulang'}
+              >
+                <Ionicons name={nav?.loading ? 'close' : 'refresh'} size={16} color={c.text} />
+              </Pressable>
+            </View>
           </View>
           <WebViewCompat
             ref={webRef}
@@ -403,34 +422,52 @@ function NativeBrowser() {
         </>
       )}
 
-      <View style={[styles.toolbar, { paddingBottom: insets.bottom ? 4 : 8, backgroundColor: c.card, borderColor: c.border }]}>
-        <ToolButton label="‹" disabled={!nav?.canGoBack || url === null} onPress={() => webRef.current?.goBack()} />
-        <ToolButton label="›" disabled={!nav?.canGoForward || url === null} onPress={() => webRef.current?.goForward()} />
-        <ToolButton label="⌂" onPress={goHome} />
+      <View style={[styles.toolbar, { paddingBottom: insets.bottom ? 4 : 8, backgroundColor: c.bg, borderColor: c.border }]}>
+        <ToolButton icon="chevron-back" label="Kembali" disabled={!nav?.canGoBack || url === null} onPress={() => webRef.current?.goBack()} />
+        <ToolButton icon="chevron-forward" label="Maju" disabled={!nav?.canGoForward || url === null} onPress={() => webRef.current?.goForward()} />
+        <Pressable
+          onPress={() => update({ autoTranslate: !settings.autoTranslate })}
+          style={[
+            styles.autoPill,
+            settings.autoTranslate
+              ? { backgroundColor: c.highlight, borderColor: c.highlight }
+              : { backgroundColor: 'transparent', borderColor: c.border },
+          ]}
+          accessibilityLabel="Terjemah otomatis"
+          accessibilityState={{ checked: settings.autoTranslate }}
+        >
+          <Ionicons name="language" size={15} color={settings.autoTranslate ? '#151515' : c.muted} />
+          <Text style={{ color: settings.autoTranslate ? '#151515' : c.muted, fontWeight: '800', fontSize: 12 }}>
+            {settings.autoTranslate ? 'ID · Otomatis' : 'ID · Manual'}
+          </Text>
+        </Pressable>
         <ToolButton
-          label={bookmarked ? '★' : '☆'}
+          icon={bookmarked ? 'bookmark' : 'bookmark-outline'}
+          label="Bookmark"
           disabled={!nav || url === null}
           onPress={() => nav && data.toggleBookmark(nav.url, nav.title)}
         />
-        <Pressable
-          onPress={() => update({ autoTranslate: !settings.autoTranslate })}
-          style={[styles.autoPill, { backgroundColor: settings.autoTranslate ? c.accent : c.chip }]}
-          accessibilityLabel="Terjemah otomatis"
-        >
-          <Text style={{ color: settings.autoTranslate ? c.accentText : c.text, fontWeight: '700', fontSize: 12 }}>
-            {settings.autoTranslate ? 'ID otomatis' : 'ID manual'}
-          </Text>
-        </Pressable>
+        <ToolButton icon="home-outline" label="Beranda" onPress={goHome} />
       </View>
     </KeyboardAvoidingView>
   );
 }
 
-function ToolButton({ label, onPress, disabled }: { label: string; onPress: () => void; disabled?: boolean }) {
+function ToolButton({
+  icon,
+  label,
+  onPress,
+  disabled,
+}: {
+  icon: ComponentProps<typeof Ionicons>['name'];
+  label: string;
+  onPress: () => void;
+  disabled?: boolean;
+}) {
   const c = useColors();
   return (
-    <Pressable onPress={onPress} disabled={disabled} style={styles.iconBtn} hitSlop={6}>
-      <Text style={{ color: disabled ? c.border : c.text, fontSize: 24 }}>{label}</Text>
+    <Pressable onPress={onPress} disabled={disabled} style={styles.iconBtn} hitSlop={6} accessibilityLabel={label}>
+      <Ionicons name={icon} size={22} color={disabled ? c.border : c.text} />
     </Pressable>
   );
 }
@@ -532,8 +569,16 @@ function StatusPanel({
 }
 
 const styles = StyleSheet.create({
-  bar: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingBottom: 8, borderBottomWidth: StyleSheet.hairlineWidth },
-  address: { flex: 1, borderWidth: 1, borderRadius: 18, paddingHorizontal: 14, paddingVertical: 7, fontSize: 14 },
+  bar: { paddingHorizontal: 12, paddingBottom: 8 },
+  address: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+  },
+  addressInput: { flex: 1, paddingVertical: 9, fontSize: 14, fontWeight: '500' },
   iconBtn: { minWidth: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
   panel: { paddingHorizontal: 10, paddingVertical: 8, gap: 6, borderTopWidth: StyleSheet.hairlineWidth },
   toolbar: {
@@ -543,6 +588,14 @@ const styles = StyleSheet.create({
     paddingTop: 4,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
-  autoPill: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 14 },
+  autoPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 16,
+    borderWidth: 1,
+  },
   row: { flexDirection: 'row', gap: 8 },
 });
