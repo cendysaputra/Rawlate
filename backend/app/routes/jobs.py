@@ -8,6 +8,7 @@ from pathlib import PurePosixPath
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, ValidationError
 from sqlmodel import Session, col, select
@@ -18,6 +19,7 @@ from app.pipeline.processor import available_fonts
 from app.routes.deps import get_app_settings, get_db, get_storage, get_worker, load_job, load_page
 from app.services.jobs import JobOptions, create_job, job_options, job_to_dict, page_regions, refresh_job_status
 from app.services.storage import Storage, UploadError, collect_pages
+from app.services.webtoon import stitch_webtoon
 from app.services.worker import Worker
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
@@ -51,6 +53,7 @@ async def create(
     name: Annotated[str | None, Form(description="Nama chapter")] = None,
     source: Annotated[str, Form()] = "upload",
     source_url: Annotated[str | None, Form()] = None,
+    stitch: Annotated[bool, Form(description="Gabung potongan webtoon berlebar sama, potong ulang di celah panel")] = False,
 ) -> dict[str, Any]:
     try:
         options = JobOptions(
@@ -81,6 +84,8 @@ async def create(
         pages = collect_pages(raw, max_total_bytes=limit, max_pages=settings.max_pages_per_job)
     except UploadError as e:
         raise HTTPException(422, str(e)) from e
+    if stitch:
+        pages = await run_in_threadpool(stitch_webtoon, pages)
 
     job = create_job(
         session,

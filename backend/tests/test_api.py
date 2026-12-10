@@ -257,3 +257,12 @@ def test_glossary_endpoints(env: tuple[TestClient, FakeProcessor]) -> None:
     assert client.delete(f"/titles/{tid}/glossary/성진우", headers=KEY).status_code == 204
     assert client.delete(f"/titles/{tid}/glossary/성진우", headers=KEY).status_code == 404
     assert client.get("/titles/999/glossary", headers=KEY).status_code == 404
+
+
+def test_stitch_option_merges_webtoon_slices(env: tuple[TestClient, FakeProcessor]) -> None:
+    client, _ = env
+    slices = [(f"{i:02d}.png", png_bytes("white", (20, 30))) for i in range(5)]
+    job = upload(client, slices, stitch="true", source="browser", source_url="https://contoh.test/ch1")
+    assert job["total_pages"] == 1 and job["source"] == "browser"
+    assert job["pages"][0]["name"] == "strip-001.png"
+    assert upload(client, slices)["total_pages"] == 5
