@@ -20,6 +20,7 @@ export default function UploadScreen() {
   const [sourceLang, setSourceLang] = useState<SourceLang>(settings.sourceLang);
   const [honorifics, setHonorifics] = useState<Honorifics>(settings.honorifics);
   const [translateSfx, setTranslateSfx] = useState(settings.translateSfx);
+  const [stitch, setStitch] = useState(false);
   const [title, setTitle] = useState('');
   const [name, setName] = useState('');
   const [instructions, setInstructions] = useState('');
@@ -110,6 +111,7 @@ export default function UploadScreen() {
           name: name.trim() || undefined,
           source: origin?.source ?? 'upload',
           source_url: origin?.sourceUrl,
+          stitch,
         },
         setProgress,
       );
@@ -199,6 +201,12 @@ export default function UploadScreen() {
             hint="Mati: SFX dibiarkan asli"
             value={translateSfx}
             onChange={setTranslateSfx}
+          />
+          <Toggle
+            label="Webtoon terpotong: sambung dulu"
+            hint="Untuk potongan pendek berlebar sama; jangan dipakai untuk halaman manga biasa"
+            value={stitch}
+            onChange={setStitch}
           />
         </Card>
 

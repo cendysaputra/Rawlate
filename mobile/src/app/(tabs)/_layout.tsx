@@ -29,6 +29,10 @@ export default function TabsLayout() {
         options={{ title: 'Unggah', tabBarIcon: ({ color }) => <Icon glyph="⇪" color={color} /> }}
       />
       <Tabs.Screen
+        name="browser"
+        options={{ title: 'Browser', headerShown: false, tabBarIcon: ({ color }) => <Icon glyph="◎" color={color} /> }}
+      />
+      <Tabs.Screen
         name="settings"
         options={{ title: 'Pengaturan', tabBarIcon: ({ color }) => <Icon glyph="⚙" color={color} /> }}
       />

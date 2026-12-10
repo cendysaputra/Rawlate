@@ -125,6 +125,7 @@ export async function createJob(
     name: input.name,
     source: input.source ?? 'upload',
     source_url: input.source_url,
+    stitch: input.stitch ? 'true' : undefined,
   };
   for (const [k, v] of Object.entries(fields)) {
     if (v !== undefined && v !== '') form.append(k, v);

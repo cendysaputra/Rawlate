@@ -103,4 +103,6 @@ export interface CreateJobInput {
   name?: string;
   source?: 'upload' | 'browser' | 'share';
   source_url?: string;
+  /** Sambung potongan webtoon berlebar sama sebelum diproses. */
+  stitch?: boolean;
 }
