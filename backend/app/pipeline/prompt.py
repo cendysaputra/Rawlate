@@ -20,6 +20,7 @@ Hindari bahasa kaku atau terjemahan harfiah.
 "saya/Anda" hanya untuk situasi formal.
 - Terjemahan harus ringkas karena akan ditulis ulang di dalam balon yang ukurannya terbatas.
 - Pertahankan tanda baca ekspresif (!?, ..., —) secukupnya.
+- Jangan memakai kurung siku [ ] (renderer mengubahnya jadi 【 】); pakai kurung biasa ( ) kalau perlu.
 - Teks OCR bisa mengandung salah baca kecil; tebak maksud yang paling masuk akal dari konteks.
 
 {honorifics}

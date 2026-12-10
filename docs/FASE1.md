@@ -25,6 +25,7 @@ python scripts/translate_llm.py --source-lang ja --title "Judul Saya"
 Hasil dan `report.md` (teks asli → terjemahan, token terpakai) ada di `backend/storage/llm_out/`.
 
 ## Status pengujian
-- Tes unit: 13 lulus (`python -m pytest`), mencakup validasi JSON, retry, urutan, teks kosong, opsi prompt, dan glosarium.
+- Tes unit: 18 lulus (`python -m pytest`), mencakup validasi JSON, retry (termasuk output terpotong), urutan, teks kosong, opsi prompt, glosarium, serta penanganan respons Claude (refusal, max_tokens) dan OpenAI-compatible dengan client palsu.
+- SDK Anthropic dan OpenAI asli dicek terhadap server HTTP lokal tiruan: parameter request diterima dan respons ter-parse dengan benar.
 - Integrasi engine: dicek dengan translator stub di sampel Jepang. Urutan region benar, region dengan terjemahan kosong dibiarkan asli.
 - **Belum dites dengan API Claude asli**: environment cloud ini tidak punya API key Anthropic. Kualitas terjemahan dan biaya per halaman perlu dicek dengan menjalankan `translate_llm.py` di mesin yang punya key.

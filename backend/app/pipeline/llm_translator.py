@@ -107,8 +107,8 @@ class LLMTranslator(ABC):
             if attempt:
                 self.usage.retries += 1
                 logger.warning("Retry terjemahan %d: %s", attempt, last_error)
-            raw = await self._complete_with_backoff(system, prompt)
             try:
+                raw = await self._complete_with_backoff(system, prompt)
                 translated = parse_translations(raw, expected_ids)
             except InvalidOutputError as e:
                 last_error = str(e)

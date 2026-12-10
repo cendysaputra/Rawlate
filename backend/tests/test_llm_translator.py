@@ -74,6 +74,23 @@ async def test_translate_page_retries_with_feedback() -> None:
     assert "tidak valid" in fake.prompts[1]
 
 
+class TruncatingTranslator(FakeTranslator):
+    """Percobaan pertama gagal di level provider (mis. output terpotong)."""
+
+    async def _complete(self, system: str, user: str) -> str:
+        if not self.prompts:
+            self.prompts.append(user)
+            raise InvalidOutputError("output terpotong (max_tokens)")
+        return await super()._complete(system, user)
+
+
+async def test_translate_page_retries_provider_level_invalid_output() -> None:
+    fake = TruncatingTranslator([_resp({0: "Halo"})])
+    assert await fake.translate_page(["안녕"], TranslationOptions()) == ["Halo"]
+    assert fake.usage.retries == 1
+    assert "terpotong" in fake.prompts[1]
+
+
 async def test_translate_page_gives_up() -> None:
     fake = FakeTranslator(["x", "y", "z"])
     with pytest.raises(TranslationError):
@@ -109,3 +126,84 @@ def test_glossary_roundtrip(tmp_path) -> None:
         terms = terms_for_title(s, "Judul A")
         assert [(x.source, x.target) for x in terms] == [("ユキ", "Yuki"), ("先輩", "Kak Senior")]
         assert terms_for_title(s, "Belum Ada") == []
+
+
+# --- Provider dengan client palsu (tanpa jaringan) ---------------------------------
+
+from types import SimpleNamespace  # noqa: E402
+
+from app.pipeline.llm_translator import ClaudeTranslator, OpenAICompatTranslator  # noqa: E402
+
+
+def _claude_response(text: str | None, stop_reason: str = "end_turn", category: str | None = None) -> SimpleNamespace:
+    content = [SimpleNamespace(type="thinking", thinking="")]
+    if text is not None:
+        content.append(SimpleNamespace(type="text", text=text))
+    return SimpleNamespace(
+        content=content,
+        stop_reason=stop_reason,
+        stop_details=SimpleNamespace(category=category) if stop_reason == "refusal" else None,
+        usage=SimpleNamespace(input_tokens=100, output_tokens=20),
+        model="claude-opus-5-5",
+    )
+
+
+class FakeAnthropic:
+    def __init__(self, responses: list[SimpleNamespace]) -> None:
+        self.calls: list[dict] = []
+        responses = list(responses)
+
+        async def create(**kwargs: object) -> SimpleNamespace:
+            self.calls.append(kwargs)
+            return responses.pop(0)
+
+        self.beta = SimpleNamespace(messages=SimpleNamespace(create=create))
+
+
+async def test_claude_request_shape_and_usage() -> None:
+    client = FakeAnthropic([_claude_response(_resp({0: "Halo"}))])
+    tr = ClaudeTranslator(Settings(_env_file=None, llm_effort="low"), client=client)  # type: ignore[arg-type]
+    assert await tr.translate_page(["안녕"], TranslationOptions(source_lang="ko")) == ["Halo"]
+    call = client.calls[0]
+    assert call["model"] == "claude-opus-5-5"
+    assert call["thinking"] == {"type": "adaptive"}
+    assert call["output_config"]["effort"] == "low"
+    assert call["output_config"]["format"]["type"] == "json_schema"
+    assert call["fallbacks"] == "default"
+    assert tr.usage.requests == 1 and tr.usage.input_tokens == 100 and tr.usage.output_tokens == 20
+
+
+async def test_claude_truncated_then_ok() -> None:
+    client = FakeAnthropic([_claude_response('{"transl', stop_reason="max_tokens"), _claude_response(_resp({0: "Halo"}))])
+    tr = ClaudeTranslator(Settings(_env_file=None), client=client)  # type: ignore[arg-type]
+    assert await tr.translate_page(["안녕"], TranslationOptions()) == ["Halo"]
+    assert tr.usage.retries == 1
+
+
+async def test_claude_refusal_raises() -> None:
+    client = FakeAnthropic([_claude_response(None, stop_reason="refusal", category="cyber")])
+    tr = ClaudeTranslator(Settings(_env_file=None), client=client)  # type: ignore[arg-type]
+    with pytest.raises(TranslationError, match="cyber"):
+        await tr.translate_page(["안녕"], TranslationOptions())
+
+
+class FakeOpenAI:
+    def __init__(self, contents: list[tuple[str | None, str]]) -> None:
+        contents = list(contents)
+
+        async def create(**kwargs: object) -> SimpleNamespace:
+            text, finish = contents.pop(0)
+            return SimpleNamespace(
+                choices=[SimpleNamespace(finish_reason=finish, message=SimpleNamespace(content=text))],
+                usage=SimpleNamespace(prompt_tokens=50, completion_tokens=10),
+                model="gpt-x",
+            )
+
+        self.chat = SimpleNamespace(completions=SimpleNamespace(create=create))
+
+
+async def test_openai_compat_length_then_ok() -> None:
+    client = FakeOpenAI([("{", "length"), (_resp({0: "Halo"}), "stop")])
+    tr = OpenAICompatTranslator(Settings(_env_file=None, llm_provider="openai"), client=client)  # type: ignore[arg-type]
+    assert await tr.translate_page(["你好"], TranslationOptions(source_lang="zh")) == ["Halo"]
+    assert tr.usage.requests == 2 and tr.usage.retries == 1
