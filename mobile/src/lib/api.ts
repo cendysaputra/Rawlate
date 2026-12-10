@@ -1,0 +1,189 @@
+import { Platform } from 'react-native';
+
+import type { Settings } from './settings';
+import type { CreateJobInput, GlossaryEntry, Health, Job, PageText, TitleInfo, UploadFile } from './types';
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
+
+type Conn = Pick<Settings, 'serverUrl' | 'apiKey'>;
+
+export function authHeaders(conn: Conn): Record<string, string> {
+  return conn.apiKey ? { 'X-API-Key': conn.apiKey } : {};
+}
+
+export function url(conn: Conn, path: string): string {
+  return `${conn.serverUrl}${path}`;
+}
+
+/** URL gambar hasil; `version` berubah setelah render ulang sehingga cache gambar ikut diperbarui. */
+export function pageImageUrl(conn: Conn, jobId: string, index: number, version?: string | null): string {
+  const v = version ? `?v=${encodeURIComponent(version)}` : '';
+  return url(conn, `/jobs/${jobId}/pages/${index}${v}`);
+}
+
+export function originalImageUrl(conn: Conn, jobId: string, index: number): string {
+  return url(conn, `/jobs/${jobId}/pages/${index}/original`);
+}
+
+async function errorMessage(res: Response): Promise<string> {
+  try {
+    const body = (await res.json()) as { detail?: unknown };
+    if (typeof body.detail === 'string') return body.detail;
+    if (Array.isArray(body.detail)) return body.detail.map((d) => (d as { msg?: string }).msg ?? '').join('; ');
+  } catch {
+    // bukan JSON
+  }
+  return `HTTP ${res.status}`;
+}
+
+async function request<T>(conn: Conn, path: string, init: RequestInit = {}, timeoutMs = 20000): Promise<T> {
+  if (!conn.serverUrl) throw new ApiError('Alamat server belum diisi di Pengaturan', 0);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let res: Response;
+  try {
+    res = await fetch(url(conn, path), {
+      ...init,
+      headers: { Accept: 'application/json', ...authHeaders(conn), ...(init.headers as Record<string, string>) },
+      signal: controller.signal,
+    });
+  } catch (e) {
+    const aborted = (e as Error).name === 'AbortError';
+    throw new ApiError(aborted ? 'Server tidak menjawab (timeout)' : `Tidak bisa terhubung ke server: ${(e as Error).message}`, 0);
+  } finally {
+    clearTimeout(timer);
+  }
+  if (!res.ok) throw new ApiError(await errorMessage(res), res.status);
+  if (res.status === 204) return undefined as T;
+  return (await res.json()) as T;
+}
+
+function json(body: unknown): RequestInit {
+  return { body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } };
+}
+
+export const api = {
+  health: (c: Conn) => request<Health>(c, '/health', {}, 8000),
+  library: (c: Conn) => request<{ items: Job[] }>(c, '/library?limit=200').then((r) => r.items),
+  job: (c: Conn, id: string) => request<Job>(c, `/jobs/${id}`),
+  deleteJob: (c: Conn, id: string) => request<void>(c, `/jobs/${id}`, { method: 'DELETE' }),
+  pageText: (c: Conn, id: string, index: number) => request<PageText>(c, `/jobs/${id}/pages/${index}/text`),
+  updatePageText: (c: Conn, id: string, index: number, regions: { id: number; translation: string }[]) =>
+    request<PageText>(c, `/jobs/${id}/pages/${index}/text`, { method: 'PUT', ...json({ regions }) }),
+  retryPage: (c: Conn, id: string, index: number) =>
+    request<{ index: number }>(c, `/jobs/${id}/pages/${index}/retry`, { method: 'POST' }),
+  changeFont: (c: Conn, id: string, font: string | null) =>
+    request<{ font: string | null; rerender_pages: number }>(c, `/jobs/${id}/font`, { method: 'POST', ...json({ font }) }),
+  fonts: (c: Conn) => request<{ fonts: string[] }>(c, '/fonts').then((r) => r.fonts),
+  titles: (c: Conn) => request<{ items: TitleInfo[] }>(c, '/titles').then((r) => r.items),
+  createTitle: (c: Conn, name: string) => request<TitleInfo>(c, '/titles', { method: 'POST', ...json({ name }) }),
+  glossary: (c: Conn, titleId: number) =>
+    request<{ title: string; items: GlossaryEntry[] }>(c, `/titles/${titleId}/glossary`).then((r) => r.items),
+  putGlossary: (c: Conn, titleId: number, entry: { source: string; target: string; note?: string | null }) =>
+    request<GlossaryEntry>(c, `/titles/${titleId}/glossary`, { method: 'PUT', ...json(entry) }),
+  deleteGlossary: (c: Conn, titleId: number, source: string) =>
+    request<void>(c, `/titles/${titleId}/glossary/${encodeURIComponent(source)}`, { method: 'DELETE' }),
+};
+
+async function appendFile(form: FormData, file: UploadFile): Promise<void> {
+  if (Platform.OS === 'web') {
+    // Di web, uri berupa blob:/data: URL → ubah jadi Blob.
+    const blob = await (await fetch(file.uri)).blob();
+    form.append('files', blob, file.name);
+    return;
+  }
+  // React Native: objek {uri, name, type} dibaca langsung dari disk oleh lapisan native.
+  form.append('files', { uri: file.uri, name: file.name, type: file.type } as unknown as Blob);
+}
+
+/** Unggah halaman dan buat job. Memakai XHR supaya progres unggah bisa ditampilkan. */
+export async function createJob(
+  conn: Conn,
+  input: CreateJobInput,
+  onProgress?: (fraction: number) => void,
+): Promise<Job> {
+  if (!conn.serverUrl) throw new ApiError('Alamat server belum diisi di Pengaturan', 0);
+  if (input.files.length === 0) throw new ApiError('Belum ada file yang dipilih', 0);
+  const form = new FormData();
+  for (const f of input.files) await appendFile(form, f);
+  const fields: Record<string, string | undefined> = {
+    source_lang: input.source_lang,
+    honorifics: input.honorifics,
+    translate_sfx: input.translate_sfx ? 'true' : 'false',
+    instructions: input.instructions,
+    font: input.font,
+    model: input.model,
+    title: input.title,
+    name: input.name,
+    source: input.source ?? 'upload',
+    source_url: input.source_url,
+  };
+  for (const [k, v] of Object.entries(fields)) {
+    if (v !== undefined && v !== '') form.append(k, v);
+  }
+
+  return new Promise<Job>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', url(conn, '/jobs'));
+    for (const [k, v] of Object.entries(authHeaders(conn))) xhr.setRequestHeader(k, v);
+    xhr.setRequestHeader('Accept', 'application/json');
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable && onProgress) onProgress(e.loaded / e.total);
+    };
+    xhr.onload = () => {
+      let body: unknown = null;
+      try {
+        body = JSON.parse(xhr.responseText);
+      } catch {
+        // abaikan
+      }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(body as Job);
+      } else {
+        const detail = (body as { detail?: unknown } | null)?.detail;
+        reject(new ApiError(typeof detail === 'string' ? detail : `HTTP ${xhr.status}`, xhr.status));
+      }
+    };
+    xhr.onerror = () => reject(new ApiError('Unggah gagal: koneksi ke server terputus', 0));
+    xhr.ontimeout = () => reject(new ApiError('Unggah gagal: timeout', 0));
+    xhr.timeout = 10 * 60 * 1000;
+    xhr.send(form);
+  });
+}
+
+export function guessMime(name: string, fallback = 'application/octet-stream'): string {
+  const ext = name.toLowerCase().split('.').pop() ?? '';
+  const map: Record<string, string> = {
+    jpg: 'image/jpeg',
+    jpeg: 'image/jpeg',
+    png: 'image/png',
+    webp: 'image/webp',
+    gif: 'image/gif',
+    zip: 'application/zip',
+    cbz: 'application/x-cbz',
+  };
+  return map[ext] ?? fallback;
+}
+
+export const LANG_LABELS: Record<string, string> = {
+  auto: 'Otomatis',
+  ja: 'Jepang (manga)',
+  ko: 'Korea (manhwa)',
+  zh: 'Mandarin (manhua)',
+  en: 'Inggris',
+};
+
+export const STATUS_LABELS: Record<string, string> = {
+  queued: 'Antre',
+  processing: 'Diproses',
+  done: 'Selesai',
+  failed: 'Gagal',
+};
