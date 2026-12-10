@@ -37,8 +37,17 @@ class Settings(BaseSettings):
     openai_api_key: str | None = None
     openai_api_base: str | None = Field(default=None, description="Base URL server OpenAI-compatible")
 
+    # Engine
+    use_gpu: bool = Field(default=False, description="Pakai GPU CUDA/MPS untuk deteksi, OCR, inpainting")
+
     # Penyimpanan
+    storage_dir: Path = BACKEND_DIR / "storage"
     database_url: str = f"sqlite:///{BACKEND_DIR / 'storage' / 'panelingo.db'}"
+
+    # Server
+    max_upload_mb: int = Field(default=200, description="Batas ukuran total upload per job")
+    max_pages_per_job: int = 500
+    cors_origins: str = Field(default="*", description="Dipisah koma; perlu untuk app versi web")
 
 
 @lru_cache

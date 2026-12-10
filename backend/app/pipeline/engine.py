@@ -89,23 +89,63 @@ def build_engine_params(*, use_gpu: bool = False, verbose: bool = False) -> dict
 
 
 class LLMMangaTranslator(MangaTranslatorLocal):
-    """MangaTranslator yang tahap terjemahannya memakai `LLMTranslator`."""
+    """MangaTranslator yang tahap terjemahannya memakai `LLMTranslator`.
+
+    Setelah `translate_image`, `last_dispatch` berisi SEMUA teks OCR halaman itu beserta
+    terjemahannya (termasuk yang kosong/SFX yang tidak dirender), dalam urutan baca.
+    Dengan `fixed_translations`, LLM tidak dipanggil: terjemahan diambil dari daftar itu
+    (dipakai untuk render ulang setelah pengguna mengedit balon).
+    """
 
     def __init__(self, params: dict[str, Any], llm: LLMTranslator, options: TranslationOptions) -> None:
         super().__init__(params)
         self.llm = llm
         self.options = options
+        self.fixed_translations: list[RegionText] | None = None
+        self.last_dispatch: list[RegionText] = []
 
     async def _dispatch_with_context(self, config: Config, texts: list[str], ctx: Any) -> list[str]:
-        return await self.llm.translate_page(texts, self.options)
+        if self.fixed_translations is not None:
+            translations = match_fixed_translations(texts, self.fixed_translations)
+        else:
+            translations = await self.llm.translate_page(texts, self.options)
+        self.last_dispatch = [RegionText(text=t, translation=tr) for t, tr in zip(texts, translations)]
+        return translations
 
-    async def translate_image(self, image: Image.Image, config: Config) -> PageOutput:
-        ctx = await self.translate(image, config)
+    async def translate_image(
+        self,
+        image: Image.Image,
+        config: Config,
+        *,
+        fixed_translations: list[RegionText] | None = None,
+        font_path: str | None = None,
+    ) -> PageOutput:
+        self.fixed_translations = fixed_translations
+        self.font_path = font_path
+        self.last_dispatch = []
+        try:
+            ctx = await self.translate(image, config)
+        finally:
+            self.fixed_translations = None
         regions = [
             RegionText(text=str(r.text), translation=str(getattr(r, "translation", "") or ""))
             for r in (ctx.text_regions or [])
         ]
         return PageOutput(image=ctx.result, regions=regions, ctx=ctx)
+
+
+def match_fixed_translations(texts: list[str], fixed: list[RegionText]) -> list[str]:
+    """Pasangkan teks OCR dengan terjemahan tersimpan.
+
+    Deteksi + OCR deterministik, jadi biasanya urutan dan jumlahnya sama persis → cocokkan per indeks.
+    Kalau berbeda (mis. engine diperbarui), cocokkan berdasarkan teks sumber; yang tidak ketemu → kosong.
+    """
+    if len(texts) == len(fixed) and all(t == f.text for t, f in zip(texts, fixed)):
+        return [f.translation for f in fixed]
+    by_text: dict[str, str] = {}
+    for f in fixed:
+        by_text.setdefault(f.text, f.translation)
+    return [by_text.get(t, "") for t in texts]
 
 
 def save_page(output: PageOutput, dest: Path) -> None:
