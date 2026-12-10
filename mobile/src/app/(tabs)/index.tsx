@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
 
 import { BrowserHome } from '@/components/BrowserHome';
-import { Body, Button, ErrorText, ProgressBar, Toggle, useColors } from '@/components/ui';
+import { Body, Button, ErrorText, GradientView, ProgressBar, Toggle, useColors } from '@/components/ui';
 import { WebViewCompat, type WebView, type WebViewMessageEvent, type WebViewNavigation } from '@/components/WebViewCompat';
 import { api, authHeaders, createJob, pageImageUrl } from '@/lib/api';
 import { hostOf, useBrowserData } from '@/lib/browserData';
@@ -353,7 +353,7 @@ function NativeBrowser() {
       ) : (
         <>
           <View style={[styles.bar, { paddingTop: insets.top + 6, backgroundColor: c.bg }]}>
-            <View style={[styles.address, { backgroundColor: c.card, borderColor: editing ? c.text : c.border }]}>
+            <View style={[styles.address, { backgroundColor: c.card, borderColor: editing ? c.text : c.card }]}>
               <Ionicons
                 name={editing ? 'search' : secure ? 'lock-closed' : 'globe-outline'}
                 size={13}
@@ -427,19 +427,20 @@ function NativeBrowser() {
         <ToolButton icon="chevron-forward" label="Maju" disabled={!nav?.canGoForward || url === null} onPress={() => webRef.current?.goForward()} />
         <Pressable
           onPress={() => update({ autoTranslate: !settings.autoTranslate })}
-          style={[
-            styles.autoPill,
-            settings.autoTranslate
-              ? { backgroundColor: c.highlight, borderColor: c.highlight }
-              : { backgroundColor: 'transparent', borderColor: c.border },
-          ]}
           accessibilityLabel="Terjemah otomatis"
           accessibilityState={{ checked: settings.autoTranslate }}
         >
-          <Ionicons name="language" size={15} color={settings.autoTranslate ? '#151515' : c.muted} />
-          <Text style={{ color: settings.autoTranslate ? '#151515' : c.muted, fontWeight: '800', fontSize: 12 }}>
-            {settings.autoTranslate ? 'ID · Otomatis' : 'ID · Manual'}
-          </Text>
+          {settings.autoTranslate ? (
+            <GradientView style={styles.autoPill}>
+              <Ionicons name="language" size={15} color="#ffffff" />
+              <Text style={styles.autoPillOn}>ID · Otomatis</Text>
+            </GradientView>
+          ) : (
+            <View style={[styles.autoPill, { backgroundColor: c.card }]}>
+              <Ionicons name="language" size={15} color={c.muted} />
+              <Text style={{ color: c.muted, fontWeight: '800', fontSize: 12 }}>ID · Manual</Text>
+            </View>
+          )}
         </Pressable>
         <ToolButton
           icon={bookmarked ? 'bookmark' : 'bookmark-outline'}
@@ -574,9 +575,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: 12,
-    paddingHorizontal: 12,
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 14,
   },
   addressInput: { flex: 1, paddingVertical: 9, fontSize: 14, fontWeight: '500' },
   iconBtn: { minWidth: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
@@ -591,11 +592,11 @@ const styles = StyleSheet.create({
   autoPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 16,
-    borderWidth: 1,
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 999,
   },
+  autoPillOn: { color: '#ffffff', fontWeight: '800', fontSize: 12 },
   row: { flexDirection: 'row', gap: 8 },
 });

@@ -23,7 +23,7 @@ export function SiteIcon({ url, size = 28 }: { url: string; size?: number }) {
         width: size,
         height: size,
         borderRadius: radius,
-        backgroundColor: c.chip,
+        backgroundColor: failed || !origin ? c.chip : 'transparent',
         alignItems: 'center',
         justifyContent: 'center',
         overflow: 'hidden',

@@ -7,46 +7,49 @@ import {
   Text,
   TextInput,
   View,
-  useColorScheme,
   type StyleProp,
   type TextInputProps,
   type TextStyle,
   type ViewStyle,
 } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 
-// Tema "tinta & kertas": netral hangat, aksen tinta (terang) / kuning stabilo (gelap).
+// Tema terang: dominan putih, elemen utama hitam, aksen gradasi ungu.
 const light = {
-  bg: '#f6f4ef',
-  card: '#ffffff',
-  text: '#151515',
-  muted: '#6f6b64',
-  border: '#e4e0d7',
-  accent: '#151515',
+  bg: '#ffffff',
+  card: '#f4f4f6',
+  surface: '#ffffff',
+  text: '#0b0b0f',
+  muted: '#8a8a95',
+  border: '#e9e9ee',
+  accent: '#0b0b0f',
   accentText: '#ffffff',
-  highlight: '#ffd84d',
-  danger: '#c92a2a',
-  ok: '#2b8a3e',
-  chip: '#ece8df',
+  brand: '#7c3aed',
+  brandSoft: '#f1eaff',
+  danger: '#d92d20',
+  ok: '#12a150',
+  chip: '#efeff3',
 };
 
-const dark: typeof light = {
-  bg: '#0f0f10',
-  card: '#19191b',
-  text: '#f2f0eb',
-  muted: '#98948c',
-  border: '#2b2b2e',
-  accent: '#ffd84d',
-  accentText: '#151515',
-  highlight: '#ffd84d',
-  danger: '#ff6b6b',
-  ok: '#69db7c',
-  chip: '#242427',
-};
+/** Gradasi ungu untuk elemen penegas (kartu utama, progres, tombol tengah). */
+export const BRAND_GRADIENT = ['#4c1d95', '#7c3aed', '#c084fc'] as const;
 
 export type Palette = typeof light;
 
+/** App sengaja hanya tema terang (reader tetap berlatar gelap sendiri). */
 export function useColors(): Palette {
-  return useColorScheme() === 'dark' ? dark : light;
+  return light;
+}
+
+/** react-native-web memakai `activeThumbColor` (hijau bawaan) selain `thumbColor`. */
+export const WEB_THUMB = { activeThumbColor: '#ffffff' } as object;
+
+export function GradientView({ children, style }: { children?: ReactNode; style?: StyleProp<ViewStyle> }) {
+  return (
+    <LinearGradient colors={BRAND_GRADIENT} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={style}>
+      {children}
+    </LinearGradient>
+  );
 }
 
 export function Screen({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
@@ -57,7 +60,7 @@ export function Screen({ children, style }: { children: ReactNode; style?: Style
 export function Card({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
   const c = useColors();
   return (
-    <View style={[styles.card, { backgroundColor: c.card, borderColor: c.border }, style]}>{children}</View>
+    <View style={[styles.card, { backgroundColor: c.card }, style]}>{children}</View>
   );
 }
 
@@ -134,7 +137,7 @@ export function Field(props: TextInputProps & { label?: string }) {
       <TextInput
         placeholderTextColor={c.muted}
         {...rest}
-        style={[styles.input, { color: c.text, borderColor: c.border, backgroundColor: c.card }, style]}
+        style={[styles.input, { color: c.text, borderColor: c.border, backgroundColor: c.surface }, style]}
       />
     </View>
   );
@@ -160,7 +163,7 @@ export function Chips<T extends string>({
             accessibilityRole="radio"
             accessibilityState={{ selected: active }}
             onPress={() => onChange(o.value)}
-            style={[styles.chip, { backgroundColor: active ? c.accent : c.chip }]}
+            style={[styles.chip, { backgroundColor: active ? c.accent : c.surface }]}
           >
             <Text style={{ color: active ? c.accentText : c.text, fontWeight: active ? '700' : '500' }}>{o.label}</Text>
           </Pressable>
@@ -178,7 +181,13 @@ export function Toggle({ label, value, onChange, hint }: { label: string; value:
         <Text style={{ color: c.text, fontSize: 15 }}>{label}</Text>
         {hint ? <Text style={{ color: c.muted, fontSize: 12, marginTop: 2 }}>{hint}</Text> : null}
       </View>
-      <Switch value={value} onValueChange={onChange} trackColor={{ true: c.accent }} />
+      <Switch
+        value={value}
+        onValueChange={onChange}
+        trackColor={{ true: c.brand, false: c.border }}
+        thumbColor="#ffffff"
+        {...WEB_THUMB}
+      />
     </View>
   );
 }
@@ -188,7 +197,7 @@ export function ProgressBar({ value }: { value: number }) {
   const pct = Math.max(0, Math.min(1, value)) * 100;
   return (
     <View style={[styles.progress, { backgroundColor: c.chip }]}>
-      <View style={{ width: `${pct}%`, height: '100%', backgroundColor: c.accent, borderRadius: 4 }} />
+      <GradientView style={{ width: `${pct}%`, height: '100%', borderRadius: 4 }} />
     </View>
   );
 }
@@ -205,22 +214,22 @@ export function Badge({ text, color }: { text: string; color?: string }) {
 export function statusColor(c: Palette, status: string): string {
   if (status === 'done') return c.ok;
   if (status === 'failed') return c.danger;
-  if (status === 'processing') return c.accent;
+  if (status === 'processing') return c.brand;
   return c.muted;
 }
 
 const styles = StyleSheet.create({
-  card: { borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, padding: 14, gap: 10 },
-  title: { fontSize: 20, fontWeight: '700' },
-  label: { fontSize: 12, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0.5 },
+  card: { borderRadius: 22, padding: 16, gap: 10 },
+  title: { fontSize: 22, fontWeight: '800', letterSpacing: -0.5 },
+  label: { fontSize: 12, fontWeight: '600', letterSpacing: 0.2 },
   body: { fontSize: 15, lineHeight: 21 },
-  button: { minHeight: 46, borderRadius: 10, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 },
-  buttonSmall: { minHeight: 34, paddingHorizontal: 12, borderRadius: 8 },
+  button: { minHeight: 50, borderRadius: 999, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 20 },
+  buttonSmall: { minHeight: 38, paddingHorizontal: 14 },
   buttonText: { fontSize: 15, fontWeight: '700' },
-  input: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, fontSize: 15 },
+  input: { borderWidth: 1, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  chip: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 18 },
+  chip: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999 },
   toggle: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   progress: { height: 8, borderRadius: 4, overflow: 'hidden' },
-  badge: { borderWidth: 1, borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2, alignSelf: 'flex-start' },
+  badge: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2, alignSelf: 'flex-start' },
 });

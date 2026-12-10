@@ -12,13 +12,15 @@ export interface SiteEntry {
 const HISTORY_MAX = 100;
 
 /** Situs populer sebagai pintasan awal (hanya tautan; app tidak terafiliasi dengan situs ini). */
-export const QUICK_SITES: { title: string; url: string }[] = [
-  { title: 'Webtoon', url: 'https://www.webtoons.com' },
-  { title: 'Naver Comic', url: 'https://comic.naver.com' },
-  { title: 'Kakao Page', url: 'https://page.kakao.com' },
-  { title: 'Pixiv Comic', url: 'https://comic.pixiv.net' },
-  { title: 'Shonen Jump+', url: 'https://shonenjumpplus.com' },
-  { title: 'Bilibili Comics', url: 'https://manga.bilibili.com' },
+export type SiteKind = 'manhwa' | 'manga' | 'manhua';
+
+export const QUICK_SITES: { title: string; url: string; kind: SiteKind }[] = [
+  { title: 'Webtoon', url: 'https://www.webtoons.com', kind: 'manhwa' },
+  { title: 'Naver Comic', url: 'https://comic.naver.com', kind: 'manhwa' },
+  { title: 'Kakao Page', url: 'https://page.kakao.com', kind: 'manhwa' },
+  { title: 'Pixiv Comic', url: 'https://comic.pixiv.net', kind: 'manga' },
+  { title: 'Shonen Jump+', url: 'https://shonenjumpplus.com', kind: 'manga' },
+  { title: 'Bilibili Comics', url: 'https://manga.bilibili.com', kind: 'manhua' },
 ];
 
 export function hostOf(url: string): string {
