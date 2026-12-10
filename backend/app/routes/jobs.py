@@ -124,9 +124,9 @@ def _image_response(storage: Storage, rel: str) -> FileResponse:
 @router.get("/{job_id}/pages/{index}")
 def page_result(job_id: str, index: int, session: DB, storage: ST) -> FileResponse:
     page = load_page(session, job_id, index)
-    if page.status != "done" or not storage.exists(page.result_path):
+    # Selama render ulang (status processing) hasil versi sebelumnya tetap disajikan.
+    if not page.result_path or not storage.exists(page.result_path):
         raise HTTPException(409, f"Halaman belum selesai (status: {page.status})")
-    assert page.result_path
     return _image_response(storage, page.result_path)
 
 

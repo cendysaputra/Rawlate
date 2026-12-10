@@ -47,15 +47,25 @@ function normalizeUrl(input: string): string {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export default function BrowserScreen() {
-  if (Platform.OS === 'web') {
-    return (
-      <View style={{ flex: 1, padding: 16, justifyContent: 'center', gap: 12 }}>
-        <Body muted>Browser in-app hanya tersedia di aplikasi Android/iOS.</Body>
-        <Button title="Buka Pustaka" onPress={() => router.navigate('/library')} />
-      </View>
-    );
-  }
-  return <NativeBrowser />;
+  return Platform.OS === 'web' ? <WebPreviewBrowser /> : <NativeBrowser />;
+}
+
+/** Web (preview/uji): WebView tidak tersedia, jadi situs dibuka di tab baru tanpa terjemahan otomatis. */
+function WebPreviewBrowser() {
+  const data = useBrowserData();
+  return (
+    <BrowserHome
+      history={data.history}
+      bookmarks={data.bookmarks}
+      onOpen={(input) => {
+        const u = normalizeUrl(input);
+        data.addHistory(u, '');
+        globalThis.open?.(u, '_blank');
+      }}
+      onClearHistory={data.clearHistory}
+      topInset={0}
+    />
+  );
 }
 
 function NativeBrowser() {

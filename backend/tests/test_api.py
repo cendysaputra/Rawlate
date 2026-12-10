@@ -162,6 +162,8 @@ def test_edit_and_rerender(env: tuple[TestClient, FakeProcessor]) -> None:
     r = client.put(f"/jobs/{jid}/pages/1/text", headers=KEY, json={"regions": [{"id": 0, "translation": " Pagi! "}]})
     assert r.status_code == 202 and r.json()["rerender_pending"] is True
     assert client.get(f"/jobs/{jid}/download", headers=KEY).status_code == 409
+    # Hasil lama tetap bisa dibaca selama menunggu render ulang.
+    assert client.get(f"/jobs/{jid}/pages/1", headers=KEY).status_code == 200
     drain(client)
 
     assert proc.calls[-1]["fixed"] == [Region("おはよう", "Pagi!"), Region("ドン", "")]

@@ -27,18 +27,21 @@ export function PageImage({
   const [ratio, setRatio] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [width, setWidth] = useState(0);
 
-  const sizeStyle: ViewStyle = fitWidth ? { width: '100%', aspectRatio: ratio ?? 0.7 } : { flex: 1 };
+  // Tinggi dihitung eksplisit dari lebar (aspectRatio tidak konsisten di react-native-web).
+  const sizeStyle: ViewStyle = fitWidth
+    ? { width: '100%', height: width ? width / (ratio ?? 0.7) : 400 }
+    : { flex: 1, alignSelf: 'stretch' };
 
   return (
-    <View style={[sizeStyle, style]}>
+    <View style={[sizeStyle, style]} onLayout={(e) => fitWidth && setWidth(e.nativeEvent.layout.width)}>
       <Image
         source={{ uri, headers }}
-        style={StyleSheet.absoluteFill}
+        style={styles.image}
         contentFit={contentFit}
         cachePolicy="memory-disk"
         recyclingKey={uri}
-        transition={120}
         onLoad={(e) => {
           setLoading(false);
           setError(null);
@@ -65,5 +68,6 @@ export function PageImage({
 }
 
 const styles = StyleSheet.create({
+  image: { position: 'absolute', top: 0, left: 0, width: '100%', height: '100%' },
   center: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' },
 });
