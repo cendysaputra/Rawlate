@@ -1,0 +1,19 @@
+# CPU:  docker compose up -d --build
+# GPU:  docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
+services:
+  backend:
+    build:
+      context: .
+      args:
+        TORCH_VARIANT: cpu
+    env_file: .env
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./storage:/app/storage          # hasil, cache, database
+      - models:/app/engine/models       # model engine (beberapa GB, diunduh sekali)
+      - ./fonts:/app/fonts              # font tambahan (.ttf/.otf)
+    restart: unless-stopped
+
+volumes:
+  models:

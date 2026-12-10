@@ -6,7 +6,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
@@ -42,12 +42,20 @@ class Settings(BaseSettings):
 
     # Penyimpanan
     storage_dir: Path = BACKEND_DIR / "storage"
-    database_url: str = f"sqlite:///{BACKEND_DIR / 'storage' / 'panelingo.db'}"
+    database_url: str = Field(default="", description="Kosong → sqlite di <storage_dir>/panelingo.db")
 
     # Server
     max_upload_mb: int = Field(default=200, description="Batas ukuran total upload per job")
     max_pages_per_job: int = 500
     cors_origins: str = Field(default="*", description="Dipisah koma; perlu untuk app versi web")
+
+    @model_validator(mode="after")
+    def _derive_paths(self) -> Settings:
+        if not self.storage_dir.is_absolute():
+            self.storage_dir = (BACKEND_DIR / self.storage_dir).resolve()
+        if not self.database_url:
+            self.database_url = f"sqlite:///{self.storage_dir / 'panelingo.db'}"
+        return self
 
 
 @lru_cache

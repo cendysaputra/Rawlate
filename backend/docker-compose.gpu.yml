@@ -1,0 +1,15 @@
+# Override untuk GPU NVIDIA (butuh NVIDIA Container Toolkit).
+services:
+  backend:
+    build:
+      args:
+        TORCH_VARIANT: cuda
+    environment:
+      USE_GPU: "true"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
