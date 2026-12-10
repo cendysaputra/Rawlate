@@ -18,6 +18,6 @@ cd mobile && npm install && npx expo run:android
 ```
 Di app: Pengaturan → alamat `http://<IP-PC>:8000` + `API_KEY` → Simpan & tes koneksi.
 
-Detail per fase: `docs/FASE0.md` … `docs/FASE3-5.md`. Rencana: `PLAN.md`.
+Detail per fase: `docs/FASE0.md` … `docs/FASE3-5.md`. Rencana: `PLAN.md`. Lanjutan (login Google, hosting): `docs/RENCANA-LANJUTAN.md`.
 
 Hasil terjemahan hanya untuk dibaca sendiri. Jangan dipublikasikan (hak cipta).
