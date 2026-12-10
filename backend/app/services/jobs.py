@@ -15,7 +15,7 @@ from app.pipeline.schemas import HonorificMode, SourceLang, TranslationOptions
 from app.services.glossary import get_or_create_title, terms_for_title
 from app.services.storage import PageFile, Storage, sha256
 
-CACHE_VERSION = "2"  # naikkan kalau prompt/pipeline berubah dan cache lama harus diabaikan
+CACHE_VERSION = "3"  # naikkan kalau prompt/pipeline berubah dan cache lama harus diabaikan
 
 
 class JobOptions(BaseModel):

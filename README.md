@@ -144,4 +144,4 @@ Laporan bug dan pull request dipersilakan.
 
 [GPL-3.0](LICENSE), mengikuti lisensi engine [manga-image-translator](https://github.com/zyddnys/manga-image-translator) yang dipakai backend. Kamu boleh memakai, mengubah, dan menyebarkan kode ini, asal kode turunannya juga dirilis dengan GPL-3.0.
 
-Font dan model di dalam `backend/engine` mengikuti lisensi masing-masing dari proyek tersebut.
+Font bawaan [Comic Neue](https://github.com/crozynski/comicneue) di `backend/fonts/` berlisensi SIL Open Font License 1.1 (`backend/fonts/OFL.txt`). Font dan model di dalam `backend/engine` mengikuti lisensi masing-masing dari proyek tersebut.

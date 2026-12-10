@@ -1,3 +1,6 @@
 *
 !README.md
 !.gitignore
+# Font bawaan Panelingo (OFL, boleh disebar)
+!ComicNeue-*.ttf
+!OFL.txt

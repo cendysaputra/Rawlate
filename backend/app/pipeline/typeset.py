@@ -23,7 +23,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from app.config import BACKEND_DIR
 
-DEFAULT_FONT = BACKEND_DIR / "engine" / "fonts" / "anime_ace.ttf"
+DEFAULT_FONT = BACKEND_DIR / "fonts" / "ComicNeue-Bold.ttf"  # OFL, ikut di repo
 FALLBACK_FONT = BACKEND_DIR / "engine" / "fonts" / "Arial-Unicode-Regular.ttf"
 
 COLOR_TOLERANCE = 40  # selisih maksimum per kanal dari warna latar balon
@@ -32,6 +32,7 @@ MIN_FILL_RATIO = 0.8  # area seragam / area balon terisi; lebih kecil → kemung
 MAX_BUBBLE_FRACTION = 0.35  # balon tidak mungkin lebih dari ini terhadap luas halaman
 LINE_HEIGHT = 1.18
 SIZE_GROWTH = 1.15
+TARGET_CAP_RATIO = 0.8  # tinggi huruf kapital / ukuran font yang dijadikan acuan
 CONDENSE = 0.82  # pemadatan horizontal maksimum untuk balon sempit
 CONDENSE_GAIN = 1.15  # dipakai hanya kalau ukuran font naik minimal segini  # ukuran font maksimum relatif terhadap ukuran glyph teks asli
 
@@ -278,7 +279,7 @@ def _text_area(block: Block, shape: tuple[int, int]) -> np.ndarray:
     if block.bubble is not None:
         mask = block.bubble.mask.astype(np.uint8)
         ys, xs = np.nonzero(mask)
-        inner = max(2, int(min(ys.max() - ys.min(), xs.max() - xs.min()) * 0.04))
+        inner = max(3, int(min(ys.max() - ys.min(), xs.max() - xs.min()) * 0.07))
         kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * inner + 1, 2 * inner + 1))
         return cv2.erode(mask, kernel).astype(bool)
     x1 = min(b[0] for b in block.boxes)
@@ -293,6 +294,13 @@ def _text_area(block: Block, shape: tuple[int, int]) -> np.ndarray:
     area = np.zeros((h, w), dtype=bool)
     area[y1:y2, x1:x2] = True
     return area
+
+
+def _cap_scale(font_path: str) -> float:
+    """Koreksi ukuran untuk font yang huruf kapitalnya pendek (mis. Comic Neue), supaya tampak setara."""
+    _, top, _, bottom = _font(font_path, 100).getbbox("H")
+    ratio = max(1.0, float(bottom - top)) / 100
+    return min(1.5, max(1.0, TARGET_CAP_RATIO / ratio))
 
 
 def _font_has_glyphs(font_path: str, text: str) -> bool:
@@ -365,7 +373,12 @@ def typeset(
         if not area.any():
             continue
         ys = np.nonzero(area.any(axis=1))[0]
-        max_size = int(min(max(block.font_size, min_size) * SIZE_GROWTH, (ys[-1] - ys[0] + 1) / LINE_HEIGHT))
+        max_size = int(
+            min(
+                max(block.font_size, min_size) * SIZE_GROWTH * _cap_scale(path),
+                (ys[-1] - ys[0] + 1) / LINE_HEIGHT,
+            )
+        )
         max_size = max(max_size, min_size)
         layout = fit_text(block.text, area, path, max_size, min_size)
         if layout.size < max_size:
