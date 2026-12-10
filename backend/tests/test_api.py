@@ -1,0 +1,242 @@
+from __future__ import annotations
+
+import asyncio
+import io
+import zipfile
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image, ImageOps
+
+from app.config import Settings
+from app.db import get_engine
+from app.main import create_app
+from app.pipeline.processor import ProcessedPage, Region
+from app.pipeline.schemas import TranslationOptions
+from tests.test_storage import make_zip, png_bytes
+
+KEY = {"X-API-Key": "rahasia"}
+
+
+class FakeProcessor:
+    """Membalik warna gambar; teks palsu. Mencatat setiap panggilan."""
+
+    def __init__(self) -> None:
+        self.calls: list[dict] = []
+        self.fail_next = False
+
+    async def process(
+        self,
+        image: Image.Image,
+        options: TranslationOptions,
+        *,
+        font: str | None = None,
+        model: str | None = None,
+        fixed_translations: list[Region] | None = None,
+    ) -> ProcessedPage:
+        self.calls.append({"options": options, "font": font, "model": model, "fixed": fixed_translations})
+        if self.fail_next:
+            self.fail_next = False
+            raise RuntimeError("model menolak")
+        buf = io.BytesIO()
+        ImageOps.invert(image.convert("RGB")).save(buf, format="PNG")
+        regions = fixed_translations or [Region("おはよう", "Selamat pagi"), Region("ドン", "")]
+        return ProcessedPage(png=buf.getvalue(), regions=list(regions))
+
+
+@pytest.fixture
+def env(tmp_path: Path) -> Iterator[tuple[TestClient, FakeProcessor]]:
+    settings = Settings(_env_file=None, api_key="rahasia", storage_dir=tmp_path, database_url=f"sqlite:///{tmp_path}/t.db")
+    proc = FakeProcessor()
+    app = create_app(settings, processor=proc, db=get_engine(settings.database_url), start_worker=False)
+    with TestClient(app) as client:
+        client.app_state = app.state  # type: ignore[attr-defined]
+        yield client, proc
+
+
+def drain(client: TestClient) -> None:
+    worker = client.app_state.worker  # type: ignore[attr-defined]
+    while asyncio.run(worker.run_once()):
+        pass
+
+
+def upload(client: TestClient, files: list[tuple[str, bytes]], **form: str) -> dict:
+    r = client.post("/jobs", headers=KEY, files=[("files", f) for f in files], data=form)
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def test_auth(env: tuple[TestClient, FakeProcessor]) -> None:
+    client, _ = env
+    assert client.get("/health").status_code == 200
+    assert client.get("/library").status_code == 401
+    assert client.get("/library", headers={"X-API-Key": "salah"}).status_code == 401
+    assert client.get("/library", headers=KEY).status_code == 200
+
+
+def test_auth_unset_rejects(tmp_path: Path) -> None:
+    settings = Settings(_env_file=None, api_key="", storage_dir=tmp_path, database_url=f"sqlite:///{tmp_path}/t.db")
+    app = create_app(settings, processor=FakeProcessor(), db=get_engine(settings.database_url), start_worker=False)
+    with TestClient(app) as client:
+        assert client.get("/library", headers={"X-API-Key": ""}).status_code == 503
+
+
+def test_full_flow(env: tuple[TestClient, FakeProcessor]) -> None:
+    client, proc = env
+    cbz = make_zip({"10.png": png_bytes("white"), "2.png": png_bytes("black")})
+    job = upload(client, [("Bab 5.cbz", cbz)], source_lang="ja", title="Judul A", honorifics="adapt")
+    assert job["name"] == "Bab 5" and job["status"] == "queued" and job["total_pages"] == 2
+    assert [p["name"] for p in job["pages"]] == ["2.png", "10.png"]
+    jid = job["id"]
+
+    assert client.get(f"/jobs/{jid}/pages/1", headers=KEY).status_code == 409
+    drain(client)
+
+    job = client.get(f"/jobs/{jid}", headers=KEY).json()
+    assert job["status"] == "done" and job["done_pages"] == 2 and job["progress"] == 1
+    assert proc.calls[0]["options"].source_lang == "ja" and proc.calls[0]["options"].title == "Judul A"
+    assert proc.calls[0]["options"].honorifics == "adapt"
+
+    result = Image.open(io.BytesIO(client.get(f"/jobs/{jid}/pages/1", headers=KEY).content))
+    assert result.getpixel((0, 0)) == (255, 255, 255)  # halaman 1 = 2.png (hitam) dibalik
+    original = client.get(f"/jobs/{jid}/pages/1/original", headers=KEY)
+    assert original.status_code == 200 and Image.open(io.BytesIO(original.content)).getpixel((0, 0)) == (0, 0, 0)
+
+    text = client.get(f"/jobs/{jid}/pages/1/text", headers=KEY).json()
+    assert text["regions"] == [
+        {"id": 0, "text": "おはよう", "translation": "Selamat pagi"},
+        {"id": 1, "text": "ドン", "translation": ""},
+    ]
+
+    lib = client.get("/library", headers=KEY).json()
+    assert lib["count"] == 1 and lib["items"][0]["title"] == "Judul A" and lib["items"][0]["cover"].endswith("/pages/1/original")
+    assert client.get("/library?status=failed", headers=KEY).json()["count"] == 0
+    assert client.get("/library?title=Judul A", headers=KEY).json()["count"] == 1
+
+    cbz_out = client.get(f"/jobs/{jid}/download", headers=KEY)
+    assert cbz_out.status_code == 200 and "Bab_5.cbz" in cbz_out.headers["content-disposition"]
+    assert zipfile.ZipFile(io.BytesIO(cbz_out.content)).namelist() == ["0001.png", "0002.png"]
+
+    assert client.delete(f"/jobs/{jid}", headers=KEY).status_code == 204
+    assert client.get(f"/jobs/{jid}", headers=KEY).status_code == 404
+
+
+def test_cache_reuses_result(env: tuple[TestClient, FakeProcessor]) -> None:
+    client, proc = env
+    img = png_bytes("gray")
+    a = upload(client, [("1.png", img)], source_lang="ko")
+    drain(client)
+    b = upload(client, [("lain.png", img)], source_lang="ko")
+    c = upload(client, [("1.png", img)], source_lang="ja")  # opsi beda → tidak pakai cache
+    drain(client)
+    assert len(proc.calls) == 2
+    pages_b = client.get(f"/jobs/{b['id']}", headers=KEY).json()["pages"]
+    assert pages_b[0]["from_cache"] is True
+    assert client.get(f"/jobs/{c['id']}", headers=KEY).json()["pages"][0]["from_cache"] is False
+    # Menghapus job pertama tidak merusak job lain yang memakai cache yang sama.
+    client.delete(f"/jobs/{a['id']}", headers=KEY)
+    assert client.get(f"/jobs/{b['id']}/pages/1", headers=KEY).status_code == 200
+
+
+def test_glossary_change_invalidates_cache(env: tuple[TestClient, FakeProcessor]) -> None:
+    client, proc = env
+    img = png_bytes("gray")
+    upload(client, [("1.png", img)], title="T")
+    drain(client)
+    tid = client.get("/titles", headers=KEY).json()["items"][0]["id"]
+    assert client.put(f"/titles/{tid}/glossary", headers=KEY, json={"source": "先輩", "target": "Senpai"}).status_code == 200
+    upload(client, [("1.png", img)], title="T")
+    drain(client)
+    assert len(proc.calls) == 2
+    assert proc.calls[1]["options"].glossary[0].target == "Senpai"
+
+
+def test_edit_and_rerender(env: tuple[TestClient, FakeProcessor]) -> None:
+    client, proc = env
+    jid = upload(client, [("1.png", png_bytes())])["id"]
+    drain(client)
+    before = client.get(f"/jobs/{jid}", headers=KEY).json()["pages"][0]["version"]
+
+    r = client.put(f"/jobs/{jid}/pages/1/text", headers=KEY, json={"regions": [{"id": 0, "translation": " Pagi! "}]})
+    assert r.status_code == 202 and r.json()["rerender_pending"] is True
+    assert client.get(f"/jobs/{jid}/download", headers=KEY).status_code == 409
+    drain(client)
+
+    assert proc.calls[-1]["fixed"] == [Region("おはよう", "Pagi!"), Region("ドン", "")]
+    page = client.get(f"/jobs/{jid}", headers=KEY).json()["pages"][0]
+    assert page["edited"] is True and page["version"] != before and page["rerender_pending"] is False
+    regions = client.get(f"/jobs/{jid}/pages/1/text", headers=KEY).json()["regions"]
+    assert regions[0]["translation"] == "Pagi!"
+
+    bad = client.put(f"/jobs/{jid}/pages/1/text", headers=KEY, json={"regions": [{"id": 9, "translation": "x"}]})
+    assert bad.status_code == 422
+
+
+def test_failed_page_and_retry(env: tuple[TestClient, FakeProcessor]) -> None:
+    client, proc = env
+    proc.fail_next = True
+    jid = upload(client, [("1.png", png_bytes()), ("2.png", png_bytes("red"))])["id"]
+    drain(client)
+    job = client.get(f"/jobs/{jid}", headers=KEY).json()
+    assert job["status"] == "done" and job["failed_pages"] == 1
+    assert "model menolak" in job["pages"][0]["error"]
+    # Halaman gagal ikut di CBZ memakai gambar asli.
+    assert len(zipfile.ZipFile(io.BytesIO(client.get(f"/jobs/{jid}/download", headers=KEY).content)).namelist()) == 2
+
+    assert client.post(f"/jobs/{jid}/pages/2/retry", headers=KEY).status_code == 409
+    assert client.post(f"/jobs/{jid}/pages/1/retry", headers=KEY).status_code == 202
+    drain(client)
+    assert client.get(f"/jobs/{jid}", headers=KEY).json()["failed_pages"] == 0
+
+
+def test_all_failed_marks_job_failed(env: tuple[TestClient, FakeProcessor]) -> None:
+    client, proc = env
+    proc.fail_next = True
+    jid = upload(client, [("1.png", png_bytes())])["id"]
+    drain(client)
+    job = client.get(f"/jobs/{jid}", headers=KEY).json()
+    assert job["status"] == "failed" and "model menolak" in job["error"]
+
+
+def test_upload_validation(env: tuple[TestClient, FakeProcessor]) -> None:
+    client, _ = env
+    r = client.post("/jobs", headers=KEY, files=[("files", ("a.pdf", b"%PDF"))])
+    assert r.status_code == 422 and "tidak didukung" in r.json()["detail"]
+    r = client.post("/jobs", headers=KEY, files=[("files", ("a.png", png_bytes()))], data={"source_lang": "fr"})
+    assert r.status_code == 422
+    r = client.post("/jobs", headers=KEY, files=[("files", ("a.png", png_bytes()))], data={"font": "tidak-ada"})
+    assert r.status_code == 422
+
+
+def test_fonts_and_model_option(env: tuple[TestClient, FakeProcessor]) -> None:
+    client, proc = env
+    fonts = client.get("/fonts", headers=KEY).json()["fonts"]
+    assert "anime_ace" in fonts
+    upload(client, [("1.png", png_bytes())], font="anime_ace", model="claude-sonnet-5-5")
+    drain(client)
+    assert proc.calls[0]["font"] == "anime_ace" and proc.calls[0]["model"] == "claude-sonnet-5-5"
+
+
+def test_recover_requeues_processing(env: tuple[TestClient, FakeProcessor]) -> None:
+    client, _ = env
+    jid = upload(client, [("1.png", png_bytes())])["id"]
+    worker = client.app_state.worker  # type: ignore[attr-defined]
+    assert worker._claim_next() == (jid, 1)  # disimulasikan: server mati di tengah proses
+    assert client.get(f"/jobs/{jid}", headers=KEY).json()["pages"][0]["status"] == "processing"
+    worker.recover()
+    assert client.get(f"/jobs/{jid}", headers=KEY).json()["pages"][0]["status"] == "queued"
+    drain(client)
+    assert client.get(f"/jobs/{jid}", headers=KEY).json()["status"] == "done"
+
+
+def test_glossary_endpoints(env: tuple[TestClient, FakeProcessor]) -> None:
+    client, _ = env
+    tid = client.post("/titles", headers=KEY, json={"name": "Solo"}).json()["id"]
+    client.put(f"/titles/{tid}/glossary", headers=KEY, json={"source": "성진우", "target": "Sung Jin-woo", "note": "MC"})
+    g = client.get(f"/titles/{tid}/glossary", headers=KEY).json()
+    assert g["items"][0]["target"] == "Sung Jin-woo"
+    assert client.delete(f"/titles/{tid}/glossary/성진우", headers=KEY).status_code == 204
+    assert client.delete(f"/titles/{tid}/glossary/성진우", headers=KEY).status_code == 404
+    assert client.get("/titles/999/glossary", headers=KEY).status_code == 404

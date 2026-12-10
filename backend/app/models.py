@@ -68,6 +68,8 @@ class Page(SQLModel, table=True):
     seconds: float | None = None
     from_cache: bool = False
     edited: bool = False
+    rerender: bool = Field(default=False, description="Antre render ulang dengan terjemahan tersimpan (tanpa LLM)")
+    edit_count: int = 0
 
 
 class PageCache(SQLModel, table=True):

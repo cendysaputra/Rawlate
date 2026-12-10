@@ -1,0 +1,175 @@
+"""Pembuatan job, kunci cache, dan bentuk data untuk API."""
+
+from __future__ import annotations
+
+import json
+import uuid
+from datetime import datetime, timezone
+from typing import Any
+
+from pydantic import BaseModel, Field
+from sqlmodel import Session, col, select
+
+from app.models import GlossaryEntry, Job, Page, Title
+from app.pipeline.schemas import HonorificMode, SourceLang, TranslationOptions
+from app.services.glossary import get_or_create_title, terms_for_title
+from app.services.storage import PageFile, Storage, sha256
+
+CACHE_VERSION = "1"  # naikkan kalau prompt/pipeline berubah dan cache lama harus diabaikan
+
+
+class JobOptions(BaseModel):
+    """Opsi yang dipilih saat membuat job. Disimpan di Job.options_json."""
+
+    source_lang: SourceLang = "auto"
+    honorifics: HonorificMode = "keep"
+    translate_sfx: bool = False
+    instructions: str | None = Field(default=None, max_length=2000)
+    font: str | None = None
+    model: str | None = Field(default=None, description="Override LLM_MODEL untuk job ini")
+
+
+def now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def create_job(
+    session: Session,
+    storage: Storage,
+    *,
+    pages: list[PageFile],
+    options: JobOptions,
+    name: str,
+    title: str | None = None,
+    source: str = "upload",
+    source_url: str | None = None,
+) -> Job:
+    title_row = get_or_create_title(session, title.strip()) if title and title.strip() else None
+    job = Job(
+        id=uuid.uuid4().hex,
+        name=name.strip() or "Tanpa nama",
+        title_id=title_row.id if title_row else None,
+        source=source,
+        source_url=source_url,
+        options_json=options.model_dump_json(),
+        total_pages=len(pages),
+    )
+    session.add(job)
+    for i, page in enumerate(pages, start=1):
+        session.add(
+            Page(
+                job_id=job.id,
+                index=i,
+                original_name=page.name,
+                original_path=storage.save_original(job.id, i, page),
+                image_hash=sha256(page.data),
+            )
+        )
+    session.commit()
+    session.refresh(job)
+    return job
+
+
+def job_options(job: Job) -> JobOptions:
+    return JobOptions.model_validate_json(job.options_json)
+
+
+def job_title(session: Session, job: Job) -> str | None:
+    if job.title_id is None:
+        return None
+    title = session.get(Title, job.title_id)
+    return title.name if title else None
+
+
+def translation_options(session: Session, job: Job) -> TranslationOptions:
+    """Opsi terjemahan lengkap, dengan glosarium TERBARU dari judulnya."""
+    opts = job_options(job)
+    title = job_title(session, job)
+    return TranslationOptions(
+        source_lang=opts.source_lang,
+        honorifics=opts.honorifics,
+        translate_sfx=opts.translate_sfx,
+        title=title,
+        glossary=terms_for_title(session, title) if title else [],
+        extra_instructions=opts.instructions,
+    )
+
+
+def cache_key(image_hash: str, options: TranslationOptions, *, font: str | None, provider: str, model: str) -> str:
+    """Halaman sama + opsi sama (termasuk glosarium, font, model) → hasil sama."""
+    fingerprint = {
+        "v": CACHE_VERSION,
+        "image": image_hash,
+        "options": options.model_dump(mode="json"),
+        "font": font,
+        "provider": provider,
+        "model": model,
+    }
+    return sha256(json.dumps(fingerprint, sort_keys=True, ensure_ascii=False).encode())
+
+
+def refresh_job_status(session: Session, job: Job) -> None:
+    """Hitung ulang progres job dari status halamannya."""
+    pages = list(session.exec(select(Page).where(Page.job_id == job.id)))
+    job.total_pages = len(pages)
+    job.done_pages = sum(p.status == "done" for p in pages)
+    job.failed_pages = sum(p.status == "failed" for p in pages)
+    pending = [p for p in pages if p.status in ("queued", "processing")]
+    if any(p.status == "processing" for p in pages):
+        job.status = "processing"
+    elif pending:
+        job.status = "processing" if job.done_pages or job.failed_pages else "queued"
+    elif job.total_pages and job.failed_pages == job.total_pages:
+        job.status = "failed"
+        job.error = next((p.error for p in pages if p.error), job.error)
+    else:
+        job.status = "done"
+    job.updated_at = now()
+    session.add(job)
+
+
+def page_regions(page: Page) -> list[dict[str, Any]]:
+    return json.loads(page.regions_json) if page.regions_json else []
+
+
+def page_to_dict(page: Page) -> dict[str, Any]:
+    return {
+        "index": page.index,
+        "name": page.original_name,
+        "status": page.status,
+        "error": page.error,
+        "seconds": page.seconds,
+        "from_cache": page.from_cache,
+        "edited": page.edited,
+        # Berubah setiap gambar hasil berubah (render ulang setelah edit) → dipakai app untuk cache-busting.
+        "version": page.result_path.rsplit("/", 1)[-1] if page.result_path else None,
+        "rerender_pending": page.rerender,
+    }
+
+
+def job_to_dict(session: Session, job: Job, *, with_pages: bool = False) -> dict[str, Any]:
+    data: dict[str, Any] = {
+        "id": job.id,
+        "name": job.name,
+        "title": job_title(session, job),
+        "source": job.source,
+        "source_url": job.source_url,
+        "options": job_options(job).model_dump(),
+        "status": job.status,
+        "total_pages": job.total_pages,
+        "done_pages": job.done_pages,
+        "failed_pages": job.failed_pages,
+        "progress": round((job.done_pages + job.failed_pages) / job.total_pages, 3) if job.total_pages else 0,
+        "error": job.error,
+        "created_at": job.created_at.isoformat(),
+        "updated_at": job.updated_at.isoformat(),
+    }
+    if with_pages:
+        pages = session.exec(select(Page).where(Page.job_id == job.id).order_by(col(Page.index)))
+        data["pages"] = [page_to_dict(p) for p in pages]
+    return data
+
+
+def glossary_entry_to_dict(entry: GlossaryEntry) -> dict[str, Any]:
+    return {"id": entry.id, "source": entry.source, "target": entry.target, "note": entry.note}
+

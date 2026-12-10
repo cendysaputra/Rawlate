@@ -9,12 +9,15 @@ from __future__ import annotations
 import io
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from PIL import Image
 
 from app.config import BACKEND_DIR, Settings, get_settings
 from app.pipeline.schemas import TranslationOptions
+
+if TYPE_CHECKING:
+    from app.pipeline.llm_translator import LLMTranslator
 
 ENGINE_FONTS_DIR = BACKEND_DIR / "engine" / "fonts"
 CUSTOM_FONTS_DIR = BACKEND_DIR / "fonts"
@@ -41,6 +44,7 @@ class PageProcessor(Protocol):
         options: TranslationOptions,
         *,
         font: str | None = None,
+        model: str | None = None,
         fixed_translations: list[Region] | None = None,
     ) -> ProcessedPage: ...
 
@@ -72,17 +76,26 @@ class EngineProcessor:
         self.settings = settings or get_settings()
         self._engine = None
         self._config = None
+        self._translators: dict[str, LLMTranslator] = {}
 
     def _ensure_engine(self) -> None:
         if self._engine is not None:
             return
         # Import di sini: berat (torch, model) dan hanya perlu di proses worker.
         from app.pipeline.engine import LLMMangaTranslator, build_engine_config, build_engine_params
-        from app.pipeline.llm_translator import make_translator
 
         params = build_engine_params(use_gpu=self.settings.use_gpu)
-        self._engine = LLMMangaTranslator(params, make_translator(self.settings), TranslationOptions())
+        self._engine = LLMMangaTranslator(params, self._translator(None), TranslationOptions())
         self._config = build_engine_config()
+
+    def _translator(self, model: str | None) -> LLMTranslator:
+        """Satu translator per model (client HTTP dipakai ulang)."""
+        from app.pipeline.llm_translator import make_translator
+
+        name = model or self.settings.llm_model
+        if name not in self._translators:
+            self._translators[name] = make_translator(self.settings.model_copy(update={"llm_model": name}))
+        return self._translators[name]
 
     async def process(
         self,
@@ -90,6 +103,7 @@ class EngineProcessor:
         options: TranslationOptions,
         *,
         font: str | None = None,
+        model: str | None = None,
         fixed_translations: list[Region] | None = None,
     ) -> ProcessedPage:
         from app.pipeline.engine import RegionText
@@ -97,6 +111,8 @@ class EngineProcessor:
         self._ensure_engine()
         assert self._engine is not None
         self._engine.options = options
+        if fixed_translations is None:
+            self._engine.llm = self._translator(model)
         fixed = (
             [RegionText(text=r.text, translation=r.translation) for r in fixed_translations]
             if fixed_translations is not None

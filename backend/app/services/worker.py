@@ -1,0 +1,206 @@
+"""Worker antrean: satu thread, satu halaman pada satu waktu.
+
+Engine sangat berat (CPU/GPU) dan memblokir, jadi dijalankan di thread terpisah dengan event
+loop sendiri. API hanya menulis job/halaman ke SQLite lalu membangunkan worker; status dibaca
+dari database. Antrean bertahan saat server restart (halaman `processing` dikembalikan ke `queued`).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import json
+import logging
+import threading
+import time
+from dataclasses import asdict
+
+from PIL import Image
+from sqlalchemy.engine import Engine
+from sqlmodel import Session, col, select
+
+from app.config import Settings
+from app.models import Job, Page, PageCache
+from app.pipeline.processor import PageProcessor, Region
+from app.services.jobs import cache_key, job_options, now, refresh_job_status, translation_options
+from app.services.storage import Storage
+
+logger = logging.getLogger(__name__)
+
+
+def regions_to_json(regions: list[Region]) -> str:
+    return json.dumps([{"id": i, **asdict(r)} for i, r in enumerate(regions)], ensure_ascii=False)
+
+
+def regions_from_json(raw: str) -> list[Region]:
+    return [Region(text=r["text"], translation=r["translation"]) for r in json.loads(raw)]
+
+
+class Worker:
+    def __init__(self, db: Engine, storage: Storage, processor: PageProcessor, settings: Settings) -> None:
+        self.db = db
+        self.storage = storage
+        self.processor = processor
+        self.settings = settings
+        self._wake = threading.Event()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self.current: tuple[str, int] | None = None  # (job_id, page index) yang sedang diproses
+
+    # --- siklus hidup -----------------------------------------------------------------
+
+    def start(self) -> None:
+        self.recover()
+        self._thread = threading.Thread(target=self._run, name="panelingo-worker", daemon=True)
+        self._thread.start()
+
+    def stop(self, timeout: float = 5.0) -> None:
+        self._stop.set()
+        self._wake.set()
+        if self._thread:
+            self._thread.join(timeout)
+
+    def wake(self) -> None:
+        self._wake.set()
+
+    def recover(self) -> None:
+        """Halaman yang terputus di tengah proses (server mati) diantrekan ulang."""
+        with Session(self.db) as s:
+            for page in s.exec(select(Page).where(Page.status == "processing")):
+                page.status = "queued"
+                s.add(page)
+            s.commit()
+
+    def _run(self) -> None:
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        try:
+            while not self._stop.is_set():
+                if not loop.run_until_complete(self.run_once()):
+                    self._wake.wait(timeout=5.0)
+                    self._wake.clear()
+        finally:
+            loop.close()
+
+    # --- satu langkah -----------------------------------------------------------------
+
+    def _claim_next(self) -> tuple[str, int] | None:
+        with Session(self.db) as s:
+            row = s.exec(
+                select(Page, Job)
+                .join(Job, col(Job.id) == col(Page.job_id))
+                .where((Page.status == "queued") | (col(Page.rerender).is_(True)))
+                .where(Page.status != "processing")
+                .order_by(col(Page.rerender).desc(), col(Job.created_at), col(Page.index))
+                .limit(1)
+            ).first()
+            if row is None:
+                return None
+            page, job = row
+            page.status = "processing"
+            s.add(page)
+            refresh_job_status(s, job)
+            s.commit()
+            return job.id, page.index
+
+    async def run_once(self) -> bool:
+        """Proses satu halaman. Return False kalau antrean kosong."""
+        claimed = self._claim_next()
+        if claimed is None:
+            return False
+        self.current = claimed
+        try:
+            await self._process(*claimed)
+        finally:
+            self.current = None
+        return True
+
+    async def _process(self, job_id: str, index: int) -> None:
+        with Session(self.db) as s:
+            page = s.exec(select(Page).where(Page.job_id == job_id, Page.index == index)).first()
+            job = s.get(Job, job_id)
+            if page is None or job is None:
+                return
+            opts = job_options(job)
+            options = translation_options(s, job)
+            rerender = page.rerender and page.regions_json is not None
+            fixed = regions_from_json(page.regions_json) if rerender and page.regions_json else None
+            original_rel, image_hash = page.original_path, page.image_hash
+
+        model = opts.model or self.settings.llm_model
+        key = cache_key(image_hash, options, font=opts.font, provider=self.settings.llm_provider, model=model)
+        start = time.perf_counter()
+        result_rel: str | None = None
+        regions: list[Region] = []
+        from_cache = False
+        error: str | None = None
+        try:
+            cached = None if rerender else self._cached(key)
+            if cached is not None:
+                result_rel, regions = cached
+                from_cache = True
+            else:
+                image = Image.open(io.BytesIO(self.storage.read(original_rel)))
+                image.load()
+                out = await self.processor.process(
+                    image, options, font=opts.font, model=opts.model, fixed_translations=fixed
+                )
+                regions = out.regions
+                if rerender:
+                    with Session(self.db) as s:
+                        p = s.exec(select(Page).where(Page.job_id == job_id, Page.index == index)).first()
+                        n = (p.edit_count if p else 0) + 1
+                    result_rel = self.storage.save_result(job_id, index, out.png, suffix=f"-e{n}")
+                else:
+                    result_rel = self.storage.save_cache(key, out.png)
+                    self._store_cache(key, result_rel, regions)
+        except Exception as e:  # noqa: BLE001 - simpan error per halaman, lanjut ke halaman lain
+            logger.exception("Gagal memproses %s halaman %d", job_id, index)
+            error = f"{type(e).__name__}: {e}"
+
+        seconds = round(time.perf_counter() - start, 2)
+        with Session(self.db) as s:
+            page = s.exec(select(Page).where(Page.job_id == job_id, Page.index == index)).first()
+            job = s.get(Job, job_id)
+            if page is None or job is None:  # job dihapus saat sedang diproses
+                return
+            if error is None:
+                page.status = "done"
+                page.error = None
+                page.result_path = result_rel
+                page.from_cache = from_cache
+                page.seconds = seconds
+                if rerender:
+                    page.edit_count += 1
+                    page.edited = True
+                    # Pertahankan terjemahan editan pengguna; engine hanya mengisi ulang teks sumber.
+                    page.regions_json = regions_to_json(regions)
+                else:
+                    page.regions_json = regions_to_json(regions)
+            elif rerender:
+                # Render ulang gagal: hasil lama tetap dipakai.
+                page.status = "done" if page.result_path else "failed"
+                page.error = f"Render ulang gagal: {error}"
+            else:
+                page.status = "failed"
+                page.error = error
+            page.rerender = False
+            s.add(page)
+            refresh_job_status(s, job)
+            s.commit()
+
+    def _cached(self, key: str) -> tuple[str, list[Region]] | None:
+        with Session(self.db) as s:
+            hit = s.get(PageCache, key)
+            if hit is None or not self.storage.exists(hit.result_path):
+                return None
+            return hit.result_path, regions_from_json(hit.regions_json)
+
+    def _store_cache(self, key: str, result_rel: str, regions: list[Region]) -> None:
+        with Session(self.db) as s:
+            row = s.get(PageCache, key) or PageCache(key=key, result_path=result_rel, regions_json="[]")
+            row.result_path = result_rel
+            row.regions_json = regions_to_json(regions)
+            row.created_at = now()
+            s.add(row)
+            s.commit()
