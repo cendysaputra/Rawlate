@@ -266,3 +266,11 @@ def test_stitch_option_merges_webtoon_slices(env: tuple[TestClient, FakeProcesso
     assert job["total_pages"] == 1 and job["source"] == "browser"
     assert job["pages"][0]["name"] == "strip-001.png"
     assert upload(client, slices)["total_pages"] == 5
+
+
+def test_library_filter_by_source_url(env: tuple[TestClient, FakeProcessor]) -> None:
+    client, _ = env
+    upload(client, [("1.png", png_bytes())], source="browser", source_url="https://contoh.test/ch1")
+    upload(client, [("1.png", png_bytes())], source="browser", source_url="https://contoh.test/ch2")
+    items = client.get("/library", headers=KEY, params={"source_url": "https://contoh.test/ch2"}).json()["items"]
+    assert [j["source_url"] for j in items] == ["https://contoh.test/ch2"]
