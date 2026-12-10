@@ -1,11 +1,17 @@
-# Dependency backend (di luar engine). Engine: pip install -r engine/requirements.txt
+# Dependency backend di luar engine. Engine: pip install -r engine/requirements.txt
+# (fastapi, uvicorn, python-multipart, httpx sudah ikut dari engine; dipin minimum di sini juga)
 anthropic>=2.14,<3
 openai>=3.28,<4
+fastapi>=0.143
+uvicorn>=0.54
+python-multipart>=0.0.32
 pydantic>=2.14,<3
 pydantic-settings>=2.16,<3
 sqlmodel>=0.0.50
 python-dotenv>=1.2
 
 # Dev
+httpx>=0.28
 pytest>=9.2
 pytest-asyncio>=1.0
+ruff>=0.17
