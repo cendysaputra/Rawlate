@@ -75,41 +75,41 @@ Autentikasi: satu API key statis di header (`X-API-Key`), cukup untuk pemakaian 
 ## 5. Fase Pengerjaan
 
 ### Fase 0 — Setup & uji engine (1–2 hari)
-- [ ] Clone `manga-image-translator` sebagai submodule, jalankan sesuai README-nya.
-- [ ] Tes 5–10 halaman (Jepang & Korea) dengan translator bawaan.
-- [ ] Catat kualitas deteksi, OCR, dan waktu proses per halaman (CPU vs GPU).
+- [x] Clone `manga-image-translator` sebagai submodule, jalankan sesuai README-nya.
+- [x] Tes 5–10 halaman (Jepang & Korea) dengan translator bawaan. _(5 halaman sintetis; lihat docs/FASE0.md)_
+- [x] Catat kualitas deteksi, OCR, dan waktu proses per halaman (CPU vs GPU).
 
 ### Fase 1 — Translator LLM (1–2 hari)
-- [ ] Buat translator custom yang memanggil Claude API (atau OpenAI-compatible).
-- [ ] Kirim **semua teks satu halaman sekaligus** dalam satu request, dengan urutan baca, supaya konteksnya konsisten.
-- [ ] Prompt sistem: gaya bahasa santai/natural, pertahankan honorifik (-san, -kun) atau ganti (bisa diatur), jangan terjemahkan SFX kecuali diminta.
-- [ ] Output JSON terstruktur (`[{id, translation}]`), dengan validasi dan retry kalau format rusak.
-- [ ] Glosarium per judul (nama karakter, istilah) disimpan di SQLite dan disisipkan ke prompt.
+- [x] Buat translator custom yang memanggil Claude API (atau OpenAI-compatible).
+- [x] Kirim **semua teks satu halaman sekaligus** dalam satu request, dengan urutan baca, supaya konteksnya konsisten.
+- [x] Prompt sistem: gaya bahasa santai/natural, pertahankan honorifik (-san, -kun) atau ganti (bisa diatur), jangan terjemahkan SFX kecuali diminta.
+- [x] Output JSON terstruktur (`[{id, translation}]`), dengan validasi dan retry kalau format rusak.
+- [x] Glosarium per judul (nama karakter, istilah) disimpan di SQLite dan disisipkan ke prompt.
 
 ### Fase 2 — Backend FastAPI (2–3 hari)
-- [ ] Endpoint sesuai tabel di bagian 4.
-- [ ] Job queue sederhana (asyncio + worker tunggal, atau RQ/Celery kalau perlu).
-- [ ] Ekstrak CBZ/ZIP, urutkan halaman secara natural (1, 2, 10, bukan 1, 10, 2).
-- [ ] Cache berbasis hash gambar, supaya halaman yang sama tidak diterjemahkan dua kali.
-- [ ] Dockerfile (+ opsi GPU).
+- [x] Endpoint sesuai tabel di bagian 4.
+- [x] Job queue sederhana (asyncio + worker tunggal, atau RQ/Celery kalau perlu).
+- [x] Ekstrak CBZ/ZIP, urutkan halaman secara natural (1, 2, 10, bukan 1, 10, 2).
+- [x] Cache berbasis hash gambar, supaya halaman yang sama tidak diterjemahkan dua kali.
+- [x] Dockerfile (+ opsi GPU). _(build belum bisa diuji di sandbox: proxy memblokir apt)_
 
 ### Fase 3 — Mobile app Expo (3–5 hari)
-- [ ] Layar **Library**: daftar chapter.
-- [ ] Layar **Upload**: pilih gambar/CBZ (expo-document-picker / image-picker), pilih bahasa sumber.
-- [ ] Layar **Progress**: polling status job.
-- [ ] Layar **Reader**: mode vertikal (webtoon) dan horizontal RTL (manga), pinch-zoom, toggle asli/terjemahan.
-- [ ] Settings: URL server, API key, bahasa default, model LLM.
-- [ ] Share intent: kirim gambar dari app lain langsung ke app ini.
+- [x] Layar **Library**: daftar chapter.
+- [x] Layar **Upload**: pilih gambar/CBZ (expo-document-picker / image-picker), pilih bahasa sumber.
+- [x] Layar **Progress**: polling status job.
+- [x] Layar **Reader**: mode vertikal (webtoon) dan horizontal RTL (manga), pinch-zoom, toggle asli/terjemahan.
+- [x] Settings: URL server, API key, bahasa default, model LLM.
+- [x] Share intent: kirim gambar dari app lain langsung ke app ini.
 
 ### Fase 4 — Peningkatan kualitas (opsional)
-- [ ] Edit terjemahan per balon secara manual dari reader, lalu render ulang.
-- [ ] Pilih font komik (mis. Anime Ace, Wild Words, atau font gratis sejenis).
-- [ ] Download untuk baca offline.
+- [x] Edit terjemahan per balon secara manual dari reader, lalu render ulang.
+- [x] Pilih font komik (mis. Anime Ace, Wild Words, atau font gratis sejenis).
+- [x] Download untuk baca offline.
 
 ### Fase 5 — Browser bawaan (opsional, paling kompleks)
-- [ ] WebView di app + script injeksi untuk mendeteksi `<img>` halaman chapter.
-- [ ] Kirim URL/gambar ke backend, lalu ganti gambar di WebView dengan hasilnya.
-- [ ] Tangani lazy-load, gambar yang dipotong-potong (sliced webtoon), dan proteksi hotlink (ambil gambar lewat app, bukan lewat server).
+- [x] WebView di app + script injeksi untuk mendeteksi `<img>` halaman chapter.
+- [x] Kirim URL/gambar ke backend, lalu ganti gambar di WebView dengan hasilnya.
+- [x] Tangani lazy-load, gambar yang dipotong-potong (sliced webtoon), dan proteksi hotlink (ambil gambar lewat app, bukan lewat server).
 
 ## 6. Estimasi Biaya
 

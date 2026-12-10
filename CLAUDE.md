@@ -26,13 +26,26 @@ python -m pytest                                   # tes unit
 python scripts/test_engine.py                      # uji engine dengan translator bawaan (Fase 0)
 python scripts/translate_llm.py --source-lang ja   # terjemahan LLM (Fase 1)
 python scripts/glossary.py add "Judul" "先輩" "Senpai"
+uvicorn app.main:app --host 0.0.0.0 --port 8000    # API (Fase 2)
+
+cd mobile && npm install
+npx tsc --noEmit                                   # typecheck app
+npx expo start                                     # app (browser in-app butuh development build)
 ```
+Pasang dependensi app dengan `npx expo install <paket>` (bukan npm add) supaya versinya cocok dengan SDK.
 
 ## Struktur pipeline
 - `app/pipeline/llm_translator.py`: translator LLM (Claude / OpenAI-compatible), satu request per halaman, validasi JSON + retry.
 - `app/pipeline/prompt.py`: system prompt (gaya, honorifik, SFX) dan prompt per halaman (glosarium).
 - `app/pipeline/engine.py`: subclass engine yang mengganti tahap terjemahan dengan LLM.
 - `app/services/glossary.py` + `app/models.py`: glosarium per judul di SQLite.
+- `app/services/worker.py`: antrean job (SQLite) + cache hash gambar; `app/services/webtoon.py`: sambung/potong ulang webtoon.
+- `app/routes/`: endpoint FastAPI (lihat docs/FASE2.md).
+
+## Struktur app (`mobile/src`)
+- `app/(tabs)/index.tsx`: browser in-app (layar awal); skrip injeksi di `lib/browserScript.ts`.
+- `app/(tabs)/library.tsx`, `upload.tsx`, `settings.tsx`; `app/job`, `app/reader`, `app/edit`, `app/glossary`.
+- `lib/api.ts`: klien API (header `X-API-Key`). API key tidak boleh masuk ke halaman situs di WebView.
 
 ## Catatan
 - Pemakaian pribadi saja: jangan publikasikan hasil terjemahan (hak cipta).
