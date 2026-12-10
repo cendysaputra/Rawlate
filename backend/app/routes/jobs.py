@@ -16,7 +16,7 @@ from app.config import Settings
 from app.models import Page
 from app.pipeline.processor import available_fonts
 from app.routes.deps import get_app_settings, get_db, get_storage, get_worker, load_job, load_page
-from app.services.jobs import JobOptions, create_job, job_to_dict, page_regions, refresh_job_status
+from app.services.jobs import JobOptions, create_job, job_options, job_to_dict, page_regions, refresh_job_status
 from app.services.storage import Storage, UploadError, collect_pages
 from app.services.worker import Worker
 
@@ -174,6 +174,34 @@ def update_page_text(job_id: str, index: int, body: TextUpdate, session: DB, wor
     session.commit()
     worker.wake()
     return {"index": page.index, "rerender_pending": True, "regions": regions}
+
+
+class FontUpdate(BaseModel):
+    font: str | None = None
+
+
+@router.post("/{job_id}/font", status_code=202)
+def change_font(job_id: str, body: FontUpdate, session: DB, worker: WK) -> dict[str, Any]:
+    """Fase 4: ganti font satu chapter, lalu render ulang semua halaman yang sudah punya teks."""
+    job = load_job(session, job_id)
+    font = body.font or None
+    if font and font not in available_fonts():
+        raise HTTPException(422, f"Font tidak dikenal: {font}")
+    options = job_options(job)
+    options.font = font
+    job.options_json = options.model_dump_json()
+    session.add(job)
+    pages = session.exec(select(Page).where(Page.job_id == job_id, Page.status == "done")).all()
+    queued = 0
+    for page in pages:
+        if page.regions_json is None:
+            continue
+        page.rerender = True
+        session.add(page)
+        queued += 1
+    session.commit()
+    worker.wake()
+    return {"font": font, "rerender_pages": queued}
 
 
 @router.post("/{job_id}/pages/{index}/retry", status_code=202)

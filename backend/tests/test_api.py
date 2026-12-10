@@ -174,6 +174,23 @@ def test_edit_and_rerender(env: tuple[TestClient, FakeProcessor]) -> None:
     assert bad.status_code == 422
 
 
+def test_change_font_rerenders_chapter(env: tuple[TestClient, FakeProcessor]) -> None:
+    client, proc = env
+    font = client.get("/fonts", headers=KEY).json()["fonts"][0]
+    jid = upload(client, [("1.png", png_bytes()), ("2.png", png_bytes("red"))])["id"]
+    drain(client)
+    assert client.post(f"/jobs/{jid}/font", headers=KEY, json={"font": "tidak-ada.ttf"}).status_code == 422
+
+    r = client.post(f"/jobs/{jid}/font", headers=KEY, json={"font": font})
+    assert r.status_code == 202 and r.json()["rerender_pages"] == 2
+    drain(client)
+    assert [c["font"] for c in proc.calls[-2:]] == [font, font]
+    assert all(c["fixed"] is not None for c in proc.calls[-2:])
+    job = client.get(f"/jobs/{jid}", headers=KEY).json()
+    assert job["options"]["font"] == font
+    assert all(p["edited"] for p in job["pages"])
+
+
 def test_failed_page_and_retry(env: tuple[TestClient, FakeProcessor]) -> None:
     client, proc = env
     proc.fail_next = True
