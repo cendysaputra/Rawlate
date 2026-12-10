@@ -18,6 +18,7 @@ from PIL import Image
 from app.config import BACKEND_DIR
 from app.pipeline.llm_translator import LLMTranslator
 from app.pipeline.schemas import TranslationOptions
+from app.pipeline.typeset import typeset
 
 ENGINE_DIR = BACKEND_DIR / "engine"
 if str(ENGINE_DIR) not in sys.path:
@@ -26,6 +27,7 @@ if str(ENGINE_DIR) not in sys.path:
 os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
 
 from manga_translator import Config  # noqa: E402
+from manga_translator.config import Renderer  # noqa: E402
 from manga_translator.args import parser as engine_parser  # noqa: E402
 from manga_translator.mode.local import MangaTranslatorLocal  # noqa: E402
 from manga_translator.save import save_result  # noqa: E402
@@ -132,6 +134,12 @@ class LLMMangaTranslator(MangaTranslatorLocal):
             for r in (ctx.text_regions or [])
         ]
         return PageOutput(image=ctx.result, regions=regions, ctx=ctx)
+
+    async def _run_text_rendering(self, config: Config, ctx: Any) -> Any:
+        # Typesetter sendiri: teks mengikuti bentuk balon, tanpa memenggal kata (lihat typeset.py).
+        if config.render.renderer != Renderer.default:
+            return await super()._run_text_rendering(config, ctx)
+        return typeset(ctx.img_inpainted, list(ctx.text_regions or []), self.font_path)
 
 
 def match_fixed_translations(texts: list[str], fixed: list[RegionText]) -> list[str]:
