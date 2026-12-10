@@ -1,0 +1,86 @@
+from __future__ import annotations
+
+import io
+import zipfile
+from pathlib import Path
+
+import pytest
+from PIL import Image
+
+from app.services.storage import Storage, UploadError, collect_pages, extract_archive, natural_sorted
+
+
+def png_bytes(color: str = "white", size: tuple[int, int] = (20, 30)) -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", size, color).save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def make_zip(entries: dict[str, bytes]) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        for name, data in entries.items():
+            zf.writestr(name, data)
+    return buf.getvalue()
+
+
+LIMITS = {"max_total_bytes": 10_000_000, "max_pages": 100}
+
+
+def test_natural_sort() -> None:
+    assert natural_sorted(["p10.png", "p2.png", "p1.png", "P3.png"]) == ["p1.png", "p2.png", "P3.png", "p10.png"]
+    assert natural_sorted(["ch2/1.jpg", "ch10/1.jpg", "ch1/12.jpg", "ch1/2.jpg"]) == [
+        "ch1/2.jpg",
+        "ch1/12.jpg",
+        "ch2/1.jpg",
+        "ch10/1.jpg",
+    ]
+
+
+def test_extract_cbz_orders_and_skips_junk() -> None:
+    data = make_zip(
+        {
+            "10.png": png_bytes(),
+            "2.png": png_bytes(),
+            "1.jpg": png_bytes(),
+            "__MACOSX/._1.jpg": b"junk",
+            ".hidden.png": png_bytes(),
+            "info.txt": b"x",
+            "sub/": b"",
+        }
+    )
+    assert [p.name for p in extract_archive(data, **LIMITS)] == ["1.jpg", "2.png", "10.png"]
+
+
+def test_extract_rejects_bad_inputs() -> None:
+    with pytest.raises(UploadError, match="rusak"):
+        extract_archive(b"bukan zip", **LIMITS)
+    with pytest.raises(UploadError, match="tidak berisi gambar"):
+        extract_archive(make_zip({"a.txt": b"x"}), **LIMITS)
+    with pytest.raises(UploadError, match="Bukan gambar"):
+        extract_archive(make_zip({"a.png": b"palsu"}), **LIMITS)
+    with pytest.raises(UploadError, match="terlalu besar"):
+        extract_archive(make_zip({"a.png": png_bytes(size=(500, 500))}), max_total_bytes=100, max_pages=10)
+    with pytest.raises(UploadError, match="Terlalu banyak"):
+        extract_archive(make_zip({f"{i}.png": png_bytes() for i in range(3)}), max_total_bytes=10**7, max_pages=2)
+
+
+def test_collect_pages_mixed() -> None:
+    files = [("b10.png", png_bytes()), ("b2.png", png_bytes()), ("a.cbz", make_zip({"2.png": png_bytes(), "1.png": png_bytes()}))]
+    assert [p.name for p in collect_pages(files, **LIMITS)] == ["1.png", "2.png", "b2.png", "b10.png"]
+    with pytest.raises(UploadError, match="tidak didukung"):
+        collect_pages([("x.pdf", b"%PDF")], **LIMITS)
+    with pytest.raises(UploadError, match="Tidak ada"):
+        collect_pages([], **LIMITS)
+
+
+def test_storage_paths(tmp_path: Path) -> None:
+    st = Storage(tmp_path)
+    (page,) = collect_pages([("a.png", png_bytes())], **LIMITS)
+    rel = st.save_original("job1", 1, page)
+    assert rel == "jobs/job1/original/0001.png" and st.exists(rel)
+    assert st.read(rel) == page.data
+    with pytest.raises(ValueError):
+        st.abs("../luar.txt")
+    st.delete_job("job1")
+    assert not st.exists(rel)
