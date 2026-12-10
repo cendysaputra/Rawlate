@@ -109,7 +109,7 @@ class LLMMangaTranslator(MangaTranslatorLocal):
             translations = match_fixed_translations(texts, self.fixed_translations)
         else:
             translations = await self.llm.translate_page(texts, self.options)
-        self.last_dispatch = [RegionText(text=t, translation=tr) for t, tr in zip(texts, translations)]
+        self.last_dispatch = [RegionText(text=t, translation=tr) for t, tr in zip(texts, translations, strict=True)]
         return translations
 
     async def translate_image(
@@ -140,7 +140,7 @@ def match_fixed_translations(texts: list[str], fixed: list[RegionText]) -> list[
     Deteksi + OCR deterministik, jadi biasanya urutan dan jumlahnya sama persis → cocokkan per indeks.
     Kalau berbeda (mis. engine diperbarui), cocokkan berdasarkan teks sumber; yang tidak ketemu → kosong.
     """
-    if len(texts) == len(fixed) and all(t == f.text for t, f in zip(texts, fixed)):
+    if len(texts) == len(fixed) and all(t == f.text for t, f in zip(texts, fixed, strict=True)):
         return [f.translation for f in fixed]
     by_text: dict[str, str] = {}
     for f in fixed:
