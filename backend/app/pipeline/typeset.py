@@ -31,10 +31,10 @@ CLEAN_TOLERANCE = 10  # piksel balon yang lebih beda dari ini dianggap sisa glyp
 MIN_FILL_RATIO = 0.8  # area seragam / area balon terisi; lebih kecil → kemungkinan gambar, bukan balon
 MAX_BUBBLE_FRACTION = 0.35  # balon tidak mungkin lebih dari ini terhadap luas halaman
 LINE_HEIGHT = 1.18
-SIZE_GROWTH = 1.15
+SIZE_GROWTH = 1.15  # ukuran font maksimum relatif terhadap ukuran glyph teks asli
 TARGET_CAP_RATIO = 0.8  # tinggi huruf kapital / ukuran font yang dijadikan acuan
-CONDENSE = 0.82  # pemadatan horizontal maksimum untuk balon sempit
-CONDENSE_GAIN = 1.15  # dipakai hanya kalau ukuran font naik minimal segini  # ukuran font maksimum relatif terhadap ukuran glyph teks asli
+CONDENSE = 0.9  # pemadatan horizontal maksimum untuk balon sempit
+CONDENSE_GAIN = 1.2  # dipakai hanya kalau ukuran font naik minimal segini
 
 
 @dataclass
@@ -303,13 +303,18 @@ def _cap_scale(font_path: str) -> float:
     return min(1.5, max(1.0, TARGET_CAP_RATIO / ratio))
 
 
-def _font_has_glyphs(font_path: str, text: str) -> bool:
+@lru_cache(maxsize=4096)
+def _glyph_bitmap(font_path: str, ch: str) -> bytes:
     font = _font(font_path, 20)
-    notdef = font.getmask("￿").getbbox()
-    for ch in set(text) - {" "}:
-        if font.getmask(ch).getbbox() == notdef and not ch.isspace():
-            return False
-    return True
+    im = Image.new("L", (48, 48), 0)
+    ImageDraw.Draw(im).text((4, 4), ch, font=font, fill=255)
+    return im.tobytes()
+
+
+def _font_has_glyphs(font_path: str, text: str) -> bool:
+    """False kalau ada karakter yang dirender sebagai glyph "tidak ada" (kotak .notdef)."""
+    notdef = _glyph_bitmap(font_path, "\uffff")
+    return all(ch.isspace() or _glyph_bitmap(font_path, ch) != notdef for ch in set(text))
 
 
 def typeset(
@@ -411,12 +416,15 @@ def _draw_condensed(
     condense: float,
 ) -> None:
     """Gambar satu baris lalu padatkan secara horizontal sebelum ditempel."""
+    # bbox relatif terhadap titik jangkar; tidak simetris (kaki huruf g/y/p menjorok ke bawah).
     x0, y0, x1, y1 = font.getbbox(line, anchor="mm", stroke_width=stroke)
-    w, h = int(x1 - x0) + 4, int(y1 - y0) + 4
+    pad = 2
+    w, h = int(x1 - x0) + 2 * pad, int(y1 - y0) + 2 * pad
+    ax, ay = pad - x0, pad - y0  # posisi jangkar di dalam layer
     layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     ImageDraw.Draw(layer).text(
-        (w / 2, h / 2), line, font=font, fill=(*fill, 255), anchor="mm", stroke_width=stroke, stroke_fill=stroke_fill
+        (ax, ay), line, font=font, fill=(*fill, 255), anchor="mm", stroke_width=stroke, stroke_fill=stroke_fill
     )
     nw = max(1, round(w * condense))
     layer = layer.resize((nw, h), Image.LANCZOS)
-    image.paste(layer, (round(center[0] - nw / 2), round(center[1] - h / 2)), layer)
+    image.paste(layer, (round(center[0] - ax * condense), round(center[1] - ay)), layer)

@@ -56,3 +56,32 @@ def test_typeset_cleans_leftover_and_draws_inside_bubble() -> None:
     dark = np.nonzero(out[130:470, 180:320].max(axis=2) < 100)
     assert len(dark[0]) > 50  # teks tergambar di dalam balon
     assert (out[:, :150] == 200).all()  # di luar balon tidak berubah
+
+
+def test_condensed_text_keeps_descenders() -> None:
+    from PIL import Image, ImageDraw
+
+    from app.pipeline.typeset import _draw_condensed, _font
+
+    font = _font(str(DEFAULT_FONT), 40)
+    normal = Image.new("RGB", (300, 120), "white")
+    ImageDraw.Draw(normal).text((150, 60), "pagi nggak", font=font, fill=(0, 0, 0), anchor="mm")
+    dense = Image.new("RGB", (300, 120), "white")
+    _draw_condensed(dense, (150, 60), "pagi nggak", font, (0, 0, 0), 0, None, 0.82)
+
+    def ink_rows(im: Image.Image) -> tuple[int, int]:
+        rows = np.nonzero((np.asarray(im).min(axis=2) < 128).any(axis=1))[0]
+        return int(rows[0]), int(rows[-1])
+
+    top_n, bottom_n = ink_rows(normal)
+    top_d, bottom_d = ink_rows(dense)
+    assert abs(top_n - top_d) <= 1
+    assert abs(bottom_n - bottom_d) <= 1  # kaki huruf g/p tidak terpotong
+
+
+def test_glyph_check_accepts_latin_and_rejects_cjk() -> None:
+    from app.pipeline.typeset import _font_has_glyphs
+
+    path = str(DEFAULT_FONT)
+    assert _font_has_glyphs(path, "Selamat pagi! Nggak, sekolah? Sih…")
+    assert not _font_has_glyphs(path, "先輩")
