@@ -1,6 +1,10 @@
 # CLAUDE.md — Aturan kerja
 
-Rencana lengkap ada di `PLAN.md`. Kerjakan per fase, dan jangan lanjut ke fase berikutnya sebelum pemilik repo mengonfirmasi hasil fase sebelumnya.
+Rencana lengkap ada di `PLAN.md`. Kerjakan per fase. Pemilik repo sudah mengizinkan semua fase dikerjakan berturut-turut tanpa konfirmasi per fase; hasilnya dicek belakangan.
+
+## Git
+- Commit kecil per perubahan yang berdiri sendiri, lalu push ke `main` (dan branch kerja) supaya setiap langkah terdokumentasi.
+- Jangan buat commit kosong atau commit tanpa perubahan berarti.
 
 ## Stack
 - Backend: Python 3.11+ (venv di `backend/.venv`), FastAPI, SQLModel/SQLite.
