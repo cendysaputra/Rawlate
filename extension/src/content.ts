@@ -13,6 +13,8 @@ import {
 } from '../../shared/scan';
 import { PORT_NAME, type BgToPage, type PageToBg, type TabCommand, type TabState } from './protocol';
 
+declare const __FIREFOX__: boolean;
+
 const AUTO_MIN_IMAGES = 2;
 const g = globalThis as unknown as { __panelingoExt?: boolean };
 
@@ -137,6 +139,8 @@ function main(): void {
   // ---------- results ----------
 
   function dataUrlToBlobUrl(dataUrl: string): string {
+    // Firefox: page can't load content-script blob URLs
+    if (__FIREFOX__) return dataUrl;
     const [meta, b64] = dataUrl.split(',', 2);
     const mime = meta.match(/data:([^;]+)/)?.[1] ?? 'image/png';
     const bin = atob(b64);
@@ -145,11 +149,15 @@ function main(): void {
     return URL.createObjectURL(new Blob([bytes], { type: mime }));
   }
 
+  function revoke(url: string): void {
+    if (url.startsWith('blob:')) URL.revokeObjectURL(url);
+  }
+
   function applyResult(k: number, m: 'swap' | 'insert', url: string): void {
     if (m !== mode) {
       // Mode switch: start over
       restoreImages(imgs, inserted);
-      results.forEach((u) => URL.revokeObjectURL(u));
+      results.forEach(revoke);
       results = new Map();
       mode = m;
     }
@@ -246,7 +254,7 @@ function main(): void {
     if (busy()) return;
     hidden = false;
     restoreImages(imgs, inserted);
-    results.forEach((u) => URL.revokeObjectURL(u));
+    results.forEach(revoke);
     results = new Map();
     mode = 'swap';
     setState({ phase: 'scanning' });
@@ -349,7 +357,7 @@ function main(): void {
     disconnect();
     imgs = [];
     inserted.splice(0);
-    results.forEach((u) => URL.revokeObjectURL(u));
+    results.forEach(revoke);
     results = new Map();
     prefetchUrls = [];
     setState({ phase: 'idle' });

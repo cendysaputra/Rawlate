@@ -8,7 +8,8 @@
     "build:chrome": "node build.mjs chrome",
     "build:firefox": "node build.mjs firefox",
     "typecheck": "tsc --noEmit",
-    "test": "node --test tests/*.test.mjs"
+    "test": "node --test tests/*.test.mjs",
+    "sign:firefox": "npx web-ext sign --source-dir dist/firefox --channel unlisted --artifacts-dir dist/signed"
   },
   "devDependencies": {
     "@types/chrome": "^0.3.10",

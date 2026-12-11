@@ -51,6 +51,7 @@ async function buildTarget(target) {
     minify: false,
     legalComments: 'none',
     logLevel: 'warning',
+    define: { __FIREFOX__: String(target === 'firefox') },
   });
   cpSync(`${root}static/`, out, { recursive: true });
   writeFileSync(`${out}manifest.json`, `${JSON.stringify(manifest(target), null, 2)}\n`);
