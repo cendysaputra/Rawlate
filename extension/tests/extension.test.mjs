@@ -16,7 +16,7 @@ async function loadTs(rel) {
   return import(`data:text/javascript;base64,${Buffer.from(out.outputFiles[0].text).toString('base64')}`);
 }
 
-const { parsePageMessage, originPattern } = await loadTs('../src/protocol.ts');
+const { parsePageMessage, originPattern, hostPermissionOrigins } = await loadTs('../src/protocol.ts');
 
 test('rejects junk messages', () => {
   assert.equal(parsePageMessage(null), null);
@@ -54,6 +54,17 @@ test('page bytes accept data urls only', () => {
 test('origin pattern', () => {
   assert.equal(originPattern('https://a.test:8443/x?y'), 'https://a.test:8443/*');
   assert.equal(originPattern('chrome://extensions'), null);
+});
+
+test('image host permissions fit the optional host patterns', () => {
+  assert.deepEqual(hostPermissionOrigins(['page-edge.kakao.com', 'page-edge.kakao.com', 'bad host/x']), [
+    'https://page-edge.kakao.com/*',
+    'http://page-edge.kakao.com/*',
+  ]);
+  const optional = manifest('chrome').optional_host_permissions;
+  for (const o of hostPermissionOrigins(['a.test', 'b.test:8080'])) {
+    assert.ok(optional.some((p) => p.split('://')[0] === o.split('://')[0]), o);
+  }
 });
 
 test('manifest asks for minimal permissions', () => {

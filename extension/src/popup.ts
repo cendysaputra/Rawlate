@@ -1,6 +1,6 @@
 // Popup
 
-import { originPattern, type TabState } from './protocol';
+import { hostPermissionOrigins, originPattern, type TabState } from './protocol';
 import { isConfigured, loadSettings, saveSettings } from './settings';
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;
@@ -91,8 +91,20 @@ cancelBtn.onclick = async () => {
 };
 grantBtn.onclick = async () => {
   // Must run inside the click
-  const ok = await chrome.permissions.request({ origins: blocked.map((h) => `*://${h}/*`) });
-  if (ok) await start();
+  let ok: boolean;
+  try {
+    ok = await chrome.permissions.request({ origins: hostPermissionOrigins(blocked) });
+  } catch (e) {
+    statusEl.textContent = `Izin gagal diminta: ${(e as Error).message}`;
+    statusEl.className = 'error';
+    return;
+  }
+  if (!ok) {
+    statusEl.textContent = 'Izin tidak diberikan.';
+    statusEl.className = 'error';
+    return;
+  }
+  await start();
 };
 autoBox.onchange = async () => {
   if (!origin) return;
