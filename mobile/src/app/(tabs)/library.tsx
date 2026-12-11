@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import { Pressable, RefreshControl, SectionList, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { router, useFocusEffect } from 'expo-router';
 
 import { Badge, Body, Button, Card, Chips, ErrorText, ProgressBar, Screen, statusColor, useColors } from '@/components/ui';
 import { api, authHeaders, originalImageUrl, pageImageUrl, STATUS_LABELS } from '@/lib/api';
 import { usePolling } from '@/lib/hooks';
+import { groupJobs, type JobGroup } from '@/lib/library';
 import { listOffline, type OfflineMeta } from '@/lib/offline';
 import { isConfigured, useSettings } from '@/lib/settings';
 import type { Job } from '@/lib/types';
@@ -20,6 +21,7 @@ export default function LibraryScreen() {
   const configured = isConfigured(settings);
   const [filter, setFilter] = useState<Filter>('all');
   const [offline, setOffline] = useState<OfflineMeta[]>([]);
+  const [grouped, setGrouped] = useState(true);
 
   const { data, error, loading, refresh } = usePolling(() => api.library(settings), {
     enabled: loaded && configured,
@@ -49,6 +51,11 @@ export default function LibraryScreen() {
     if (filter === 'done') return jobs.filter((j) => j.status === 'done');
     return jobs;
   }, [data, error, filter, offline]);
+
+  const sections: JobGroup[] = useMemo(
+    () => (grouped ? groupJobs(items) : [{ key: 'all', title: '', kind: 'none', data: items }]),
+    [grouped, items],
+  );
 
   if (loaded && !configured) {
     return (
@@ -83,12 +90,28 @@ export default function LibraryScreen() {
             { value: 'offline', label: `Offline (${offline.length})` },
           ]}
         />
+        <Chips<'group' | 'flat'>
+          value={grouped ? 'group' : 'flat'}
+          onChange={(v) => setGrouped(v === 'group')}
+          options={[
+            { value: 'group', label: 'Per judul' },
+            { value: 'flat', label: 'Terbaru' },
+          ]}
+        />
         {error && filter !== 'offline' ? <ErrorText>{error}</ErrorText> : null}
       </View>
-      <FlatList
-        data={items}
+      <SectionList
+        sections={items.length ? sections : []}
         keyExtractor={(j) => j.id}
+        stickySectionHeadersEnabled={false}
         contentContainerStyle={{ padding: 16, paddingTop: 4, gap: 12 }}
+        renderSectionHeader={({ section }) =>
+          grouped && section.title ? (
+            <Text style={[styles.section, { color: c.muted }]} accessibilityRole="header">
+              {section.title} · {section.data.length}
+            </Text>
+          ) : null
+        }
         refreshControl={
           <RefreshControl
             refreshing={loading && !!data}
@@ -171,4 +194,5 @@ function JobRow({
 const styles = StyleSheet.create({
   filters: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 8, gap: 8 },
   cover: { width: 64, height: 90, borderRadius: 6 },
+  section: { fontSize: 13, fontWeight: '800', textTransform: 'uppercase', letterSpacing: 0.5, marginTop: 8 },
 });
