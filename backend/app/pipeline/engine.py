@@ -71,7 +71,7 @@ def build_engine_config(
     return Config(**cfg)
 
 
-def build_engine_params(*, use_gpu: bool = False, verbose: bool = False) -> dict[str, Any]:
+def build_engine_params(*, use_gpu: bool = False, verbose: bool = False, model_dir: str = "") -> dict[str, Any]:
     """Engine CLI defaults."""
     argv: list[str] = []
     if use_gpu:
@@ -79,7 +79,10 @@ def build_engine_params(*, use_gpu: bool = False, verbose: bool = False) -> dict
     if verbose:
         argv.append("-v")
     argv += ["local", "-i", str(BACKEND_DIR)]  # required, unused
-    return vars(engine_parser.parse_args(argv))
+    params = vars(engine_parser.parse_args(argv))
+    if model_dir:
+        params["model_dir"] = model_dir
+    return params
 
 
 class LLMMangaTranslator(MangaTranslatorLocal):

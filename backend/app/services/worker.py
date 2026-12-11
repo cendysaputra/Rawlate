@@ -15,6 +15,7 @@ from sqlmodel import Session, col, select
 
 from app.config import Settings
 from app.models import Job, Page, PageCache
+from app.pipeline.errors import RateLimitedError
 from app.pipeline.processor import PageProcessor, Region
 from app.services.jobs import (
     cache_key,
@@ -24,9 +25,17 @@ from app.services.jobs import (
     refresh_job_status,
     translation_options,
 )
+from app.services.quota import quota_exhausted, record_llm_page
 from app.services.storage import Storage, encode_result, match_size, open_image
 
 PURGE_INTERVAL = 3600.0
+# 429 deferrals before failing
+MAX_DEFERRALS = 24
+
+
+def defer_minutes(deferrals: int) -> int:
+    """1, 2, 4 … 60 minutes."""
+    return min(60, 2 ** max(deferrals - 1, 0))
 
 logger = logging.getLogger(__name__)
 
@@ -123,10 +132,14 @@ class Worker:
 
     def _claim_next(self) -> tuple[str, int] | None:
         with Session(self.db) as s:
+            # Re-renders need no LLM: never held
+            ready = (Page.status == "queued") & (col(Page.retry_at).is_(None) | (col(Page.retry_at) <= now()))
+            if quota_exhausted(s, self.settings):
+                ready = ready & col(Page.rerender).is_(True)
             row = s.exec(
                 select(Page, Job)
                 .join(Job, col(Job.id) == col(Page.job_id))
-                .where((Page.status == "queued") | (col(Page.rerender).is_(True)))
+                .where(ready | col(Page.rerender).is_(True))
                 .where(Page.status != "processing")
                 .order_by(col(Page.rerender).desc(), col(Job.created_at), col(Page.index))
                 .limit(1)
@@ -192,6 +205,7 @@ class Worker:
         regions: list[Region] = []
         from_cache = False
         error: str | None = None
+        rate_limited = False
         try:
             cached = None if rerender else self._cached(key)
             if cached is not None:
@@ -216,6 +230,10 @@ class Worker:
                 else:
                     result_rel = self.storage.save_cache(key, data, ext)
                     self._store_cache(key, result_rel, regions)
+        except RateLimitedError as e:
+            logger.warning("Rate limited on %s page %d: deferring", job_id, index)
+            error = str(e)
+            rate_limited = True
         except Exception as e:  # noqa: BLE001
             logger.exception("Failed to process %s page %d", job_id, index)
             error = f"{type(e).__name__}: {e}"
@@ -227,7 +245,11 @@ class Worker:
             if page is None or job is None:  # job deleted
                 self.storage.delete_job(job_id)  # drop leftovers
                 return
+            if error is None and not from_cache and not rerender and any(r.text.strip() for r in regions):
+                record_llm_page(s, self.settings)
             if error is None:
+                page.retry_at = None
+                page.deferrals = 0
                 previous = page.result_path
                 page.status = "done"
                 page.error = None
@@ -244,6 +266,15 @@ class Worker:
                     page.regions_json = regions_to_json(regions)
                 else:
                     page.regions_json = regions_to_json(regions)
+            elif rate_limited and not rerender and page.deferrals < MAX_DEFERRALS:
+                # Pending, not failed
+                page.deferrals += 1
+                page.retry_at = now() + timedelta(minutes=defer_minutes(page.deferrals))
+                page.status = "queued"
+                page.error = (
+                    f"Tertunda: batas LLM tercapai (429), dicoba lagi otomatis pukul "
+                    f"{page.retry_at:%H:%M} UTC"
+                )
             elif rerender:
                 # Keep old result
                 page.status = "done" if page.result_path else "failed"

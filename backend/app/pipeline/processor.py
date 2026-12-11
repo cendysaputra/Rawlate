@@ -80,7 +80,7 @@ class EngineProcessor:
         # Heavy import
         from app.pipeline.engine import LLMMangaTranslator, build_engine_config, build_engine_params
 
-        params = build_engine_params(use_gpu=self.settings.use_gpu)
+        params = build_engine_params(use_gpu=self.settings.use_gpu, model_dir=self.settings.engine_model_dir)
         self._engine = LLMMangaTranslator(params, self._translator(None), TranslationOptions())
         self._config = build_engine_config()
 

@@ -9,6 +9,8 @@ from app.config import Settings
 from app.models import Page
 from app.routes.deps import get_app_settings, get_db, get_worker
 from app.security import key_status
+from app.services.diskinfo import storage_info
+from app.services.quota import quota_status
 from app.services.worker import Worker
 
 router = APIRouter(tags=["health"])
@@ -37,4 +39,6 @@ def health(
             "pending_pages": queued,
             "current": {"job_id": worker.current[0], "page": worker.current[1]} if worker.current else None,
         },
+        "quota": quota_status(session, settings),
+        "storage": storage_info(settings.storage_dir, settings.model_dir),
     }

@@ -60,6 +60,7 @@ def _add_columns(table: str, columns: dict[str, str]) -> Callable[[Connection], 
 MIGRATIONS = [
     _normalize_source_urls,
     _add_columns("job", {"stage": "VARCHAR", "fetch_error": "VARCHAR"}),
+    _add_columns("page", {"retry_at": "DATETIME", "deferrals": "INTEGER NOT NULL DEFAULT 0"}),
 ]
 
 

@@ -31,6 +31,7 @@ from app.services.jobs import (
     page_regions,
     refresh_job_status,
 )
+from app.services.quota import mark_waiting, quota_status
 from app.services.storage import Storage, UploadError, collect_pages
 from app.services.urls import normalize_source_url
 from app.services.webtoon import stitch_webtoon
@@ -205,8 +206,9 @@ async def create_from_url(body: FromUrl, session: DB, storage: ST, settings: CFG
 
 
 @router.get("/{job_id}")
-def get_job(job_id: str, session: DB) -> dict[str, Any]:
-    return job_to_dict(session, load_job(session, job_id), with_pages=True)
+def get_job(job_id: str, session: DB, settings: CFG) -> dict[str, Any]:
+    data = job_to_dict(session, load_job(session, job_id), with_pages=True)
+    return mark_waiting(data, quota_status(session, settings))
 
 
 @router.delete("/{job_id}", status_code=204)

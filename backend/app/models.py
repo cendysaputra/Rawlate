@@ -72,6 +72,15 @@ class Page(SQLModel, table=True):
     edited: bool = False
     rerender: bool = Field(default=False, description="Re-render queued (no LLM)")
     edit_count: int = 0
+    retry_at: datetime | None = Field(default=None, description="Deferred (LLM 429) until")
+    deferrals: int = 0
+
+
+class UsageDay(SQLModel, table=True):
+    """Pages sent to the LLM per quota day."""
+
+    day: str = Field(primary_key=True, description="YYYY-MM-DD, shifted by DAILY_RESET_HOUR_UTC")
+    llm_pages: int = 0
 
 
 class PageCache(SQLModel, table=True):

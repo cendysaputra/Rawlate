@@ -13,6 +13,7 @@ from pathlib import Path, PurePosixPath
 
 from PIL import Image, UnidentifiedImageError, features
 
+
 def _avif_supported() -> bool:
     try:
         return bool(features.check("avif"))

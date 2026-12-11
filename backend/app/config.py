@@ -59,6 +59,11 @@ class Settings(BaseSettings):
 
     # Engine
     use_gpu: bool = Field(default=False, description="Use CUDA/MPS GPU")
+    engine_model_dir: str = Field(default="", description="Engine model folder; empty: backend/engine/models")
+
+    # LLM quota
+    daily_page_limit: int = Field(default=0, ge=0, description="Pages sent to the LLM per day; 0: no limit")
+    daily_reset_hour_utc: int = Field(default=8, ge=0, le=23, description="Hour (UTC) the daily count resets")
 
     # Storage
     storage_dir: Path = BACKEND_DIR / "storage"
@@ -103,6 +108,11 @@ class Settings(BaseSettings):
         return self
 
     # API key
+
+    @property
+    def model_dir(self) -> Path:
+        """Engine model folder in use."""
+        return Path(self.engine_model_dir) if self.engine_model_dir else BACKEND_DIR / "engine" / "models"
 
     @property
     def api_key_usable(self) -> bool:

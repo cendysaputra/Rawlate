@@ -16,6 +16,7 @@ import openai
 from pydantic import ValidationError
 
 from app.config import Settings, get_settings
+from app.pipeline.errors import RateLimitedError
 from app.pipeline.prompt import build_retry_note, build_system_prompt, build_user_prompt
 from app.pipeline.schemas import (
     TRANSLATION_JSON_SCHEMA,
@@ -134,9 +135,9 @@ class LLMTranslator(ABC):
         for attempt in range(4):
             try:
                 return await self._complete(system, user)
-            except (anthropic.RateLimitError, openai.RateLimitError):
+            except (anthropic.RateLimitError, openai.RateLimitError) as e:
                 if attempt == 3:
-                    raise
+                    raise RateLimitedError(f"LLM rate limit (429): {e}") from e
                 wait = delay * (2**attempt) + random.uniform(0, 1)
                 logger.warning("Rate limited, waiting %.0fs", wait)
                 await asyncio.sleep(wait)
