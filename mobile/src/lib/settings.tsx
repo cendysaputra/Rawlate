@@ -19,8 +19,11 @@ export interface Settings {
   autoSites: string[];
 }
 
+/** Panelingo backend on Railway. Used when no address has been saved. */
+export const DEFAULT_SERVER_URL = 'https://backend-production-ca42bd17.up.railway.app';
+
 export const DEFAULT_SETTINGS: Settings = {
-  serverUrl: '',
+  serverUrl: DEFAULT_SERVER_URL,
   apiKey: '',
   sourceLang: 'auto',
   honorifics: 'keep',
@@ -57,7 +60,9 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     readValue(STORAGE_KEY)
       .then((raw) => {
         if (!raw) return;
-        current.current = { ...DEFAULT_SETTINGS, ...(JSON.parse(raw) as Partial<Settings>) };
+        const saved = { ...DEFAULT_SETTINGS, ...(JSON.parse(raw) as Partial<Settings>) };
+        if (!saved.serverUrl) saved.serverUrl = DEFAULT_SERVER_URL;
+        current.current = saved;
         setSettings(current.current);
       })
       .catch(() => undefined)

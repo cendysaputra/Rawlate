@@ -6,7 +6,7 @@ import { Body, Button, Card, Chips, ErrorText, Field, Label, Screen, Toggle, use
 import { api, LANG_LABELS } from '@/lib/api';
 import { clockTime, megabytes } from '@/lib/format';
 import { clearImageCache } from '@/lib/cleanup';
-import { normalizeServerUrl, useSettings } from '@/lib/settings';
+import { DEFAULT_SERVER_URL, normalizeServerUrl, useSettings } from '@/lib/settings';
 import type { Health, Honorifics, ReaderMode, SourceLang, TitleInfo } from '@/lib/types';
 
 export default function SettingsScreen() {
@@ -74,13 +74,13 @@ export default function SettingsScreen() {
             label="Alamat backend"
             value={serverUrl}
             onChangeText={setServerUrl}
-            placeholder="http://192.168.1.10:8000"
+            placeholder={DEFAULT_SERVER_URL}
             autoCapitalize="none"
             autoCorrect={false}
             keyboardType="url"
           />
           <Field
-            label="API key (sama dengan API_KEY di backend/.env)"
+            label="API key (sama dengan API_KEY di server)"
             value={apiKey}
             onChangeText={setApiKey}
             placeholder="kunci rahasia"
@@ -89,10 +89,10 @@ export default function SettingsScreen() {
             secureTextEntry
           />
           <Field
-            label="Model LLM (kosong = default server; bisa juga provider:model)"
+            label="Model LLM (opsional, kosong = default server)"
             value={model}
             onChangeText={setModel}
-            placeholder={health?.llm?.model ?? 'claude-opus-5-5'}
+            placeholder={health?.llm?.model ?? 'default server'}
             autoCapitalize="none"
             autoCorrect={false}
           />

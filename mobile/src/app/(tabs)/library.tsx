@@ -61,7 +61,7 @@ export default function LibraryScreen() {
     return (
       <Screen style={{ padding: 16, gap: 16 }}>
         <Card>
-          <Body>Belum terhubung ke server. Isi alamat backend (mis. http://192.168.1.10:8000) dan API key dulu.</Body>
+          <Body>Belum terhubung ke server. Isi API key di Pengaturan dulu.</Body>
           <Button title="Buka Pengaturan" onPress={() => router.navigate('/settings')} />
         </Card>
       </Screen>

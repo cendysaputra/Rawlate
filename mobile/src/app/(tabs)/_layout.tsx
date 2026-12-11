@@ -2,6 +2,7 @@ import type { ComponentProps } from 'react';
 import { View, type ColorValue } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Tabs } from 'expo-router/tabs';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { BrandView, useColors } from '@/components/ui';
 
@@ -28,6 +29,9 @@ function UploadIcon({ focused }: { focused: boolean }) {
 
 export default function TabsLayout() {
   const c = useColors();
+  const insets = useSafeAreaInsets();
+  // Android edge-to-edge: keep the tab bar above the system navigation bar.
+  const barSize = insets.bottom > 0 ? { height: 64 + insets.bottom, paddingBottom: insets.bottom } : { height: 64 };
   return (
     <Tabs
       screenOptions={{
@@ -35,7 +39,7 @@ export default function TabsLayout() {
         headerTintColor: c.text,
         headerTitleStyle: { fontWeight: '800', fontSize: 20 },
         headerShadowVisible: false,
-        tabBarStyle: { backgroundColor: c.bg, borderTopColor: c.border, height: 64, paddingTop: 6 },
+        tabBarStyle: { backgroundColor: c.bg, borderTopColor: c.border, paddingTop: 6, ...barSize },
         tabBarActiveTintColor: c.text,
         tabBarInactiveTintColor: c.muted,
         sceneStyle: { backgroundColor: c.bg },
