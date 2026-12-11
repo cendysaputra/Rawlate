@@ -5,7 +5,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
 import { router, useFocusEffect } from 'expo-router';
 
-import { Body, Button, Card, Chips, ErrorText, Field, Label, ProgressBar, Screen, Section, Toggle, useColors } from '@/components/ui';
+import { Body, Button, Card, Chips, ErrorText, Field, Label, ProgressBar, Screen, Section, Select, Toggle, useColors } from '@/components/ui';
 import { api, createJob, guessMime, LANG_LABELS } from '@/lib/api';
 import { onPendingUpload, takePendingUpload, type PendingUpload } from '@/lib/pending';
 import { isConfigured, useSettings } from '@/lib/settings';
@@ -186,8 +186,8 @@ export default function UploadScreen() {
         </Section>
 
         <Section title="Terjemahan">
-          <Label>Bahasa sumber</Label>
-          <Chips<SourceLang>
+          <Select<SourceLang>
+            label="Bahasa sumber"
             value={sourceLang}
             onChange={setSourceLang}
             options={(['auto', 'ja', 'ko', 'zh', 'en'] as SourceLang[]).map((v) => ({ value: v, label: LANG_LABELS[v] }))}
@@ -226,14 +226,12 @@ export default function UploadScreen() {
             style={{ minHeight: 70, textAlignVertical: 'top' }}
           />
           {fonts.length ? (
-            <>
-              <Label>Font</Label>
-              <Chips<string>
-                value={font}
-                onChange={setFont}
-                options={[{ value: '', label: 'Bawaan' }, ...fonts.map((f) => ({ value: f, label: f.replace(/\.(ttf|otf|ttc)$/i, '') }))]}
-              />
-            </>
+            <Select<string>
+              label="Font"
+              value={font}
+              onChange={setFont}
+              options={[{ value: '', label: 'Bawaan' }, ...fonts.map((f) => ({ value: f, label: f.replace(/\.(ttf|otf|ttc)$/i, '') }))]}
+            />
           ) : null}
         </Section>
 

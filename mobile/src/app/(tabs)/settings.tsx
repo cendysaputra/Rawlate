@@ -3,7 +3,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, useFocusEffect } from 'expo-router';
 
-import { Body, Button, Chips, ErrorText, Field, Label, Screen, Section, Toggle, useColors } from '@/components/ui';
+import { Body, Button, Chips, ErrorText, Field, Label, Screen, Section, Select, Toggle, useColors } from '@/components/ui';
 import { api, LANG_LABELS } from '@/lib/api';
 import { clockTime, megabytes } from '@/lib/format';
 import { clearImageCache } from '@/lib/cleanup';
@@ -135,8 +135,8 @@ export default function SettingsScreen() {
         </Section>
 
         <Section title="Terjemahan">
-          <Label>Bahasa sumber</Label>
-          <Chips<SourceLang>
+          <Select<SourceLang>
+            label="Bahasa sumber"
             value={settings.sourceLang}
             onChange={(v) => update({ sourceLang: v })}
             options={(['auto', 'ja', 'ko', 'zh', 'en'] as SourceLang[]).map((v) => ({ value: v, label: LANG_LABELS[v] }))}
@@ -159,8 +159,8 @@ export default function SettingsScreen() {
             onChange={(v) => update({ readerMode: v })}
             options={[
               { value: 'vertical', label: 'Webtoon' },
-              { value: 'rtl', label: 'Manga (kanan→kiri)' },
-              { value: 'ltr', label: 'Kiri→kanan' },
+              { value: 'rtl', label: 'Manga' },
+              { value: 'ltr', label: 'Buku' },
             ]}
           />
         </Section>
