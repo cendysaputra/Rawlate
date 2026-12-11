@@ -4,10 +4,7 @@ import { Image, type ImageContentFit } from 'expo-image';
 
 import { useColors } from './ui';
 
-/**
- * Gambar halaman. Kirim header X-API-Key (expo-image mendukung header di native dan web).
- * `fitWidth`: tinggi mengikuti rasio gambar (untuk mode webtoon vertikal).
- */
+/** Authenticated page image. */
 export function PageImage({
   uri,
   headers,
@@ -29,7 +26,7 @@ export function PageImage({
   const [error, setError] = useState<string | null>(null);
   const [width, setWidth] = useState(0);
 
-  // Tinggi dihitung eksplisit dari lebar (aspectRatio tidak konsisten di react-native-web).
+  // Explicit height
   const sizeStyle: ViewStyle = fitWidth
     ? { width: '100%', height: width ? width / (ratio ?? 0.7) : 400 }
     : { flex: 1, alignSelf: 'stretch' };

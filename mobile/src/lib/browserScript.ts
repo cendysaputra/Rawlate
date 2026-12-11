@@ -1,6 +1,4 @@
-// Fase 5: skrip yang disuntikkan ke halaman situs di WebView.
-// Semua kode di string ini berjalan di konteks halaman (bukan React Native), jadi ditulis sebagai JS biasa.
-// Komunikasi ke app lewat window.ReactNativeWebView.postMessage(JSON).
+// WebView injected scripts
 
 export interface ScannedImage {
   i: number;
@@ -17,7 +15,7 @@ export type PageMessage =
   | { type: 'error'; message: string }
   | { type: 'meta'; url: string; title: string; image?: string };
 
-/** Dipasang sekali per halaman: helper untuk scan, ambil byte gambar, dan ganti gambar. */
+/** Page helpers. */
 export const BOOTSTRAP = `
 (function () {
   if (window.__panelingo) return;
@@ -50,7 +48,7 @@ export const BOOTSTRAP = `
     });
   }
 
-  // Gulir sampai bawah supaya gambar lazy-load ikut termuat; MutationObserver menangkap <img> yang baru ditambah.
+  // Trigger lazy-load
   P.scan = async function () {
     try {
       var observer = new MutationObserver(function (list) {
@@ -90,7 +88,7 @@ export const BOOTSTRAP = `
         return img.naturalWidth >= 200 && img.naturalHeight >= 150;
       });
       var maxW = candidates.reduce(function (m, img) { return Math.max(m, img.getBoundingClientRect().width); }, 0);
-      // Buang gambar kecil (avatar, iklan, thumbnail): lebar tampil < 40% gambar terlebar.
+      // Drop small images
       candidates = candidates.filter(function (img) { return img.getBoundingClientRect().width >= maxW * 0.4; });
       candidates.sort(function (a, b) {
         var ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
@@ -120,8 +118,7 @@ export const BOOTSTRAP = `
     });
   }
 
-  // Ambil byte gambar dari konteks halaman (cookie + Referer asli → lolos proteksi hotlink).
-  // Kalau CORS menolak, coba lewat canvas (berhasil kalau gambar tidak "tainted").
+  // Fetch image bytes
   P.fetchImage = async function (i) {
     var img = P.imgs[i];
     if (!img) return send({ type: 'fetched', i: i, error: 'gambar tidak ditemukan' });
@@ -142,9 +139,7 @@ export const BOOTSTRAP = `
     }
   };
 
-  // Ganti gambar asli dengan hasil terjemahan.
-  // mode 'swap': jumlah halaman sama → ganti src satu per satu.
-  // mode 'insert': halaman disambung ulang (webtoon) → sembunyikan aslinya, sisipkan hasil sebelum gambar pertama.
+  // Replace images
   P.replace = function (mode, index, dataUrl, total) {
     if (mode === 'swap') {
       var img = P.imgs[index];
@@ -172,7 +167,7 @@ export const BOOTSTRAP = `
     if (index === total - 1) send({ type: 'replaced', count: total });
   };
 
-  // Kembalikan halaman seperti semula.
+  // Restore page
   P.restore = function () {
     P.inserted.forEach(function (el) { el.remove(); });
     P.inserted = [];
@@ -185,7 +180,7 @@ export const BOOTSTRAP = `
 true;
 `;
 
-/** Ambil judul + gambar cover halaman (og:image dll.) untuk kartu riwayat/bookmark. Mandiri, tanpa BOOTSTRAP. */
+/** Page title and cover. */
 export const runMeta = () => `(function () {
   try {
     var pick = function (sel, attr) { var el = document.querySelector(sel); return el ? el.getAttribute(attr) : null; };
@@ -212,10 +207,7 @@ export const runRestore = () => `${BOOTSTRAP}; window.__panelingo.restore(); tru
 export const runReplace = (mode: 'swap' | 'insert', index: number, dataUrl: string, total: number) =>
   `${BOOTSTRAP}; window.__panelingo.replace(${JSON.stringify(mode)}, ${index}, ${JSON.stringify(dataUrl)}, ${total}); true;`;
 
-/**
- * Tebak apakah gambar-gambar ini potongan webtoon yang perlu disambung:
- * mayoritas lebarnya sama dan potongannya pendek (lebih lebar dari tinggi) atau sangat panjang.
- */
+/** Detect webtoon slices. */
 export function looksLikeSlicedWebtoon(images: Pick<ScannedImage, 'w' | 'h'>[]): boolean {
   if (images.length < 3) return false;
   const widths = new Map<number, number>();

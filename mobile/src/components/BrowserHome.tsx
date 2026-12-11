@@ -31,7 +31,7 @@ function timeAgo(at: number): string {
   return d < 30 ? `${d} hari lalu` : new Date(at).toLocaleDateString('id-ID');
 }
 
-/** Beranda browser: cari/URL, carousel lanjut baca bergambar, sumber, bookmark. */
+/** Browser home screen. */
 export function BrowserHome({
   history,
   bookmarks,

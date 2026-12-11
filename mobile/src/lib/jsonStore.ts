@@ -1,8 +1,7 @@
 import { Platform } from 'react-native';
 import { File, Paths } from 'expo-file-system';
 
-// Penyimpanan JSON kecil-menengah (riwayat, bookmark). Native: file di folder dokumen app.
-// Web (uji di browser): localStorage. Gagal baca → nilai default.
+// Small JSON store
 
 export async function loadJson<T>(name: string, fallback: T): Promise<T> {
   try {
@@ -26,6 +25,6 @@ export async function saveJson(name: string, value: unknown): Promise<void> {
     }
     new File(Paths.document, `${name}.json`).write(raw);
   } catch {
-    // penyimpanan penuh / diblokir: abaikan, data hanya hilang saat app ditutup
+    // storage unavailable
   }
 }

@@ -7,7 +7,7 @@ import { guessMime } from '@/lib/api';
 import { setPendingUpload } from '@/lib/pending';
 import type { UploadFile } from '@/lib/types';
 
-/** Salin file share ke cache app, karena clearSharedPayloads() menghapus salinan milik expo-sharing. */
+/** Copy shared file. */
 function keepCopy(uri: string, i: number, name: string): string {
   try {
     const dir = new Directory(Paths.cache, 'shared');
@@ -20,11 +20,7 @@ function keepCopy(uri: string, i: number, name: string): string {
   }
 }
 
-/**
- * Terima gambar/CBZ/URL dari menu "Bagikan" HP.
- * Gambar & arsip → layar Unggah; URL → browser in-app.
- * Hanya dirender di native (expo-sharing tidak mendukung share masuk di web).
- */
+/** Incoming share handler. */
 export function ShareHandler() {
   const { resolvedSharedPayloads, clearSharedPayloads, isResolving } = useIncomingShare();
 

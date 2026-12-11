@@ -48,7 +48,7 @@ export default function ReaderScreen() {
     shouldPoll: (j) => !!j && (j.status === 'queued' || j.status === 'processing' || !!j.pages?.some((p) => p.rerender_pending)),
   });
 
-  // Server tidak bisa dihubungi → pakai salinan offline.
+  // Offline fallback
   const job: Job | undefined = data ?? (error && offline ? offline.job : undefined);
   const usingOffline = !data && !!offline;
 
@@ -59,7 +59,7 @@ export default function ReaderScreen() {
     (p: PageInfo): string => {
       if (showOriginal && !usingOffline) return originalImageUrl(settings, id, p.index);
       if (p.status === 'failed') return originalImageUrl(settings, id, p.index);
-      // Pakai file offline hanya kalau versinya sama dengan yang di server (belum diedit sesudahnya).
+      // Matching version only
       if (offline) {
         const local = offlinePageUri(id, offline, p.index);
         const savedVersion = offline.job.pages?.find((x) => x.index === p.index)?.version;
@@ -83,7 +83,7 @@ export default function ReaderScreen() {
   const horizontal = mode !== 'vertical';
 
   useEffect(() => {
-    // Lompat ke halaman awal (dari parameter atau saat ganti mode).
+    // Jump to start
     const idx = pages.findIndex((p) => p.index === current);
     if (idx > 0) {
       requestAnimationFrame(() => listRef.current?.scrollToIndex({ index: idx, animated: false }));

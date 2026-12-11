@@ -12,7 +12,7 @@ function Icon({ name, focused, color }: { name: string; focused: boolean; color:
   return <Ionicons name={full} size={22} color={color as string} />;
 }
 
-/** Tombol tengah: lingkaran hitam (hijau stabilo saat aktif) untuk unggah chapter. */
+/** Center upload button. */
 function UploadIcon({ focused }: { focused: boolean }) {
   const box = { width: 46, height: 46, borderRadius: 23, alignItems: 'center' as const, justifyContent: 'center' as const };
   return focused ? (

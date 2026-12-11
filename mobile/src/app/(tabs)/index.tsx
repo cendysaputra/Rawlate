@@ -35,7 +35,7 @@ type Phase =
   | { kind: 'translating'; job: Job; replaced: number }
   | { kind: 'done'; job: Job; showing: boolean };
 
-/** Minimal gambar besar di halaman supaya dianggap halaman chapter (mode otomatis). */
+/** Chapter image threshold. */
 const AUTO_MIN_IMAGES = 2;
 const ACTIVE = new Set(['queued', 'processing']);
 
@@ -52,7 +52,7 @@ export default function BrowserScreen() {
   return Platform.OS === 'web' ? <WebPreviewBrowser /> : <NativeBrowser />;
 }
 
-/** Web (preview/uji): WebView tidak tersedia, jadi situs dibuka di tab baru tanpa terjemahan otomatis. */
+/** Web fallback. */
 function WebPreviewBrowser() {
   const data = useBrowserData();
   return (
@@ -85,7 +85,7 @@ function NativeBrowser() {
   const [stitch, setStitch] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const pendingFetch = useRef(new Map<number, (r: { dataUrl?: string; error?: string }) => void>());
-  /** Naik setiap pindah halaman / batal: proses lama berhenti sendiri. */
+  /** Run token. */
   const run = useRef(0);
   const phaseRef = useRef(phase);
   phaseRef.current = phase;
@@ -122,7 +122,7 @@ function NativeBrowser() {
     setNav(null);
   };
 
-  // ---------- ambil gambar dari halaman ----------
+  // ---------- fetch images ----------
 
   const fetchInPage = (i: number) =>
     new Promise<{ dataUrl?: string; error?: string }>((resolve) => {
@@ -133,7 +133,7 @@ function NativeBrowser() {
       }, 30000);
     });
 
-  /** Unduh native dengan Referer halaman (lolos proteksi hotlink); kalau ditolak, ambil lewat halaman. */
+  /** Download page image. */
   const saveImage = async (img: ScannedImage, dir: Directory, scan: Scan): Promise<UploadFile> => {
     const base = String(img.i + 1).padStart(4, '0');
     if (/^https?:/i.test(img.src)) {
@@ -147,7 +147,7 @@ function NativeBrowser() {
         if (type.startsWith('image/')) return { uri: file.uri, name: target.name, type };
         file.delete();
       } catch {
-        // lanjut ke cara kedua
+        // try page fetch
       }
     }
     const res = await fetchInPage(img.i);
@@ -159,7 +159,7 @@ function NativeBrowser() {
     return { uri: target.uri, name: target.name, type: mime };
   };
 
-  // ---------- ganti gambar di halaman ----------
+  // ---------- replace images ----------
 
   const injectResult = async (job: Job, pageIndex: number, version: string | null, mode: 'swap' | 'insert', k: number, total: number) => {
     const dir = new Directory(Paths.cache, 'browser-result');
@@ -174,11 +174,7 @@ function NativeBrowser() {
     inject(runReplace(mode, k, `data:image/png;base64,${b64}`, total));
   };
 
-  /**
-   * Pantau job dan ganti gambar bertahap.
-   * swap  : jumlah halaman = jumlah gambar di situs → tiap gambar diganti begitu halamannya selesai.
-   * insert: halaman disambung ulang (webtoon) → hasil disisipkan setelah semua selesai, gambar asli disembunyikan.
-   */
+  /** Watch job, swap images. */
   const monitor = async (initial: Job, scannedCount: number, token: number) => {
     let job = initial;
     const replaced = new Set<number>();
@@ -223,7 +219,7 @@ function NativeBrowser() {
     }
   };
 
-  /** Pakai ulang chapter yang sudah pernah diterjemahkan (URL sama), atau unduh + unggah. */
+  /** Reuse or upload. */
   const translate = async (scan: Scan, useStitch: boolean) => {
     const token = run.current;
     setError(null);
@@ -302,7 +298,7 @@ function NativeBrowser() {
     }
     if (msg.type !== 'scan') return;
     const current = phaseRef.current;
-    if (current.kind !== 'scanning') return; // hasil scan lama setelah pindah halaman
+    if (current.kind !== 'scanning') return; // stale scan
     const scan: Scan = { images: msg.images, pageUrl: msg.pageUrl, title: msg.title, userAgent: msg.userAgent };
     if (msg.images.length < (current.auto ? AUTO_MIN_IMAGES : 1)) {
       if (!current.auto) setError('Tidak ada gambar chapter yang ditemukan di halaman ini.');
@@ -322,7 +318,7 @@ function NativeBrowser() {
   const onNavigation = (n: WebViewNavigation) => {
     const prev = navRef.current;
     if (n.loading && prev && n.url !== prev.url) {
-      run.current += 1; // halaman berganti: hentikan proses lama
+      run.current += 1; // cancel old run
       setPhase({ kind: 'idle' });
     }
     setNav(n);
@@ -333,7 +329,7 @@ function NativeBrowser() {
     }
   };
 
-  // Mode otomatis: setelah halaman selesai dimuat, coba deteksi chapter.
+  // Auto-detect chapter
   useEffect(() => {
     if (!nav || nav.loading || !settings.autoTranslate || !configured) return;
     if (lastAutoUrl.current === nav.url || phaseRef.current.kind !== 'idle') return;

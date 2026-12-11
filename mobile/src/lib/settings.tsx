@@ -9,11 +9,11 @@ export interface Settings {
   sourceLang: SourceLang;
   honorifics: Honorifics;
   translateSfx: boolean;
-  /** Kosong = pakai LLM_MODEL dari backend. */
+  /** Empty: backend default. */
   model: string;
   font: string;
   readerMode: ReaderMode;
-  /** Browser: terjemahkan otomatis halaman chapter yang dibuka. */
+  /** Auto-translate chapters. */
   autoTranslate: boolean;
 }
 
@@ -75,7 +75,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
 
 export function useSettings(): SettingsContextValue {
   const ctx = useContext(SettingsContext);
-  if (!ctx) throw new Error('useSettings harus dipakai di dalam SettingsProvider');
+  if (!ctx) throw new Error('useSettings must be used inside SettingsProvider');
   return ctx;
 }
 

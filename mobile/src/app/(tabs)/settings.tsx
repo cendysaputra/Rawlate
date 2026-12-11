@@ -41,7 +41,7 @@ export default function SettingsScreen() {
       await update({ serverUrl: conn.serverUrl, apiKey: conn.apiKey, model: model.trim() });
       const h = await api.health(conn);
       setHealth(h);
-      // /health publik; cek API key lewat endpoint yang dilindungi.
+      // Verify API key
       await api.fonts(conn);
       loadTitles();
     } catch (e) {

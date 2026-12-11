@@ -5,13 +5,12 @@ import { authHeaders, pageImageUrl } from './api';
 import type { Settings } from './settings';
 import type { Job } from './types';
 
-// Fase 4: simpan chapter di perangkat untuk dibaca offline.
-// Struktur: <document>/offline/<jobId>/meta.json + 0001.png, 0002.png, ...
+// Offline chapter storage
 
 export interface OfflineMeta {
   job: Job;
   savedAt: string;
-  /** index halaman → nama file lokal */
+  /** page → file */
   files: Record<number, string>;
 }
 
@@ -59,7 +58,7 @@ export async function listOffline(): Promise<OfflineMeta[]> {
   return out.sort((a, b) => b.job.created_at.localeCompare(a.job.created_at));
 }
 
-/** Unduh semua halaman yang sudah selesai. Halaman gagal tidak diunduh. */
+/** Save finished pages. */
 export async function saveOffline(
   conn: Pick<Settings, 'serverUrl' | 'apiKey'>,
   job: Job,

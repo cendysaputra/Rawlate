@@ -3,17 +3,14 @@ import { AppState } from 'react-native';
 
 interface PollingOptions<T> {
   intervalMs?: number;
-  /** Lanjut polling selama fungsi ini true (mis. job masih diproses). */
+  /** Keep polling? */
   shouldPoll?: (data: T | undefined) => boolean;
   enabled?: boolean;
-  /** Ganti nilai ini (mis. id job, URL server) untuk memulai ulang. */
+  /** Reset key. */
   key?: string;
 }
 
-/**
- * Ambil data, lalu ulangi setiap `intervalMs` selama `shouldPoll(data)` true dan app aktif.
- * `refresh()` mengambil ulang sekaligus menyalakan polling lagi (mis. setelah edit memicu render ulang).
- */
+/** Polling data hook. */
 export function usePolling<T>(fetcher: () => Promise<T>, options: PollingOptions<T> = {}) {
   const { intervalMs = 2000, shouldPoll = () => false, enabled = true, key = '' } = options;
   const [data, setData] = useState<T>();

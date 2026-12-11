@@ -30,7 +30,7 @@ export default function UploadScreen() {
   const [progress, setProgress] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Ikuti default dari Pengaturan kalau berubah.
+  // Sync defaults
   useEffect(() => {
     setSourceLang(settings.sourceLang);
     setHonorifics(settings.honorifics);

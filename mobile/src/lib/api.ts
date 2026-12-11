@@ -23,7 +23,7 @@ export function url(conn: Conn, path: string): string {
   return `${conn.serverUrl}${path}`;
 }
 
-/** URL gambar hasil; `version` berubah setelah render ulang sehingga cache gambar ikut diperbarui. */
+/** Result image URL. */
 export function pageImageUrl(conn: Conn, jobId: string, index: number, version?: string | null): string {
   const v = version ? `?v=${encodeURIComponent(version)}` : '';
   return url(conn, `/jobs/${jobId}/pages/${index}${v}`);
@@ -39,7 +39,7 @@ async function errorMessage(res: Response): Promise<string> {
     if (typeof body.detail === 'string') return body.detail;
     if (Array.isArray(body.detail)) return body.detail.map((d) => (d as { msg?: string }).msg ?? '').join('; ');
   } catch {
-    // bukan JSON
+    // not JSON
   }
   return `HTTP ${res.status}`;
 }
@@ -97,16 +97,16 @@ export const api = {
 
 async function appendFile(form: FormData, file: UploadFile): Promise<void> {
   if (Platform.OS === 'web') {
-    // Di web, uri berupa blob:/data: URL → ubah jadi Blob.
+    // Web blob
     const blob = await (await fetch(file.uri)).blob();
     form.append('files', blob, file.name);
     return;
   }
-  // React Native: objek {uri, name, type} dibaca langsung dari disk oleh lapisan native.
+  // Native file
   form.append('files', { uri: file.uri, name: file.name, type: file.type } as unknown as Blob);
 }
 
-/** Unggah halaman dan buat job. Memakai XHR supaya progres unggah bisa ditampilkan. */
+/** Upload with progress. */
 export async function createJob(
   conn: Conn,
   input: CreateJobInput,
@@ -146,7 +146,7 @@ export async function createJob(
       try {
         body = JSON.parse(xhr.responseText);
       } catch {
-        // abaikan
+        // ignore
       }
       if (xhr.status >= 200 && xhr.status < 300) {
         resolve(body as Job);

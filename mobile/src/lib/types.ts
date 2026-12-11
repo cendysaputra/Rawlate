@@ -1,4 +1,4 @@
-// Bentuk respons API backend (lihat backend/app/services/jobs.py).
+// API response types
 
 export type SourceLang = 'auto' | 'ja' | 'ko' | 'zh' | 'en';
 export type Honorifics = 'keep' | 'adapt';
@@ -22,7 +22,7 @@ export interface PageInfo {
   seconds: number | null;
   from_cache: boolean;
   edited: boolean;
-  /** Nama file hasil; berubah setiap render ulang → dipakai untuk cache-busting gambar. */
+  /** Cache-busting version. */
   version: string | null;
   rerender_pending: boolean;
 }
@@ -84,7 +84,7 @@ export interface GlossaryEntry {
   note: string | null;
 }
 
-/** File yang akan diunggah: dari picker, share, atau hasil unduhan browser. */
+/** File to upload. */
 export interface UploadFile {
   uri: string;
   name: string;
@@ -103,6 +103,6 @@ export interface CreateJobInput {
   name?: string;
   source?: 'upload' | 'browser' | 'share';
   source_url?: string;
-  /** Sambung potongan webtoon berlebar sama sebelum diproses. */
+  /** Restitch webtoon slices. */
   stitch?: boolean;
 }

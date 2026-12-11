@@ -5,7 +5,7 @@ import { Image } from 'expo-image';
 import { useColors } from './ui';
 import { hostOf } from '@/lib/browserData';
 
-/** Favicon dari situsnya sendiri (tanpa layanan pihak ketiga); huruf awal kalau gagal dimuat. */
+/** Site favicon. */
 export function SiteIcon({ url, size = 28 }: { url: string; size?: number }) {
   const c = useColors();
   const [failed, setFailed] = useState(false);

@@ -13,7 +13,7 @@ import {
   type ViewStyle,
 } from 'react-native';
 
-// Tema terang: hitam-putih, satu aksen hijau stabilo. Teks di atas aksen selalu hitam.
+// Light palette
 const light = {
   bg: '#ffffff',
   card: '#f4f4f5',
@@ -32,15 +32,15 @@ const light = {
 
 export type Palette = typeof light;
 
-/** App sengaja hanya tema terang (reader tetap berlatar gelap sendiri). */
+/** Light theme only. */
 export function useColors(): Palette {
   return light;
 }
 
-/** react-native-web memakai `activeThumbColor` (hijau bawaan) selain `thumbColor`. */
+/** Web switch thumb. */
 export const WEB_THUMB = { activeThumbColor: '#c6ff3d' } as object;
 
-/** Bidang berwarna aksen (hijau stabilo). */
+/** Lime accent view. */
 export function BrandView({ children, style }: { children?: ReactNode; style?: StyleProp<ViewStyle> }) {
   return <View style={[{ backgroundColor: light.brand }, style]}>{children}</View>;
 }

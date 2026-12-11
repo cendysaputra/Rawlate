@@ -12,10 +12,7 @@ import type { Region } from '@/lib/types';
 
 type View_ = 'result' | 'original';
 
-/**
- * Fase 4: edit terjemahan per balon. Simpan → backend render ulang halaman (tanpa LLM),
- * layar ini menunggu versi gambar berubah lalu menampilkan hasil baru.
- */
+/** Bubble editor. */
 export default function EditPageScreen() {
   const c = useColors();
   const { id, index: indexParam } = useLocalSearchParams<{ id: string; index: string }>();

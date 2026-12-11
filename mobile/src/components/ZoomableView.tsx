@@ -13,10 +13,7 @@ import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-na
 const MIN_SCALE = 1;
 const MAX_SCALE = 5;
 
-/**
- * Pinch untuk zoom, geser saat diperbesar, ketuk dua kali untuk zoom 2.5x / kembali.
- * Geser hanya aktif saat zoom > 1 supaya swipe pindah halaman tetap jalan.
- */
+/** Pinch and double-tap zoom. */
 export function ZoomableView({ children, onSingleTap }: { children: ReactNode; onSingleTap?: () => void }) {
   const scale = useSharedValue(1);
   const savedScale = useSharedValue(1);

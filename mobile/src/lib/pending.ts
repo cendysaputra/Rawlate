@@ -1,7 +1,6 @@
 import type { UploadFile } from './types';
 
-// Antrean kecil di memori untuk file yang masuk lewat menu "Bagikan" atau dari browser in-app,
-// lalu diambil layar Unggah. Tidak perlu persisten.
+// Pending upload queue
 
 export interface PendingUpload {
   files: UploadFile[];

@@ -1,8 +1,7 @@
 import { Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 
-// Pengaturan kecil (URL server, API key, preferensi). Native: SecureStore (terenkripsi).
-// Web (hanya untuk uji di browser): localStorage.
+// Secure settings store
 
 export async function readValue(key: string): Promise<string | null> {
   if (Platform.OS === 'web') {
@@ -20,7 +19,7 @@ export async function writeValue(key: string, value: string): Promise<void> {
     try {
       globalThis.localStorage?.setItem(key, value);
     } catch {
-      // mode privat / storage diblokir: abaikan, pengaturan berlaku sampai app ditutup
+      // storage unavailable
     }
     return;
   }

@@ -2,11 +2,7 @@ import type { ComponentType, Ref } from 'react';
 import type { StyleProp, ViewStyle } from 'react-native';
 import { WebView, type WebViewMessageEvent, type WebViewNavigation } from 'react-native-webview';
 
-/**
- * Deklarasi kelas WebView di react-native-webview 14 tidak cocok dengan tipe React 19 / RN 0.88
- * (props terbaca `never`), padahal runtime-nya normal. Wrapper ini memberi tipe eksplisit untuk
- * prop yang dipakai app, supaya tetap dicek compiler.
- */
+/** Typed WebView wrapper. */
 export interface WebViewCompatProps {
   ref?: Ref<WebView>;
   source: { uri: string };

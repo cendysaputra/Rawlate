@@ -5,15 +5,15 @@ import { loadJson, saveJson } from './jsonStore';
 export interface SiteEntry {
   url: string;
   title: string;
-  /** Gambar cover halaman (og:image), kalau ada */
+  /** Cover image */
   image?: string;
-  /** ms sejak epoch */
+  /** epoch ms */
   at: number;
 }
 
 const HISTORY_MAX = 100;
 
-/** Situs populer sebagai pintasan awal (hanya tautan; app tidak terafiliasi dengan situs ini). */
+/** Quick links. */
 export type SiteKind = 'manhwa' | 'manga' | 'manhua';
 
 export const QUICK_SITES: { title: string; url: string; kind: SiteKind }[] = [
@@ -33,7 +33,7 @@ export function hostOf(url: string): string {
   }
 }
 
-/** Riwayat + bookmark, tersimpan di perangkat. */
+/** History and bookmarks. */
 export function useBrowserData() {
   const [history, setHistory] = useState<SiteEntry[]>([]);
   const [bookmarks, setBookmarks] = useState<SiteEntry[]>([]);
@@ -54,7 +54,7 @@ export function useBrowserData() {
     });
   }, []);
 
-  /** Lengkapi judul/cover dari metadata halaman (dipanggil setelah halaman selesai dimuat). */
+  /** Update page metadata. */
   const setMeta = useCallback((url: string, title: string, image?: string) => {
     const patch = (list: SiteEntry[]) =>
       list.map((e) => (e.url === url ? { ...e, title: title || e.title, image: image ?? e.image } : e));
