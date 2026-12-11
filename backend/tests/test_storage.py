@@ -87,7 +87,7 @@ def test_storage_paths(tmp_path: Path) -> None:
 
 
 def test_natural_sort_mixed_names() -> None:
-    # Used to raise TypeError (int vs str) when one name starts with a digit
+    # Mixed names
     assert natural_sorted(["cover.png", "2.png", "10.png", "1.png"]) == ["1.png", "2.png", "10.png", "cover.png"]
     pages = collect_pages([("cover.png", png_bytes()), ("001.png", png_bytes())], **LIMITS)
     assert [p.name for p in pages] == ["001.png", "cover.png"]

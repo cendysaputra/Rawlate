@@ -23,7 +23,7 @@ export function usePolling<T>(fetcher: () => Promise<T>, options: PollingOptions
   shouldPollRef.current = shouldPoll;
 
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  /** Last good value, so one failed request does not end polling. */
+  /** Last good value. */
   const last = useRef<T | undefined>(undefined);
   const generation = useRef(0);
 

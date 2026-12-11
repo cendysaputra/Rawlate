@@ -86,10 +86,10 @@ export default function SettingsScreen() {
             secureTextEntry
           />
           <Field
-            label="Model LLM (kosong = default server)"
+            label="Model LLM (kosong = default server; bisa juga provider:model)"
             value={model}
             onChangeText={setModel}
-            placeholder={health?.llm.model ?? 'claude-opus-5-5'}
+            placeholder={health?.llm?.model ?? 'claude-opus-5-5'}
             autoCapitalize="none"
             autoCorrect={false}
           />
@@ -98,13 +98,17 @@ export default function SettingsScreen() {
           {health && !error ? (
             <View style={{ gap: 2 }}>
               <Text style={{ color: c.ok, fontWeight: '700' }}>Terhubung · backend v{health.version}</Text>
-              <Body muted>
-                LLM: {health.llm.provider} / {health.llm.model}
-              </Body>
-              <Body muted>
-                GPU: {health.gpu.enabled ? (health.gpu.name ?? 'aktif') : 'tidak dipakai (CPU)'} · antrean{' '}
-                {health.queue.pending_pages} halaman
-              </Body>
+              {health.llm && health.gpu && health.queue ? (
+                <>
+                  <Body muted>
+                    LLM: {health.llm.provider} / {health.llm.model}
+                  </Body>
+                  <Body muted>
+                    GPU: {health.gpu.enabled ? (health.gpu.name ?? 'aktif') : 'tidak dipakai (CPU)'} · antrean{' '}
+                    {health.queue.pending_pages} halaman
+                  </Body>
+                </>
+              ) : null}
             </View>
           ) : null}
         </Card>

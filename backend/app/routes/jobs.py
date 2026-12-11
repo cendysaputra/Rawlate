@@ -6,6 +6,7 @@ import re
 import zipfile
 from pathlib import PurePosixPath
 from typing import Annotated, Any
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
@@ -70,6 +71,10 @@ async def create(
         )
     except ValidationError as e:
         raise HTTPException(422, f"Invalid option: {e.errors()[0]['loc'][0]}") from e
+    try:
+        settings.resolve_model(options.model)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
     if options.font and options.font not in available_fonts():
         raise HTTPException(422, f"Unknown font: {options.font}")
     if source not in ("upload", "browser", "share"):
@@ -250,9 +255,13 @@ def download(job_id: str, session: DB, storage: ST) -> Response:
             if not storage.exists(rel):
                 raise HTTPException(404, f"Page {p.index} file is missing from storage")
             zf.writestr(f"{p.index:04d}{PurePosixPath(rel).suffix}", storage.read(rel))
-    safe = re.sub(r"[^\w.-]+", "_", job.name).strip("_") or job.id
+    ascii_name = re.sub(r"[^A-Za-z0-9.-]+", "_", job.name).strip("_.") or job.id
+    full_name = quote(re.sub(r"[\\/:*?\"<>|\x00-\x1f]+", "_", job.name).strip() or job.id)
     return Response(
         buf.getvalue(),
         media_type="application/vnd.comicbook+zip",
-        headers={"Content-Disposition": f'attachment; filename="{safe}.cbz"'},
+        # UTF-8 filename
+        headers={
+            "Content-Disposition": f"attachment; filename=\"{ascii_name}.cbz\"; filename*=UTF-8''{full_name}.cbz"
+        },
     )

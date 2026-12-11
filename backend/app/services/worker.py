@@ -77,7 +77,7 @@ class Worker:
             while not self._stop.is_set():
                 try:
                     worked = loop.run_until_complete(self.run_once())
-                except Exception:  # noqa: BLE001 - one bad page must not kill the queue
+                except Exception:  # noqa: BLE001
                     logger.exception("Worker step failed")
                     worked = False
                 if not worked:
@@ -115,7 +115,7 @@ class Worker:
         self.current = claimed
         try:
             await self._process(*claimed)
-        except Exception as e:  # noqa: BLE001 - e.g. corrupt options/regions JSON, DB error
+        except Exception as e:  # noqa: BLE001
             logger.exception("Failed to process %s page %d", *claimed)
             self._mark_failed(*claimed, f"{type(e).__name__}: {e}")
         finally:
@@ -123,7 +123,7 @@ class Worker:
         return True
 
     def _mark_failed(self, job_id: str, index: int, error: str) -> None:
-        """Release a claimed page so it is not stuck in 'processing'."""
+        """Release claimed page."""
         with Session(self.db) as s:
             page = s.exec(select(Page).where(Page.job_id == job_id, Page.index == index)).first()
             job = s.get(Job, job_id)
@@ -152,8 +152,8 @@ class Worker:
             fixed = regions_from_json(page.regions_json) if rerender and page.regions_json else None
             original_rel, image_hash = page.original_path, page.image_hash
 
-        model = opts.model or self.settings.llm_model
-        key = cache_key(image_hash, options, font=opts.font, provider=self.settings.llm_provider, model=model)
+        provider, model = self.settings.resolve_model(opts.model)
+        key = cache_key(image_hash, options, font=opts.font, provider=provider, model=model)
         start = time.perf_counter()
         result_rel: str | None = None
         regions: list[Region] = []
@@ -187,15 +187,15 @@ class Worker:
         with Session(self.db) as s:
             page = s.exec(select(Page).where(Page.job_id == job_id, Page.index == index)).first()
             job = s.get(Job, job_id)
-            if page is None or job is None:  # job deleted while processing
-                self.storage.delete_job(job_id)  # drop files written after the delete
+            if page is None or job is None:  # job deleted
+                self.storage.delete_job(job_id)  # drop leftovers
                 return
             if error is None:
                 previous = page.result_path
                 page.status = "done"
                 page.error = None
                 page.result_path = result_rel
-                # Old edited render is superseded (cache files are shared, keep those)
+                # Drop old render
                 if previous and previous != result_rel and previous.startswith(f"jobs/{job_id}/"):
                     self.storage.delete(previous)
                 page.from_cache = from_cache

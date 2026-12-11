@@ -6,7 +6,6 @@ Run:  uvicorn app.main:app --host 0.0.0.0 --port 8000
 from __future__ import annotations
 
 import logging
-import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from functools import lru_cache
@@ -19,6 +18,7 @@ from sqlalchemy.engine import Engine
 from app.config import Settings, get_settings
 from app.db import get_engine
 from app.pipeline.processor import EngineProcessor, PageProcessor
+from app.security import ApiGuard, key_status
 from app.services.storage import Storage
 from app.services.worker import Worker
 
@@ -41,11 +41,11 @@ def gpu_info() -> dict[str, Any]:
 
 
 def require_api_key(request: Request, x_api_key: str | None = Header(default=None)) -> None:
-    settings: Settings = request.app.state.settings
-    if not settings.api_key:
-        raise HTTPException(503, "API_KEY is not set in backend/.env")
-    # Bytes: compare_digest raises TypeError on non-ASCII str
-    if not x_api_key or not secrets.compare_digest(x_api_key.encode("utf-8"), settings.api_key.encode("utf-8")):
+    """Route key check."""
+    status = key_status(request.app.state.settings, x_api_key)
+    if status == "unset":
+        raise HTTPException(503, "API_KEY is not set in backend/.env (or is still the example value)")
+    if status == "invalid":
         raise HTTPException(401, "Missing or invalid X-API-Key")
 
 
@@ -63,20 +63,32 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        if not settings.api_key:
-            logger.warning("API_KEY is empty: every endpoint except /health will be rejected.")
+        if not settings.api_key_usable:
+            logger.warning("API_KEY is empty or still the example value: every endpoint except /health is rejected.")
+        elif len(settings.api_key) < 16:
+            logger.warning("API_KEY is short; use a long random value (e.g. `openssl rand -hex 32`).")
         if start_worker:
             worker.start()
         yield
         if start_worker:
             worker.stop()
 
-    app = FastAPI(title="Panelingo", version=VERSION, lifespan=lifespan)
+    docs = settings.enable_docs
+    app = FastAPI(
+        title="Panelingo",
+        version=VERSION,
+        lifespan=lifespan,
+        docs_url="/docs" if docs else None,
+        redoc_url="/redoc" if docs else None,
+        openapi_url="/openapi.json" if docs else None,
+    )
     app.state.settings = settings
     app.state.db = db
     app.state.storage = storage
     app.state.worker = worker
 
+    # Inside CORS
+    app.add_middleware(ApiGuard, settings=settings)
     origins = [o.strip() for o in settings.cors_origins.split(",") if o.strip()]
     if origins:
         app.add_middleware(

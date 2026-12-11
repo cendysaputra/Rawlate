@@ -15,14 +15,14 @@ from PIL import Image, UnidentifiedImageError
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}
 ARCHIVE_EXTS = {".cbz", ".zip"}
-# Only decoders for the accepted extensions (never EPS/PDF/etc. behind a .png name)
+# Allowed decoders
 IMAGE_FORMATS = ("JPEG", "PNG", "WEBP", "BMP", "GIF")
 # Decompression bomb guard
 Image.MAX_IMAGE_PIXELS = 200_000_000
 
 
 def open_image(data: bytes) -> Image.Image:
-    """Open with the allowed decoders only."""
+    """Open allowed formats."""
     return Image.open(io.BytesIO(data), formats=IMAGE_FORMATS)
 
 
@@ -38,7 +38,7 @@ class PageFile:
 
 
 def natural_key(name: str) -> list[tuple[int, int, str]]:
-    """Natural sort key. Tagged tuples keep numbers and text comparable."""
+    """Natural sort key."""
     parts: list[tuple[int, int, str]] = []
     for chunk in re.split(r"(\d+)", name.lower()):
         if chunk.isdigit():
@@ -59,13 +59,13 @@ def sha256(data: bytes) -> str:
 def validate_image(data: bytes, name: str) -> None:
     try:
         with warnings.catch_warnings():
-            # Reject at MAX_IMAGE_PIXELS, not at Pillow's 2x hard limit
+            # Strict pixel limit
             warnings.simplefilter("error", Image.DecompressionBombWarning)
             with open_image(data) as img:
                 img.verify()
     except (UnidentifiedImageError, Image.DecompressionBombWarning, Image.DecompressionBombError) as e:
         raise UploadError(f"Not a valid image: {name}") from e
-    except Exception as e:  # noqa: BLE001 - verify() raises SyntaxError, ValueError, struct.error, ...
+    except Exception as e:  # noqa: BLE001
         raise UploadError(f"Not a valid image: {name}") from e
 
 
@@ -122,7 +122,7 @@ def collect_pages(
     for name, data in sorted(files, key=lambda f: natural_key(f[0])):
         ext = PurePosixPath(name).suffix.lower()
         if ext in ARCHIVE_EXTS:
-            # One shared budget, so many small archives cannot each expand to the full limit
+            # Shared budget
             used = sum(len(p.data) for p in pages)
             if used >= max_total_bytes or len(pages) >= max_pages:
                 raise UploadError("Upload too large when extracted")

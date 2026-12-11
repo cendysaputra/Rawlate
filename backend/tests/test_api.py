@@ -314,7 +314,7 @@ def test_worker_survives_corrupt_page(env: tuple[TestClient, FakeProcessor]) -> 
         page.rerender = True
         s.add(page)
         s.commit()
-    drain(client)  # used to raise and kill the worker thread, leaving the page in 'processing'
+    drain(client)  # worker survives
     pages = client.get(f"/jobs/{job['id']}", headers=KEY).json()["pages"]
     assert pages[0]["status"] == "done" and pages[0]["rerender_pending"] is False
     assert "Re-render failed" in pages[0]["error"]
@@ -326,3 +326,75 @@ def test_missing_page_file_is_404(env: tuple[TestClient, FakeProcessor]) -> None
     storage = client.app_state.storage  # type: ignore[attr-defined]
     storage.delete(f"jobs/{job['id']}/original/0001.png")
     assert client.get(f"/jobs/{job['id']}/pages/1/original", headers=KEY).status_code == 404
+
+
+def make_client(tmp_path: Path, **overrides: object) -> TestClient:
+    settings = Settings(
+        _env_file=None, storage_dir=tmp_path, database_url=f"sqlite:///{tmp_path}/t.db", **{"api_key": "rahasia", **overrides}
+    )
+    app = create_app(settings, processor=FakeProcessor(), db=get_engine(settings.database_url), start_worker=False)
+    return TestClient(app)
+
+
+def test_placeholder_api_key_is_rejected(tmp_path: Path) -> None:
+    with make_client(tmp_path, api_key="change-me-to-a-random-string") as client:
+        r = client.get("/library", headers={"X-API-Key": "change-me-to-a-random-string"})
+        assert r.status_code == 503
+        assert client.get("/health").json()["auth_configured"] is False
+
+
+def test_wrong_keys_are_rate_limited(tmp_path: Path) -> None:
+    with make_client(tmp_path, auth_max_failures=3) as client:
+        for _ in range(3):
+            assert client.get("/library", headers={"X-API-Key": "salah"}).status_code == 401
+        blocked = client.get("/library", headers=KEY)  # still blocked
+        assert blocked.status_code == 429 and int(blocked.headers["retry-after"]) > 0
+        assert client.get("/health").status_code == 200
+
+
+def test_health_hides_details_without_key(env: tuple[TestClient, FakeProcessor]) -> None:
+    client, _ = env
+    assert set(client.get("/health").json()) == {"status", "version", "auth_configured"}
+    assert "llm" in client.get("/health", headers=KEY).json()
+
+
+def test_docs_disabled_by_default(env: tuple[TestClient, FakeProcessor]) -> None:
+    client, _ = env
+    assert client.get("/openapi.json", headers=KEY).status_code == 404
+    assert client.get("/docs", headers=KEY).status_code == 404
+
+
+def test_upload_rejected_before_body_is_parsed(tmp_path: Path) -> None:
+    with make_client(tmp_path, max_upload_mb=1) as client:
+        big = b"x" * (3 * 1024 * 1024)
+        files = [("files", ("1.png", big))]
+        assert client.post("/jobs", files=files).status_code == 401  # not parsed
+        assert client.post("/jobs", headers=KEY, files=files).status_code == 413
+
+        def chunks() -> Iterator[bytes]:  # no Content-Length
+            for _ in range(3):
+                yield b"x" * (1024 * 1024)
+
+        r = client.post("/jobs", headers={**KEY, "Content-Type": "multipart/form-data; boundary=b"}, content=chunks())
+        assert r.status_code == 413
+        r = client.put("/titles/1/glossary", headers={**KEY, "Content-Type": "application/json"}, content=big)
+        assert r.status_code == 413
+        assert client.get("/library", headers=KEY).headers["x-content-type-options"] == "nosniff"
+
+
+def test_download_with_non_ascii_name(env: tuple[TestClient, FakeProcessor]) -> None:
+    client, _ = env
+    job = upload(client, [("1.png", png_bytes())], name="進撃の巨人 第1話")
+    drain(client)
+    r = client.get(f"/jobs/{job['id']}/download", headers=KEY)
+    assert r.status_code == 200
+    assert "filename*=UTF-8''" in r.headers["content-disposition"]
+
+
+def test_per_job_model_must_be_usable(tmp_path: Path) -> None:
+    page = [("files", ("1.png", png_bytes()))]
+    with make_client(tmp_path, llm_allowed_models="claude-haiku-5-5") as client:
+        assert client.post("/jobs", headers=KEY, files=page, data={"model": "claude-haiku-5-5"}).status_code == 201
+        assert client.post("/jobs", headers=KEY, files=page, data={"model": "claude-fable-5-2"}).status_code == 422
+        # unconfigured provider
+        assert client.post("/jobs", headers=KEY, files=page, data={"model": "openai:gpt-x"}).status_code == 422

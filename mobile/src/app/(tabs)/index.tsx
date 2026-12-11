@@ -51,7 +51,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const MAX_SCAN_IMAGES = 500;
 const isHttpUrl = (v: unknown): v is string => typeof v === 'string' && /^https?:\/\//i.test(v);
 
-/** Validate a WebView message; returns null for anything malformed. */
+/** Validate page message. */
 function parsePageMessage(raw: string): PageMessage | null {
   let m: Record<string, unknown>;
   try {
@@ -320,7 +320,7 @@ function NativeBrowser() {
   };
 
   const onMessage = (event: WebViewMessageEvent) => {
-    // Any script on the page can post here: treat the payload as untrusted.
+    // Untrusted message
     const msg = parsePageMessage(event.nativeEvent.data);
     if (!msg) return;
     if (msg.type === 'fetched') {
@@ -330,7 +330,7 @@ function NativeBrowser() {
       return;
     }
     if (msg.type === 'meta') {
-      // Only for the page being shown, so a site cannot relabel other history/bookmark entries
+      // Current page only
       if (msg.url === navRef.current?.url) data.setMeta(msg.url, msg.title, msg.image);
       return;
     }
@@ -383,7 +383,7 @@ function NativeBrowser() {
   }, [nav?.url, nav?.loading, settings.autoTranslate, configured]);
 
   const bookmarked = !!nav && data.isBookmarked(nav.url);
-  // Lock icon follows the page actually shown, not the address first typed
+  // Current URL
   const secure = (nav?.url ?? url ?? '').startsWith('https://');
 
   return (

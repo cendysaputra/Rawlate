@@ -70,7 +70,7 @@ def put_entry(title_id: int, body: EntryIn, session: DB) -> dict[str, Any]:
     return glossary_entry_to_dict(entry)
 
 
-# :path so terms containing "/" can be deleted
+# Allow slashes
 @router.delete("/{title_id}/glossary/{source:path}", status_code=204)
 def remove_entry(title_id: int, source: str, session: DB) -> Response:
     title = _load_title(session, title_id)

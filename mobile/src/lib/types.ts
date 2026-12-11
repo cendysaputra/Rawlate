@@ -63,10 +63,11 @@ export interface PageText {
 export interface Health {
   status: string;
   version: string;
-  gpu: { available?: boolean; name?: string | null; enabled: boolean };
-  llm: { provider: string; model: string };
-  queue: { pending_pages: number; current: { job_id: string; page: number } | null };
   auth_configured: boolean;
+  /** Authenticated only. */
+  gpu?: { available?: boolean; name?: string | null; enabled: boolean };
+  llm?: { provider: string; model: string };
+  queue?: { pending_pages: number; current: { job_id: string; page: number } | null };
 }
 
 export interface TitleInfo {
