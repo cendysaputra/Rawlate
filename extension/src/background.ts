@@ -5,6 +5,7 @@ import { extFromMime, looksLikeSlicedWebtoon, normalizeSourceUrl, type ScannedIm
 import type { Job } from '../../mobile/src/lib/types';
 import { api, ApiError, wakeServer } from './api';
 import {
+  base64Bytes,
   isHttpUrl,
   originPattern,
   parsePageMessage,
@@ -18,6 +19,7 @@ import { isConfigured, loadSettings, saveSettings, type ExtSettings } from './se
 
 const ACTIVE = new Set(['queued', 'processing']);
 const POLL_MS = 2500;
+const QUOTA_POLL_MS = 20000;
 const DOWNLOAD_CONCURRENCY = 4;
 const MAX_IMAGE_BYTES = 30 * 1024 * 1024;
 
@@ -36,12 +38,37 @@ interface Run {
   /** Pending in-page fetches */
   waiting: Map<number, (r: { dataUrl?: string; error?: string }) => void>;
   cancelled: boolean;
+  /** Aborts this run's fetches */
+  abort: AbortController;
+}
+
+/** Stop a run and release what it waits on. */
+function stopRun(run: Run, reason: string): void {
+  run.cancelled = true;
+  run.abort.abort();
+  run.waiting.forEach((resolve) => resolve({ error: reason }));
+  run.waiting.clear();
 }
 
 const runs = new Map<number, Run>();
 let tokens = 0;
 /** Prefetched chapters (normalized URL). */
 const prefetched = new Set<string>();
+/** Uploads in flight (normalized URL). */
+const uploading = new Map<string, Promise<Job | null>>();
+
+/**
+ * Chrome ends an idle worker after 30 s; extension API calls count as
+ * activity. Used around long awaits (wake-up, upload).
+ */
+async function keepAlive<T>(work: Promise<T>): Promise<T> {
+  const timer = setInterval(() => void chrome.runtime.getPlatformInfo().catch(() => undefined), 20000);
+  try {
+    return await work;
+  } finally {
+    clearInterval(timer);
+  }
+}
 
 // ---------- image download ----------
 
@@ -100,16 +127,21 @@ async function sniffImage(blob: Blob): Promise<string | null> {
   return null;
 }
 
-async function fetchDirect(src: string): Promise<Blob> {
+async function fetchDirect(src: string, signal: AbortSignal): Promise<Blob> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 45000);
   try {
     const res = await fetch(src, {
       credentials: 'include',
-      signal: controller.signal,
+      signal: AbortSignal.any([controller.signal, signal]),
       headers: { Accept: 'image/avif,image/webp,image/*,*/*;q=0.8' },
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    // Size before reading
+    if (Number(res.headers.get('content-length') ?? 0) > MAX_IMAGE_BYTES) {
+      void res.body?.cancel();
+      throw new Error('terlalu besar');
+    }
     return await res.blob();
   } finally {
     clearTimeout(timer);
@@ -119,14 +151,13 @@ async function fetchDirect(src: string): Promise<Blob> {
 function dataUrlToBlob(dataUrl: string): Blob {
   const [meta, b64] = dataUrl.split(',', 2);
   const mime = meta.match(/data:([^;]+)/)?.[1] ?? 'application/octet-stream';
-  const bin = atob(b64);
-  const bytes = new Uint8Array(bin.length);
-  for (let k = 0; k < bin.length; k++) bytes[k] = bin.charCodeAt(k);
-  return new Blob([bytes], { type: mime });
+  return new Blob([base64Bytes(b64)], { type: mime });
 }
 
 async function blobToDataUrl(blob: Blob): Promise<string> {
   const bytes = new Uint8Array(await blob.arrayBuffer());
+  const native = (bytes as unknown as { toBase64?: () => string }).toBase64;
+  if (native) return `data:${blob.type || 'image/png'};base64,${native.call(bytes)}`;
   let bin = '';
   for (let k = 0; k < bytes.length; k += 0x8000) bin += String.fromCharCode(...bytes.subarray(k, k + 0x8000));
   return `data:${blob.type || 'image/png'};base64,${btoa(bin)}`;
@@ -136,6 +167,7 @@ async function blobToDataUrl(blob: Blob): Promise<string> {
 const waitKey = (i: number, prefetch: boolean): number => (prefetch ? -(i + 1) : i);
 
 function fetchInPage(run: Run, i: number, prefetch: boolean): Promise<{ dataUrl?: string; error?: string }> {
+  if (run.cancelled) return Promise.resolve({ error: 'dibatalkan' });
   const key = waitKey(i, prefetch);
   return new Promise((resolve) => {
     run.waiting.set(key, resolve);
@@ -175,7 +207,7 @@ async function toServerType(i: number, blob: Blob, mime: string): Promise<Downlo
 async function downloadImage(run: Run, img: ScannedImage, prefetch: boolean): Promise<Downloaded> {
   let lastError = 'tidak diketahui';
   try {
-    const blob = await fetchDirect(img.src);
+    const blob = await fetchDirect(img.src, run.abort.signal);
     const mime = blob.size <= MAX_IMAGE_BYTES ? await sniffImage(blob) : null;
     if (mime) return await toServerType(img.i, blob, mime);
     lastError = blob.size > MAX_IMAGE_BYTES ? 'terlalu besar' : 'bukan gambar';
@@ -268,7 +300,9 @@ function jobForm(s: ExtSettings, files: Downloaded[], meta: { title: string; sou
 /** Show finished pages in the tab. */
 async function monitor(run: Run, s: ExtSettings, initial: Job, slots: number[], nextUrl?: string): Promise<Job> {
   let job = initial;
-  const shown = new Set<number>();
+  // Page and version shown
+  const shown = new Set<string>();
+  const key = (p: { index: number; version: string | null }) => `${p.index}:${p.version ?? ''}`;
   for (;;) {
     if (run.cancelled) return job;
     const pages = job.pages ?? [];
@@ -279,7 +313,7 @@ async function monitor(run: Run, s: ExtSettings, initial: Job, slots: number[], 
       if (mode === 'swap' || finished) {
         for (let k = 0; k < pages.length; k++) {
           const p = pages[k];
-          if (p.status !== 'done' || shown.has(p.index)) continue;
+          if (p.status !== 'done' || shown.has(key(p))) continue;
           const blob = await api.pageResult(s, job.id, p.index, p.version);
           if (run.cancelled) return job;
           post(run, {
@@ -289,7 +323,7 @@ async function monitor(run: Run, s: ExtSettings, initial: Job, slots: number[], 
             total: pages.length,
             dataUrl: await blobToDataUrl(blob),
           });
-          shown.add(p.index);
+          shown.add(key(p));
         }
       }
     } catch (e) {
@@ -319,7 +353,9 @@ async function monitor(run: Run, s: ExtSettings, initial: Job, slots: number[], 
           ? `${shown.size} sudah tampil`
           : undefined,
     });
-    await sleep(POLL_MS);
+    // Quota wait: poll slowly
+    await sleep(job.quota_wait_until ? QUOTA_POLL_MS : POLL_MS);
+    if (run.cancelled) return job;
     try {
       job = await api.job(s, job.id);
     } catch (e) {
@@ -340,14 +376,21 @@ async function translate(run: Run, scan: Scanned): Promise<void> {
   const prefetch = !!scan.prefetch;
   const sourceUrl = normalizeSourceUrl(scan.pageUrl);
   const host = new URL(scan.pageUrl).hostname;
+  if (prefetch && (prefetched.has(sourceUrl) || uploading.has(sourceUrl))) return;
+  if (prefetch) prefetched.add(sourceUrl);
+  let created = false;
   try {
-    await wakeServer(s, () => !prefetch && setState(run, { phase: 'waking', message: 'Server sedang bangun…' }));
-    if (prefetch && prefetched.has(sourceUrl)) return;
-    const existing = (await api.jobsBySourceUrl(s, sourceUrl)).find((j) => j.status !== 'failed');
-    if (prefetch) {
-      if (existing) return;
-      prefetched.add(sourceUrl);
-    } else if (existing) {
+    await keepAlive(
+      wakeServer(s, () => !prefetch && setState(run, { phase: 'waking', message: 'Server sedang bangun…' })),
+    );
+    if (run.cancelled) return;
+    // Same chapter already uploading (e.g. prefetch)
+    const pending = uploading.get(sourceUrl);
+    const pendingJob = pending ? await keepAlive(pending) : null;
+    const existing = pendingJob ?? (await api.jobsBySourceUrl(s, sourceUrl)).find((j) => j.status !== 'failed');
+    if (existing) {
+      created = true;
+      if (prefetch) return;
       const job = await api.job(s, existing.id);
       const slots = job.total_pages === scan.images.length ? scan.images.map((im) => im.i) : [];
       await monitor(run, s, job, slots, scan.nextUrl);
@@ -372,8 +415,21 @@ async function translate(run: Run, scan: Scanned): Promise<void> {
     }
     if (!prefetch) setState(run, { phase: 'uploading', message: `Mengirim ${files.length} gambar…` });
     const stitch = s.autoStitch && looksLikeSlicedWebtoon(scan.images.filter((im) => files.some((f) => f.i === im.i)));
-    const job = await api.createJob(s, jobForm(s, files, { title: scan.title, sourceUrl, stitch, host }));
-    if (prefetch) return;
+    const form = jobForm(s, files, { title: scan.title, sourceUrl, stitch, host });
+    // Prefetch upload outlives the page
+    const upload = api.createJob(s, form, prefetch ? undefined : run.abort.signal);
+    uploading.set(
+      sourceUrl,
+      upload.catch(() => null),
+    );
+    let job: Job;
+    try {
+      job = await keepAlive(upload);
+    } finally {
+      uploading.delete(sourceUrl);
+    }
+    created = true;
+    if (prefetch || run.cancelled) return;
     const skipped = scan.images.length - files.length;
     if (skipped) setState(run, { phase: 'translating', message: `${skipped} gambar dilewati`, blockedHosts: failedHosts });
     await monitor(
@@ -384,12 +440,12 @@ async function translate(run: Run, scan: Scanned): Promise<void> {
       scan.nextUrl,
     );
   } catch (e) {
-    if (prefetch) {
-      prefetched.delete(sourceUrl);
-      return;
-    }
+    if (prefetch || run.cancelled) return;
     const msg = e instanceof ApiError && e.status === 401 ? 'API key ditolak server. Cek Pengaturan.' : (e as Error).message;
     setState(run, { phase: 'error', message: msg });
+  } finally {
+    // Allow another try
+    if (prefetch && !created) prefetched.delete(sourceUrl);
   }
 }
 
@@ -402,13 +458,12 @@ chrome.runtime.onConnect.addListener((port) => {
     port.disconnect();
     return;
   }
-  const run: Run = { token: ++tokens, port, tabId, waiting: new Map(), cancelled: false };
+  const run: Run = { token: ++tokens, port, tabId, waiting: new Map(), cancelled: false, abort: new AbortController() };
   const old = runs.get(tabId);
-  if (old) old.cancelled = true;
+  if (old) stopRun(old, 'diganti');
   runs.set(tabId, run);
   port.onDisconnect.addListener(() => {
-    run.cancelled = true;
-    run.waiting.forEach((resolve) => resolve({ error: 'tab ditutup' }));
+    stopRun(run, 'tab ditutup');
     if (runs.get(tabId) === run) runs.delete(tabId);
   });
   port.onMessage.addListener((raw: unknown) => {
@@ -416,7 +471,7 @@ chrome.runtime.onConnect.addListener((port) => {
     const msg = parsePageMessage(raw);
     if (!msg) return;
     if (msg.type === 'cancel') {
-      run.cancelled = true;
+      stopRun(run, 'dibatalkan');
       return;
     }
     if (msg.type === 'page-bytes') {
@@ -435,7 +490,16 @@ chrome.runtime.onConnect.addListener((port) => {
   });
 });
 
-async function registerAuto(origins: string[]): Promise<void> {
+// One registration at a time
+let registering: Promise<void> = Promise.resolve();
+
+function registerAuto(origins: string[]): Promise<void> {
+  const next = registering.then(() => doRegisterAuto(origins));
+  registering = next.catch(() => undefined);
+  return next;
+}
+
+async function doRegisterAuto(origins: string[]): Promise<void> {
   const existing = await chrome.scripting.getRegisteredContentScripts();
   const ids = existing.filter((c) => c.id.startsWith('auto:')).map((c) => c.id);
   if (ids.length) await chrome.scripting.unregisterContentScripts({ ids });
@@ -511,6 +575,14 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, sendResponse) => {
   );
   return true;
 });
+
+// No run survives a worker restart
+void chrome.declarativeNetRequest
+  .getSessionRules()
+  .then(async (rules) => {
+    if (rules.length) await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: rules.map((r) => r.id) });
+  })
+  .catch(() => undefined);
 
 chrome.runtime.onInstalled.addListener(() => {
   void loadSettings().then((s) => registerAuto(s.autoOrigins));

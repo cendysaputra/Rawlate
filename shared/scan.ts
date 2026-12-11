@@ -453,12 +453,17 @@ export function insertImage(imgs: HTMLImageElement[], inserted: HTMLImageElement
 }
 
 /** Back to original. */
-export function restoreImages(imgs: HTMLImageElement[], inserted: HTMLImageElement[]): void {
+/**
+ * Undo swaps and inserts. With `ours`, only images still showing one of
+ * those URLs get their source back (an SPA may have reused the element).
+ */
+export function restoreImages(imgs: HTMLImageElement[], inserted: HTMLImageElement[], ours?: Set<string>): void {
   inserted.splice(0).forEach((el) => el.remove());
   imgs.forEach((img) => {
+    const putBack = !ours || ours.has(img.getAttribute('src') ?? '');
     const orig = img.dataset[ORIGINAL];
     if (orig) {
-      img.src = orig;
+      if (putBack) img.src = orig;
       delete img.dataset[ORIGINAL];
     }
     const pic = img.parentElement;
@@ -466,7 +471,7 @@ export function restoreImages(imgs: HTMLImageElement[], inserted: HTMLImageEleme
       pic.querySelectorAll('source').forEach((s) => {
         const ss = s.dataset[ORIGINAL];
         if (ss !== undefined) {
-          if (ss) s.setAttribute('srcset', ss);
+          if (ss && putBack) s.setAttribute('srcset', ss);
           delete s.dataset[ORIGINAL];
         }
       });

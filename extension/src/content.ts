@@ -11,7 +11,7 @@ import {
   swapImage,
   type ScannedImage,
 } from '../../shared/scan';
-import { PORT_NAME, type BgToPage, type PageToBg, type TabCommand, type TabState } from './protocol';
+import { PORT_NAME, type BgToPage, type PageToBg, type TabCommand, type TabState, base64Bytes } from './protocol';
 
 declare const __FIREFOX__: boolean;
 
@@ -143,10 +143,7 @@ function main(): void {
     if (__FIREFOX__) return dataUrl;
     const [meta, b64] = dataUrl.split(',', 2);
     const mime = meta.match(/data:([^;]+)/)?.[1] ?? 'image/png';
-    const bin = atob(b64);
-    const bytes = new Uint8Array(bin.length);
-    for (let k = 0; k < bin.length; k++) bytes[k] = bin.charCodeAt(k);
-    return URL.createObjectURL(new Blob([bytes], { type: mime }));
+    return URL.createObjectURL(new Blob([base64Bytes(b64)], { type: mime }));
   }
 
   function revoke(url: string): void {
@@ -355,8 +352,9 @@ function main(): void {
     if (location.href === pageUrl) return;
     pageUrl = location.href;
     disconnect();
+    // Undo previous chapter
+    restoreImages(imgs, inserted, new Set(results.values()));
     imgs = [];
-    inserted.splice(0);
     results.forEach(revoke);
     results = new Map();
     prefetchUrls = [];

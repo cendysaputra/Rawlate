@@ -25,14 +25,20 @@ async function detail(res: Response): Promise<string> {
   return `HTTP ${res.status}`;
 }
 
-async function call(conn: Conn, path: string, init: RequestInit = {}, timeoutMs = 20000): Promise<Response> {
+async function call(
+  conn: Conn,
+  path: string,
+  init: RequestInit = {},
+  timeoutMs = 20000,
+  cancel?: AbortSignal,
+): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(`${conn.serverUrl}${path}`, {
       ...init,
       headers: { Accept: 'application/json', 'X-API-Key': conn.apiKey, ...(init.headers as Record<string, string>) },
-      signal: controller.signal,
+      signal: cancel ? AbortSignal.any([controller.signal, cancel]) : controller.signal,
       credentials: 'omit',
     });
     if (!res.ok) throw new ApiError(await detail(res), res.status);
@@ -90,6 +96,6 @@ export const api = {
     const res = await call(c, `/jobs/${jobId}/pages/${index}${v}`, { headers: { Accept: 'image/*' } }, 60000);
     return res.blob();
   },
-  createJob: async (c: Conn, form: FormData) =>
-    (await (await call(c, '/jobs', { method: 'POST', body: form }, 10 * 60 * 1000)).json()) as Job,
+  createJob: async (c: Conn, form: FormData, cancel?: AbortSignal) =>
+    (await (await call(c, '/jobs', { method: 'POST', body: form }, 10 * 60 * 1000, cancel)).json()) as Job,
 };
