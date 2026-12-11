@@ -71,6 +71,32 @@ Panelingo is a self-hosted comic translator. You open a chapter in its built-in 
 
 <br>
 
+## Requirements
+
+**Server.** The engine runs on CPU or an NVIDIA GPU. The LLM is a hosted API, so the server never runs a language model itself.
+
+| | Minimum (CPU) | Recommended |
+|---|---|---|
+| CPU | 2 vCPU, x86-64 or ARM64 | 4+ vCPU |
+| RAM | 4 GB (the engine peaks around 3 GB on a page) | 8 GB |
+| GPU | None | NVIDIA with 6 GB+ VRAM and CUDA (e.g. RTX 3060 12 GB, T4) |
+| Disk | 10 GB free (Docker image, about 1 GB of engine models, results) | 20 GB+ |
+| OS | Linux, or Windows/macOS with Docker | Linux with Docker |
+| Network | Outbound HTTPS to your LLM provider; a public URL or tunnel for the app | |
+
+Rough speed per tall webtoon strip (about 690×3900 px):
+
+- **CPU (2 vCPU cloud instance):** about 3 minutes. Inpainting takes most of it.
+- **GPU:** seconds per strip. With `ENGINE_BACKEND=modal`, pages run on a Modal GPU instead; see [docs/DOCS.md](docs/DOCS.md).
+
+Translating the text adds 1–3 seconds per page, depending on the provider.
+
+**Phone.** Android 7.0 (API 24) or newer. The in-app browser needs the development or release build, not Expo Go.
+
+**LLM.** An API key for one supported provider. Each page with text is one request. Gemini's free tier is enough for personal reading; set `DAILY_PAGE_LIMIT` to stay under its daily quota.
+
+<br>
+
 ## Quick start
 
 **1. Get the code** (the engine is a submodule):
