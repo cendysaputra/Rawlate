@@ -32,6 +32,7 @@ export function usePolling<T>(fetcher: () => Promise<T>, options: PollingOptions
       if (timer.current) clearTimeout(timer.current);
       setLoading(true);
       let value: T | undefined = last.current;
+      let rejected = false;
       try {
         value = await fetcherRef.current();
         if (gen !== generation.current) return;
@@ -40,11 +41,14 @@ export function usePolling<T>(fetcher: () => Promise<T>, options: PollingOptions
         setError(null);
       } catch (e) {
         if (gen !== generation.current) return;
+        // Auth errors
+        const status = (e as { status?: number }).status;
+        rejected = status === 401 || status === 429 || status === 503;
         setError((e as Error).message);
       } finally {
         if (gen === generation.current) setLoading(false);
       }
-      if (shouldPollRef.current(value) && AppState.currentState === 'active') {
+      if (!rejected && shouldPollRef.current(value) && AppState.currentState === 'active') {
         timer.current = setTimeout(() => void run(gen), intervalMs);
       }
     },

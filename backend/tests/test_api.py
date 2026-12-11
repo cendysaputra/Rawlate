@@ -398,3 +398,11 @@ def test_per_job_model_must_be_usable(tmp_path: Path) -> None:
         assert client.post("/jobs", headers=KEY, files=page, data={"model": "claude-fable-5-2"}).status_code == 422
         # unconfigured provider
         assert client.post("/jobs", headers=KEY, files=page, data={"model": "openai:gpt-x"}).status_code == 422
+
+
+def test_health_is_not_a_key_oracle(tmp_path: Path) -> None:
+    with make_client(tmp_path, auth_max_failures=2) as client:
+        for _ in range(2):
+            assert "llm" not in client.get("/health", headers={"X-API-Key": "salah"}).json()
+        assert "llm" not in client.get("/health", headers=KEY).json()  # blocked
+        assert client.get("/library", headers=KEY).status_code == 429

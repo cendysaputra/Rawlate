@@ -87,11 +87,14 @@ class ApiGuard:
             return
 
         responded = False
+        started = False
 
         async def guarded_send(message: Message) -> None:
+            nonlocal started
             if responded:  # already answered
                 return
             if message["type"] == "http.response.start":
+                started = True
                 headers = list(message.get("headers", []))
                 headers.append((b"x-content-type-options", b"nosniff"))
                 message = {**message, "headers": headers}
@@ -99,6 +102,9 @@ class ApiGuard:
 
         async def reject(status: int, detail: str, extra: dict[str, str] | None = None) -> None:
             nonlocal responded
+            if started:  # too late
+                responded = True
+                return
             body = json.dumps({"detail": detail}).encode()
             headers = {"content-type": "application/json", "content-length": str(len(body)), **(extra or {})}
             await guarded_send(
@@ -113,8 +119,14 @@ class ApiGuard:
 
         method = scope["method"]
         headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope.get("headers", [])}
-        if method != "OPTIONS" and scope["path"] not in self.open_paths:
-            client = (scope.get("client") or ("unknown", 0))[0]
+        client = (scope.get("client") or ("unknown", 0))[0]
+        if scope["path"] in self.open_paths and "x-api-key" in headers:
+            # No guessing oracle
+            if self.limiter.retry_after(client):
+                scope = {**scope, "headers": [h for h in scope["headers"] if h[0].lower() != b"x-api-key"]}
+            elif key_status(self.settings, headers["x-api-key"]) == "invalid":
+                self.limiter.record(client)
+        elif method != "OPTIONS" and scope["path"] not in self.open_paths:
             wait = self.limiter.retry_after(client)
             if wait:
                 await reject(429, "Too many wrong API keys, try again later", {"retry-after": str(wait)})
