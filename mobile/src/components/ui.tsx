@@ -153,7 +153,7 @@ export function Chips<T extends string>({
             onPress={() => onChange(o.value)}
             style={[styles.chip, { backgroundColor: active ? c.brand : c.surface }]}
           >
-            <Text style={{ color: c.text, fontSize: 13, fontWeight: active ? '500' : '500' }}>{o.label}</Text>
+            <Text style={{ color: c.text, fontSize: 13, fontWeight: '500' }}>{o.label}</Text>
           </Pressable>
         );
       })}
@@ -187,7 +187,7 @@ export function Section({ title, children, style }: { title: string; children: R
     <View style={{ gap: 10 }}>
       <View style={styles.sectionHead}>
         <View style={[styles.sectionMark, { backgroundColor: c.brand }]} />
-        <Text style={[styles.sectionTitle, { color: c.text }]}>{title}</Text>
+        <Text style={[styles.sectionTitle, { color: c.text, flex: 1 }]}>{title}</Text>
       </View>
       <View style={[styles.card, { backgroundColor: c.card }, style]}>{children}</View>
     </View>
@@ -224,16 +224,16 @@ const styles = StyleSheet.create({
   card: { borderRadius: 22, padding: 16, gap: 10 },
   label: { fontSize: 12, fontWeight: '600', letterSpacing: 0.2 },
   body: { fontSize: 15, lineHeight: 21 },
-  button: { minHeight: 50, borderRadius: 999, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 20 },
-  buttonSmall: { minHeight: 38, paddingHorizontal: 14 },
-  buttonText: { fontSize: 15, fontWeight: '500' },
+  button: { minHeight: 50, borderRadius: 25, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 20, paddingVertical: 8 },
+  buttonSmall: { minHeight: 38, borderRadius: 19, paddingHorizontal: 14, paddingVertical: 6 },
+  buttonText: { fontSize: 15, fontWeight: '500', textAlign: 'center' },
   input: { borderWidth: 1, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  chip: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999 },
+  chip: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 18, maxWidth: '100%' },
   sectionHead: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 4 },
   sectionMark: { width: 4, height: 16, borderRadius: 2 },
   sectionTitle: { fontSize: 15, fontWeight: '500', letterSpacing: -0.2 },
   toggle: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   progress: { height: 8, borderRadius: 4, overflow: 'hidden' },
-  badge: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2, alignSelf: 'flex-start' },
+  badge: { borderWidth: 1, borderRadius: 11, paddingHorizontal: 8, paddingVertical: 2, alignSelf: 'flex-start', maxWidth: '100%' },
 });

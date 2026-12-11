@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
-import { Stack, useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
 
 import { Body, Button, Card, ErrorText, Field, Screen, useColors } from '@/components/ui';
 import { api } from '@/lib/api';
@@ -55,13 +55,13 @@ export default function GlossaryScreen() {
 
   return (
     <Screen>
-      <Stack.Screen options={{ title: name ? `Glosarium · ${name}` : 'Glosarium' }} />
-      <FlatList
+            <FlatList
         data={items}
         keyExtractor={(e) => String(e.id)}
         contentContainerStyle={{ padding: 16, gap: 10 }}
         ListHeaderComponent={
           <Card style={{ marginBottom: 6 }}>
+            {name ? <Text style={{ color: c.text, fontSize: 17, fontWeight: '500' }}>{name}</Text> : null}
             <Body muted>Nama tokoh, jurus, dan tempat.</Body>
             <Field label="Teks sumber" value={source} onChangeText={setSource} placeholder="先輩" autoCapitalize="none" />
             <Field label="Terjemahan" value={target} onChangeText={setTarget} placeholder="Senpai" />

@@ -114,7 +114,7 @@ export default function LibraryScreen() {
                 accessibilityState={{ selected: active }}
                 style={[styles.chip, { backgroundColor: active ? c.brand : c.card }]}
               >
-                <Text style={{ color: c.text, fontSize: 13, fontWeight: active ? '500' : '500' }}>{f.label}</Text>
+                <Text style={{ color: c.text, fontSize: 13, fontWeight: '500' }}>{f.label}</Text>
               </Pressable>
             );
           })}
@@ -194,11 +194,11 @@ function JobRow({
       <View style={styles.jobRow}>
         <Image source={{ uri: cover, headers }} style={[styles.cover, { backgroundColor: c.chip }]} contentFit="cover" />
         <View style={{ flex: 1, gap: 6 }}>
-          <Text style={{ color: c.text, fontSize: 16, fontWeight: '500' }} numberOfLines={2}>
+          <Text style={{ color: c.text, fontSize: 16, fontWeight: '500' }}>
             {job.name}
           </Text>
           {job.title ? (
-            <Text style={{ color: c.muted }} numberOfLines={1}>
+            <Text style={{ color: c.muted }}>
               {job.title}
             </Text>
           ) : null}

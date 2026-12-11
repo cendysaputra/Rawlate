@@ -7,7 +7,7 @@ import { Body, Button, Chips, ErrorText, Field, Label, Screen, Section, Toggle, 
 import { api, LANG_LABELS } from '@/lib/api';
 import { clockTime, megabytes } from '@/lib/format';
 import { clearImageCache } from '@/lib/cleanup';
-import { DEFAULT_SERVER_URL, normalizeServerUrl, useSettings } from '@/lib/settings';
+import { normalizeServerUrl, useSettings } from '@/lib/settings';
 import type { Health, Honorifics, ReaderMode, SourceLang, TitleInfo } from '@/lib/types';
 
 export default function SettingsScreen() {
@@ -74,7 +74,7 @@ export default function SettingsScreen() {
             label="Alamat server"
             value={serverUrl}
             onChangeText={setServerUrl}
-            placeholder={DEFAULT_SERVER_URL}
+            placeholder="https://alamat-server"
             autoCapitalize="none"
             autoCorrect={false}
             keyboardType="url"

@@ -169,7 +169,7 @@ export default function UploadScreen() {
               {files.map((f, i) => (
                 <View key={f.uri} style={styles.fileRow}>
                   <Text style={{ color: c.muted, width: 26, fontSize: 13 }}>{i + 1}</Text>
-                  <Text style={{ color: c.text, flex: 1 }} numberOfLines={1}>
+                  <Text style={{ color: c.text, flex: 1 }}>
                     {f.name}
                   </Text>
                   <Pressable
@@ -277,7 +277,7 @@ function PickTile({
       <View style={[styles.tileIcon, { backgroundColor: c.brand }]}>
         <Ionicons name={icon} size={20} color={c.brandInk} />
       </View>
-      <Text style={{ color: c.text, fontWeight: '500', fontSize: 13 }}>{label}</Text>
+      <Text style={{ color: c.text, fontWeight: '500', fontSize: 13, textAlign: 'center' }}>{label}</Text>
     </Pressable>
   );
 }
@@ -286,7 +286,7 @@ const styles = StyleSheet.create({
   content: { padding: 16, gap: 22, paddingBottom: 40 },
   listHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 },
   fileRow: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 5 },
-  tile: { flex: 1, alignItems: 'center', gap: 8, paddingVertical: 18, borderRadius: 18 },
+  tile: { flex: 1, alignItems: 'center', gap: 8, paddingVertical: 18, paddingHorizontal: 10, borderRadius: 18 },
   tileIcon: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
-  suggest: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 14 },
+  suggest: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 14, maxWidth: '100%' },
 });

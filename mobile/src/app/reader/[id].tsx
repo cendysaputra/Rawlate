@@ -164,7 +164,7 @@ export default function ReaderScreen() {
             <Pressable onPress={() => router.back()} style={styles.pill} accessibilityLabel="Kembali">
               <Text style={styles.text}>‹ Kembali</Text>
             </Pressable>
-            <Text style={[styles.text, { flex: 1, textAlign: 'center' }]} numberOfLines={1}>
+            <Text style={[styles.text, { flex: 1, textAlign: 'center' }]} numberOfLines={3}>
               {job.name}
             </Text>
             <Text style={styles.muted}>

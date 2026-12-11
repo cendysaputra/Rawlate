@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, FlatList, Platform, StyleSheet, Text, View } from 'react-native';
 import { File, Paths } from 'expo-file-system';
-import { Stack, router, useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import * as Sharing from 'expo-sharing';
 
 import { Badge, Body, Button, Card, Chips, ErrorText, Label, ProgressBar, Screen, statusColor, useColors } from '@/components/ui';
@@ -130,7 +130,6 @@ export default function JobScreen() {
 
   return (
     <Screen>
-      <Stack.Screen options={{ title: job.name }} />
       <FlatList
         data={job.pages ?? []}
         keyExtractor={(p) => String(p.index)}
@@ -138,7 +137,8 @@ export default function JobScreen() {
         ListHeaderComponent={
           <View style={{ gap: 12, marginBottom: 6 }}>
             <Card>
-              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+              <Text style={{ color: c.text, fontSize: 17, fontWeight: '500' }}>{job.name}</Text>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
                 <Badge text={STATUS_LABELS[job.status] ?? job.status} color={statusColor(c, job.status)} />
                 <Body muted>
                   {job.done_pages}/{job.total_pages} selesai{job.failed_pages ? ` · ${job.failed_pages} gagal` : ''}
@@ -205,7 +205,7 @@ export default function JobScreen() {
           <Card style={styles.pageRow}>
             <Text style={{ color: c.text, width: 36, fontWeight: '500' }}>{item.index}</Text>
             <View style={{ flex: 1, gap: 2 }}>
-              <Text style={{ color: c.text }} numberOfLines={1}>
+              <Text style={{ color: c.text }}>
                 {item.name}
               </Text>
               <Text style={{ color: statusColor(c, item.status), fontSize: 12 }}>
@@ -216,7 +216,7 @@ export default function JobScreen() {
                 {item.rerender_pending ? ' · render ulang…' : ''}
               </Text>
               {item.error ? (
-                <Text style={{ color: c.danger, fontSize: 12 }} numberOfLines={3}>
+                <Text style={{ color: c.danger, fontSize: 12 }}>
                   {item.error}
                 </Text>
               ) : null}
@@ -238,6 +238,6 @@ export default function JobScreen() {
 }
 
 const styles = StyleSheet.create({
-  actions: { flexDirection: 'row', gap: 8 },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   pageRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 10 },
 });

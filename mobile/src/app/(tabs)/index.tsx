@@ -676,19 +676,19 @@ function StatusPanel({
     body = (
       <View style={styles.row}>
         {phase.showing ? (
-          <Button title="Lihat asli" kind="secondary" small onPress={() => onRestore(j)} style={{ flex: 1 }} />
+          <Button title="Lihat asli" kind="secondary" small onPress={() => onRestore(j)} style={{ flexGrow: 1 }} />
         ) : (
-          <Button title="Tampilkan terjemahan" small onPress={() => onShow(j)} style={{ flex: 1 }} />
+          <Button title="Tampilkan terjemahan" small onPress={() => onShow(j)} style={{ flexGrow: 1 }} />
         )}
         <Button
           title="Buka di reader"
           kind="secondary"
           small
           onPress={() => router.push({ pathname: '/reader/[id]', params: { id: j.id } })}
-          style={{ flex: 1 }}
+          style={{ flexGrow: 1 }}
         />
         {nextUrl ? (
-          <Button title="Berikutnya →" kind="secondary" small onPress={() => onNext(nextUrl)} style={{ flex: 1 }} />
+          <Button title="Berikutnya →" kind="secondary" small onPress={() => onNext(nextUrl)} style={{ flexGrow: 1 }} />
         ) : null}
       </View>
     );
@@ -730,5 +730,5 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   autoPillOn: { color: '#0b0b0f', fontWeight: '500', fontSize: 12 },
-  row: { flexDirection: 'row', gap: 8 },
+  row: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
 });

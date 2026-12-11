@@ -39,7 +39,7 @@ export function BrowserHome({
   onClearHistory,
   topInset,
   notice,
-  placeholder = 'Cari judul atau tempel URL chapter',
+  placeholder = 'Cari judul atau tempel URL',
 }: {
   history: SiteEntry[];
   bookmarks: SiteEntry[];
@@ -119,7 +119,7 @@ export function BrowserHome({
           <Text style={styles.emptyTitle}>Mulai baca</Text>
           <Text style={styles.emptySub}>Langsung terjemah ke Bahasa Indonesia.</Text>
           <BrandView style={styles.emptyBtn}>
-            <Text style={{ color: c.brandInk, fontWeight: '500' }}>Mulai dari Webtoon</Text>
+            <Text style={{ color: c.brandInk, fontWeight: '500', flexShrink: 1 }}>Mulai dari Webtoon</Text>
             <Ionicons name="arrow-forward" size={16} color={c.brandInk} />
           </BrandView>
         </Pressable>
@@ -135,7 +135,7 @@ export function BrowserHome({
               onPress={() => setFilter(f.value)}
               style={[styles.chip, { backgroundColor: active ? c.brand : c.card }]}
             >
-              <Text style={{ color: c.text, fontSize: 13, fontWeight: active ? '500' : '500' }}>{f.label}</Text>
+              <Text style={{ color: c.text, fontSize: 13, fontWeight: '500' }}>{f.label}</Text>
             </Pressable>
           );
         })}
@@ -214,11 +214,11 @@ function CoverCard({ entry, badge, onPress }: { entry: SiteEntry; badge?: string
         </BrandView>
       ) : null}
       <View style={styles.coverText}>
-        <Text style={styles.coverTitle} numberOfLines={2}>
+        <Text style={styles.coverTitle} numberOfLines={4}>
           {entry.title}
         </Text>
         <View style={styles.coverMeta}>
-          <Text style={styles.coverSub} numberOfLines={1}>
+          <Text style={styles.coverSub}>
             {hostOf(entry.url)} · {timeAgo(entry.at)}
           </Text>
         </View>
@@ -233,7 +233,7 @@ function SectionHead({ title, action }: { title: string; action?: { label: strin
     <View style={[styles.pad, styles.sectionHead]}>
       <View style={styles.sectionLeft}>
         <View style={[styles.sectionMark, { backgroundColor: c.brand }]} />
-        <Text style={[styles.sectionTitle, { color: c.text }]}>{title}</Text>
+        <Text style={[styles.sectionTitle, { color: c.text, flex: 1 }]}>{title}</Text>
       </View>
       {action ? (
         <Pressable onPress={action.onPress} hitSlop={8}>
@@ -273,10 +273,10 @@ function RowCard({
         )}
       </View>
       <View style={{ flex: 1, gap: 3 }}>
-        <Text style={{ color: c.text, fontSize: 15, fontWeight: '500' }} numberOfLines={1}>
+        <Text style={{ color: c.text, fontSize: 15, fontWeight: '500' }}>
           {title}
         </Text>
-        <Text style={{ color: c.muted, fontSize: 12 }} numberOfLines={1}>
+        <Text style={{ color: c.muted, fontSize: 12 }}>
           {sub}
         </Text>
         {tag ? (
@@ -293,7 +293,7 @@ const styles = StyleSheet.create({
   pad: { marginHorizontal: 20 },
   topRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   hello: { fontSize: 22, fontWeight: '500', letterSpacing: -0.4 },
-  sectionLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  sectionLeft: { flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 },
   sectionMark: { width: 5, height: 20, borderRadius: 3 },
   roundBtn: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center' },
   search: {
@@ -331,7 +331,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
     alignSelf: 'flex-start',
-    borderRadius: 999,
+    borderRadius: 20,
     paddingHorizontal: 16,
     paddingVertical: 10,
   },
@@ -346,6 +346,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     overflow: 'hidden',
   },
-  tag: { alignSelf: 'flex-start', borderRadius: 999, paddingHorizontal: 7, paddingVertical: 2, marginTop: 2 },
+  tag: { alignSelf: 'flex-start', borderRadius: 9, paddingHorizontal: 7, paddingVertical: 2, marginTop: 2 },
   toggleCard: { marginTop: 22, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16, borderRadius: 20 },
 });

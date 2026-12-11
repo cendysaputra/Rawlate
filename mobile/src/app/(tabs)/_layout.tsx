@@ -44,7 +44,9 @@ export default function TabsLayout() {
         tabBarStyle: { backgroundColor: c.bg, borderTopColor: c.border, ...barSize },
         tabBarActiveTintColor: c.text,
         tabBarInactiveTintColor: c.muted,
-        tabBarLabelStyle: { fontWeight: '500' },
+        tabBarLabelStyle: { fontWeight: '500', fontSize: 11 },
+        tabBarIconStyle: { height: 32 },
+        tabBarAllowFontScaling: false,
         tabBarButton: (props) => <TabButton {...(props as ComponentProps<typeof TabButton>)} />,
         sceneStyle: { backgroundColor: c.bg },
       }}
