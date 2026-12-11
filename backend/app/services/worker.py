@@ -3,14 +3,12 @@
 from __future__ import annotations
 
 import asyncio
-import io
 import json
 import logging
 import threading
 import time
 from dataclasses import asdict
 
-from PIL import Image
 from sqlalchemy.engine import Engine
 from sqlmodel import Session, col, select
 
@@ -18,7 +16,7 @@ from app.config import Settings
 from app.models import Job, Page, PageCache
 from app.pipeline.processor import PageProcessor, Region
 from app.services.jobs import cache_key, job_options, now, refresh_job_status, translation_options
-from app.services.storage import Storage
+from app.services.storage import Storage, open_image
 
 logger = logging.getLogger(__name__)
 
@@ -61,9 +59,15 @@ class Worker:
     def recover(self) -> None:
         """Requeue interrupted pages."""
         with Session(self.db) as s:
+            job_ids: set[str] = set()
             for page in s.exec(select(Page).where(Page.status == "processing")):
                 page.status = "queued"
                 s.add(page)
+                job_ids.add(page.job_id)
+            for job_id in job_ids:
+                job = s.get(Job, job_id)
+                if job is not None:
+                    refresh_job_status(s, job)
             s.commit()
 
     def _run(self) -> None:
@@ -71,7 +75,12 @@ class Worker:
         asyncio.set_event_loop(loop)
         try:
             while not self._stop.is_set():
-                if not loop.run_until_complete(self.run_once()):
+                try:
+                    worked = loop.run_until_complete(self.run_once())
+                except Exception:  # noqa: BLE001 - one bad page must not kill the queue
+                    logger.exception("Worker step failed")
+                    worked = False
+                if not worked:
                     self._wake.wait(timeout=5.0)
                     self._wake.clear()
         finally:
@@ -106,9 +115,30 @@ class Worker:
         self.current = claimed
         try:
             await self._process(*claimed)
+        except Exception as e:  # noqa: BLE001 - e.g. corrupt options/regions JSON, DB error
+            logger.exception("Failed to process %s page %d", *claimed)
+            self._mark_failed(*claimed, f"{type(e).__name__}: {e}")
         finally:
             self.current = None
         return True
+
+    def _mark_failed(self, job_id: str, index: int, error: str) -> None:
+        """Release a claimed page so it is not stuck in 'processing'."""
+        with Session(self.db) as s:
+            page = s.exec(select(Page).where(Page.job_id == job_id, Page.index == index)).first()
+            job = s.get(Job, job_id)
+            if page is None or job is None:
+                return
+            if page.rerender and page.result_path:
+                page.status = "done"
+                page.error = f"Re-render failed: {error}"
+            else:
+                page.status = "failed"
+                page.error = error
+            page.rerender = False
+            s.add(page)
+            refresh_job_status(s, job)
+            s.commit()
 
     async def _process(self, job_id: str, index: int) -> None:
         with Session(self.db) as s:
@@ -135,7 +165,7 @@ class Worker:
                 result_rel, regions = cached
                 from_cache = True
             else:
-                image = Image.open(io.BytesIO(self.storage.read(original_rel)))
+                image = open_image(self.storage.read(original_rel))
                 image.load()
                 out = await self.processor.process(
                     image, options, font=opts.font, model=opts.model, fixed_translations=fixed
@@ -157,12 +187,17 @@ class Worker:
         with Session(self.db) as s:
             page = s.exec(select(Page).where(Page.job_id == job_id, Page.index == index)).first()
             job = s.get(Job, job_id)
-            if page is None or job is None:  # job deleted
+            if page is None or job is None:  # job deleted while processing
+                self.storage.delete_job(job_id)  # drop files written after the delete
                 return
             if error is None:
+                previous = page.result_path
                 page.status = "done"
                 page.error = None
                 page.result_path = result_rel
+                # Old edited render is superseded (cache files are shared, keep those)
+                if previous and previous != result_rel and previous.startswith(f"jobs/{job_id}/"):
+                    self.storage.delete(previous)
                 page.from_cache = from_cache
                 page.seconds = seconds
                 if rerender:

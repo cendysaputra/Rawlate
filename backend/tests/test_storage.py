@@ -84,3 +84,27 @@ def test_storage_paths(tmp_path: Path) -> None:
         st.abs("../luar.txt")
     st.delete_job("job1")
     assert not st.exists(rel)
+
+
+def test_natural_sort_mixed_names() -> None:
+    # Used to raise TypeError (int vs str) when one name starts with a digit
+    assert natural_sorted(["cover.png", "2.png", "10.png", "1.png"]) == ["1.png", "2.png", "10.png", "cover.png"]
+    pages = collect_pages([("cover.png", png_bytes()), ("001.png", png_bytes())], **LIMITS)
+    assert [p.name for p in pages] == ["001.png", "cover.png"]
+
+
+def test_rejects_other_formats_behind_image_extension() -> None:
+    eps = b"%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 10 10\n%%EndComments\nshowpage\n"
+    with pytest.raises(UploadError):
+        collect_pages([("page.png", eps)], **LIMITS)
+    with pytest.raises(UploadError):
+        collect_pages([("page.png", b"\x89PNG\r\n\x1a\nbroken")], **LIMITS)
+
+
+def test_archives_share_one_extraction_budget() -> None:
+    page = png_bytes(size=(200, 200))
+    archive = make_zip({"1.png": page})
+    with pytest.raises(UploadError):
+        collect_pages([("a.zip", archive), ("b.zip", archive)], max_total_bytes=len(archive) * 2, max_pages=1)
+    with pytest.raises(UploadError):
+        collect_pages([("a.zip", archive), ("b.zip", archive)], max_total_bytes=int(len(page) * 1.5), max_pages=10)

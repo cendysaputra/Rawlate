@@ -6,6 +6,7 @@ import hashlib
 import io
 import re
 import shutil
+import warnings
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -14,8 +15,15 @@ from PIL import Image, UnidentifiedImageError
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}
 ARCHIVE_EXTS = {".cbz", ".zip"}
+# Only decoders for the accepted extensions (never EPS/PDF/etc. behind a .png name)
+IMAGE_FORMATS = ("JPEG", "PNG", "WEBP", "BMP", "GIF")
 # Decompression bomb guard
 Image.MAX_IMAGE_PIXELS = 200_000_000
+
+
+def open_image(data: bytes) -> Image.Image:
+    """Open with the allowed decoders only."""
+    return Image.open(io.BytesIO(data), formats=IMAGE_FORMATS)
 
 
 class UploadError(ValueError):
@@ -29,14 +37,14 @@ class PageFile:
     ext: str  # lowercase, with dot
 
 
-def natural_key(name: str) -> list[int | str]:
-    """Natural sort key."""
-    parts: list[int | str] = []
+def natural_key(name: str) -> list[tuple[int, int, str]]:
+    """Natural sort key. Tagged tuples keep numbers and text comparable."""
+    parts: list[tuple[int, int, str]] = []
     for chunk in re.split(r"(\d+)", name.lower()):
         if chunk.isdigit():
-            parts.append(int(chunk))
+            parts.append((0, int(chunk), ""))
         elif chunk:
-            parts.append(chunk)
+            parts.append((1, 0, chunk))
     return parts
 
 
@@ -50,9 +58,14 @@ def sha256(data: bytes) -> str:
 
 def validate_image(data: bytes, name: str) -> None:
     try:
-        with Image.open(io.BytesIO(data)) as img:
-            img.verify()
-    except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as e:
+        with warnings.catch_warnings():
+            # Reject at MAX_IMAGE_PIXELS, not at Pillow's 2x hard limit
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            with open_image(data) as img:
+                img.verify()
+    except (UnidentifiedImageError, Image.DecompressionBombWarning, Image.DecompressionBombError) as e:
+        raise UploadError(f"Not a valid image: {name}") from e
+    except Exception as e:  # noqa: BLE001 - verify() raises SyntaxError, ValueError, struct.error, ...
         raise UploadError(f"Not a valid image: {name}") from e
 
 
@@ -67,6 +80,8 @@ def extract_archive(data: bytes, *, max_total_bytes: int, max_pages: int) -> lis
         raise UploadError("Corrupt or non-ZIP CBZ/ZIP file") from e
 
     with zf:
+        if any(i.flag_bits & 0x1 for i in zf.infolist()):
+            raise UploadError("Password-protected archives are not supported")
         infos = [
             i
             for i in zf.infolist()
@@ -85,7 +100,10 @@ def extract_archive(data: bytes, *, max_total_bytes: int, max_pages: int) -> lis
         pages: list[PageFile] = []
         for name in natural_sorted(list(by_name)):
             info = by_name[name]
-            content = zf.read(info)
+            try:
+                content = zf.read(info)
+            except (zipfile.BadZipFile, OSError, RuntimeError, NotImplementedError, EOFError) as e:
+                raise UploadError(f"Cannot read {name} from the archive") from e
             validate_image(content, name)
             pages.append(PageFile(name=PurePosixPath(name).name, data=content, ext=PurePosixPath(name).suffix.lower()))
         return pages
@@ -104,7 +122,13 @@ def collect_pages(
     for name, data in sorted(files, key=lambda f: natural_key(f[0])):
         ext = PurePosixPath(name).suffix.lower()
         if ext in ARCHIVE_EXTS:
-            pages.extend(extract_archive(data, max_total_bytes=max_total_bytes, max_pages=max_pages))
+            # One shared budget, so many small archives cannot each expand to the full limit
+            used = sum(len(p.data) for p in pages)
+            if used >= max_total_bytes or len(pages) >= max_pages:
+                raise UploadError("Upload too large when extracted")
+            pages.extend(
+                extract_archive(data, max_total_bytes=max_total_bytes - used, max_pages=max_pages - len(pages))
+            )
         elif ext in IMAGE_EXTS:
             validate_image(data, name)
             pages.append(PageFile(name=PurePosixPath(name).name, data=data, ext=ext))
@@ -152,6 +176,9 @@ class Storage:
 
     def exists(self, rel: str | None) -> bool:
         return bool(rel) and self.abs(rel).is_file()  # type: ignore[arg-type]
+
+    def delete(self, rel: str) -> None:
+        self.abs(rel).unlink(missing_ok=True)
 
     def delete_job(self, job_id: str) -> None:
         shutil.rmtree(self.job_dir(job_id), ignore_errors=True)
