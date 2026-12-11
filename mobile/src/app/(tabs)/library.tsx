@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Pressable, RefreshControl, SectionList, StyleSheet, Text, View } from 'react-native';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
 import { router, useFocusEffect } from 'expo-router';
+import { Tabs } from 'expo-router/tabs';
 
-import { Badge, Body, Button, Card, Chips, ErrorText, ProgressBar, Screen, statusColor, useColors } from '@/components/ui';
+import { Badge, Body, Button, Card, ErrorText, ProgressBar, Screen, statusColor, useColors } from '@/components/ui';
 import { api, authHeaders, originalImageUrl, pageImageUrl, STATUS_LABELS } from '@/lib/api';
 import { usePolling } from '@/lib/hooks';
 import { groupJobs, type JobGroup } from '@/lib/library';
@@ -61,7 +63,7 @@ export default function LibraryScreen() {
     return (
       <Screen style={{ padding: 16, gap: 16 }}>
         <Card>
-          <Body>Belum terhubung ke server. Isi API key di Pengaturan dulu.</Body>
+          <Body>Isi API key di Pengaturan dulu.</Body>
           <Button title="Buka Pengaturan" onPress={() => router.navigate('/settings')} />
         </Card>
       </Screen>
@@ -79,32 +81,55 @@ export default function LibraryScreen() {
 
   return (
     <Screen>
-      <View style={styles.filters}>
-        <Chips<Filter>
-          value={filter}
-          onChange={setFilter}
-          options={[
-            { value: 'all', label: 'Semua' },
-            { value: 'active', label: 'Diproses' },
-            { value: 'done', label: 'Selesai' },
-            { value: 'offline', label: `Offline (${offline.length})` },
-          ]}
-        />
-        <Chips<'group' | 'flat'>
-          value={grouped ? 'group' : 'flat'}
-          onChange={(v) => setGrouped(v === 'group')}
-          options={[
-            { value: 'group', label: 'Per judul' },
-            { value: 'flat', label: 'Terbaru' },
-          ]}
-        />
-        {error && filter !== 'offline' ? <ErrorText>{error}</ErrorText> : null}
+      <Tabs.Screen
+        options={{
+          headerRight: () => (
+            <Pressable
+              onPress={() => setGrouped((g) => !g)}
+              accessibilityLabel={grouped ? 'Urutkan terbaru' : 'Kelompokkan per judul'}
+              hitSlop={6}
+              style={[styles.viewBtn, { backgroundColor: c.card }]}
+            >
+              <Ionicons name={grouped ? 'albums-outline' : 'time-outline'} size={18} color={c.text} />
+            </Pressable>
+          ),
+        }}
+      />
+      <View style={styles.filterBar}>
+        <View style={styles.filterRow}>
+          {(
+            [
+              { value: 'all', label: 'Semua' },
+              { value: 'active', label: 'Diproses' },
+              { value: 'done', label: 'Selesai' },
+              { value: 'offline', label: offline.length ? `Offline · ${offline.length}` : 'Offline' },
+            ] as { value: Filter; label: string }[]
+          ).map((f) => {
+            const active = f.value === filter;
+            return (
+              <Pressable
+                key={f.value}
+                onPress={() => setFilter(f.value)}
+                accessibilityRole="radio"
+                accessibilityState={{ selected: active }}
+                style={[styles.chip, { backgroundColor: active ? c.brand : c.card }]}
+              >
+                <Text style={{ color: c.text, fontSize: 13, fontWeight: active ? '500' : '500' }}>{f.label}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
       </View>
+      {error && filter !== 'offline' ? (
+        <View style={{ paddingHorizontal: 16 }}>
+          <ErrorText>{error}</ErrorText>
+        </View>
+      ) : null}
       <SectionList
         sections={items.length ? sections : []}
         keyExtractor={(j) => j.id}
         stickySectionHeadersEnabled={false}
-        contentContainerStyle={{ padding: 16, paddingTop: 4, gap: 12 }}
+        contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 24 }}
         renderSectionHeader={({ section }) =>
           grouped && section.title ? (
             <Text style={[styles.section, { color: c.muted }]} accessibilityRole="header">
@@ -125,10 +150,10 @@ export default function LibraryScreen() {
         ListEmptyComponent={
           <Body muted>
             {filter === 'offline'
-              ? 'Belum ada chapter yang disimpan offline.'
+              ? 'Belum ada chapter offline.'
               : loading
                 ? 'Memuat…'
-                : 'Belum ada chapter. Unggah halaman di tab Unggah, atau buka situs di tab Browser.'}
+                : 'Belum ada chapter.'}
           </Body>
         }
         renderItem={({ item }) => (
@@ -166,10 +191,10 @@ function JobRow({
   const c = useColors();
   return (
     <Pressable onPress={onPress} onLongPress={onLongPress} accessibilityRole="button">
-      <Card style={{ flexDirection: 'row', gap: 12, padding: 10 }}>
+      <View style={styles.jobRow}>
         <Image source={{ uri: cover, headers }} style={[styles.cover, { backgroundColor: c.chip }]} contentFit="cover" />
         <View style={{ flex: 1, gap: 6 }}>
-          <Text style={{ color: c.text, fontSize: 16, fontWeight: '700' }} numberOfLines={2}>
+          <Text style={{ color: c.text, fontSize: 16, fontWeight: '500' }} numberOfLines={2}>
             {job.name}
           </Text>
           {job.title ? (
@@ -186,13 +211,17 @@ function JobRow({
           </View>
           {ACTIVE.has(job.status) ? <ProgressBar value={job.progress} /> : null}
         </View>
-      </Card>
+      </View>
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  filters: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 8, gap: 8 },
-  cover: { width: 64, height: 90, borderRadius: 6 },
-  section: { fontSize: 13, fontWeight: '800', textTransform: 'uppercase', letterSpacing: 0.5, marginTop: 8 },
+  filterBar: { paddingTop: 4, paddingBottom: 10 },
+  filterRow: { paddingHorizontal: 16, gap: 8, flexDirection: 'row', flexWrap: 'wrap' },
+  chip: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999 },
+  viewBtn: { marginRight: 16, width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center' },
+  cover: { width: 64, height: 90, borderRadius: 12 },
+  jobRow: { flexDirection: 'row', gap: 12, paddingVertical: 8 },
+  section: { fontSize: 13, fontWeight: '500', textTransform: 'uppercase', letterSpacing: 0.5, marginTop: 8 },
 });

@@ -30,7 +30,7 @@ export function SiteIcon({ url, size = 28 }: { url: string; size?: number }) {
       }}
     >
       {failed || !origin ? (
-        <Text style={{ color: c.text, fontWeight: '800', fontSize: size * 0.45 }}>{host.charAt(0).toUpperCase()}</Text>
+        <Text style={{ color: c.text, fontWeight: '500', fontSize: size * 0.45 }}>{host.charAt(0).toUpperCase()}</Text>
       ) : (
         <Image
           source={{ uri: `${origin}/favicon.ico` }}

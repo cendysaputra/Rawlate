@@ -237,6 +237,6 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', gap: 8, alignItems: 'center', flexWrap: 'wrap' },
   pill: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.14)' },
   pillActive: { backgroundColor: '#c6ff3d' },
-  pillActiveText: { color: '#0b0b0f', fontWeight: '700' },
+  pillActiveText: { color: '#0b0b0f', fontWeight: '500' },
   footer: { alignItems: 'center', paddingTop: 24 },
 });

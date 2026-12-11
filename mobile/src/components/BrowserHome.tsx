@@ -63,22 +63,9 @@ export function BrowserHome({
       keyboardShouldPersistTaps="handled"
     >
       <View style={[styles.pad, styles.topRow]}>
-        <View style={styles.brandRow}>
-          <View style={[styles.mark, { backgroundColor: c.accent }]}>
-            <Text style={[styles.markText, { color: c.brand }]}>ID</Text>
-          </View>
-          <View>
-            <Text style={[styles.hello, { color: c.text }]}>Halo, pembaca!</Text>
-            <Pressable onPress={() => update({ autoTranslate: !settings.autoTranslate })} style={styles.modeRow}>
-              <View style={[styles.dot, { backgroundColor: settings.autoTranslate ? c.ok : c.muted }]} />
-              <Text style={{ color: c.muted, fontSize: 12 }}>
-                {settings.autoTranslate
-                  ? `Otomatis di ${settings.autoSites.length} situs`
-                  : 'Terjemah manual'}
-              </Text>
-            </Pressable>
-          </View>
-        </View>
+        <Text style={[styles.hello, { color: c.text }]}>
+          Panelingo<Text style={{ color: c.brand }}>.</Text>
+        </Text>
         <Pressable
           onPress={() => router.navigate('/settings')}
           hitSlop={10}
@@ -129,21 +116,17 @@ export function BrowserHome({
         </ScrollView>
       ) : (
         <Pressable onPress={() => onOpen(QUICK_SITES[0].url)} style={[styles.pad, styles.emptyHero, { backgroundColor: c.accent }]}>
-          <Text style={styles.emptyTitle}>Buka chapter dari situs mana pun.</Text>
-          <Text style={styles.emptySub}>Gambarnya diganti terjemahan Bahasa Indonesia saat kamu membaca.</Text>
+          <Text style={styles.emptyTitle}>Mulai baca</Text>
+          <Text style={styles.emptySub}>Langsung terjemah ke Bahasa Indonesia.</Text>
           <BrandView style={styles.emptyBtn}>
-            <Text style={{ color: c.brandInk, fontWeight: '800' }}>Mulai dari Webtoon</Text>
+            <Text style={{ color: c.brandInk, fontWeight: '500' }}>Mulai dari Webtoon</Text>
             <Ionicons name="arrow-forward" size={16} color={c.brandInk} />
           </BrandView>
         </Pressable>
       )}
 
       <SectionHead title="Sumber" />
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={{ paddingHorizontal: 20, gap: 8, marginBottom: 14 }}
-      >
+      <View style={[styles.pad, styles.chipRow]}>
         {FILTERS.map((f) => {
           const active = f.value === filter;
           return (
@@ -152,12 +135,12 @@ export function BrowserHome({
               onPress={() => setFilter(f.value)}
               style={[styles.chip, { backgroundColor: active ? c.brand : c.card }]}
             >
-              <Text style={{ color: c.text, fontSize: 13, fontWeight: active ? '800' : '500' }}>{f.label}</Text>
+              <Text style={{ color: c.text, fontSize: 13, fontWeight: active ? '500' : '500' }}>{f.label}</Text>
             </Pressable>
           );
         })}
-      </ScrollView>
-      <View style={[styles.pad, { gap: 10 }]}>
+      </View>
+      <View style={styles.pad}>
         {sites.map((s) => (
           <RowCard
             key={s.url}
@@ -173,7 +156,7 @@ export function BrowserHome({
       {bookmarks.length > 0 ? (
         <>
           <SectionHead title="Bookmark" />
-          <View style={[styles.pad, { gap: 10 }]}>
+          <View style={styles.pad}>
             {bookmarks.map((b) => (
               <RowCard
                 key={b.url}
@@ -190,24 +173,18 @@ export function BrowserHome({
 
       <View style={[styles.pad, styles.toggleCard, { backgroundColor: c.card }]}>
         <View style={{ flex: 1 }}>
-          <Text style={{ color: c.text, fontWeight: '700', fontSize: 15 }}>Terjemah otomatis</Text>
-          <Text style={{ color: c.muted, fontSize: 12, marginTop: 2 }}>
-            Di situs yang dipilih (tombol ID di bilah bawah browser), chapter langsung diterjemahkan begitu terbuka
-          </Text>
+          <Text style={{ color: c.text, fontWeight: '500', fontSize: 15 }}>Terjemah otomatis</Text>
+          <Text style={{ color: c.muted, fontSize: 12, marginTop: 2 }}>Saat chapter dibuka</Text>
         </View>
         <Switch
           value={settings.autoTranslate}
           onValueChange={(v) => update({ autoTranslate: v })}
-          trackColor={{ true: c.accent, false: c.border }}
-          thumbColor={settings.autoTranslate ? c.brand : '#ffffff'}
+          trackColor={{ true: c.brand, false: c.border }}
+          thumbColor={settings.autoTranslate ? c.accent : '#ffffff'}
           {...WEB_THUMB}
         />
       </View>
 
-      <Text style={[styles.pad, styles.note, { color: c.muted }]}>
-        Gambar chapter dikirim ke server Panelingo milikmu, bukan ke pihak lain. Hasil terjemahan hanya untuk dibaca
-        sendiri.
-      </Text>
     </ScrollView>
   );
 }
@@ -244,9 +221,6 @@ function CoverCard({ entry, badge, onPress }: { entry: SiteEntry; badge?: string
           <Text style={styles.coverSub} numberOfLines={1}>
             {hostOf(entry.url)} · {timeAgo(entry.at)}
           </Text>
-          <View style={styles.coverPlay}>
-            <Ionicons name="arrow-forward" size={14} color="#0b0b0f" />
-          </View>
         </View>
       </View>
     </Pressable>
@@ -257,7 +231,10 @@ function SectionHead({ title, action }: { title: string; action?: { label: strin
   const c = useColors();
   return (
     <View style={[styles.pad, styles.sectionHead]}>
-      <Text style={[styles.sectionTitle, { color: c.text }]}>{title}</Text>
+      <View style={styles.sectionLeft}>
+        <View style={[styles.sectionMark, { backgroundColor: c.brand }]} />
+        <Text style={[styles.sectionTitle, { color: c.text }]}>{title}</Text>
+      </View>
       {action ? (
         <Pressable onPress={action.onPress} hitSlop={8}>
           <Text style={{ color: c.muted, fontSize: 13 }}>{action.label}</Text>
@@ -286,9 +263,9 @@ function RowCard({
   return (
     <Pressable
       onPress={onPress}
-      style={({ pressed }) => [styles.row, { backgroundColor: c.card, opacity: pressed ? 0.8 : 1 }]}
+      style={({ pressed }) => [styles.row, { opacity: pressed ? 0.7 : 1 }]}
     >
-      <View style={[styles.rowThumb, { backgroundColor: c.surface }]}>
+      <View style={[styles.rowThumb, { backgroundColor: c.card }]}>
         {image ? (
           <Image source={{ uri: image }} style={StyleSheet.absoluteFill} contentFit="cover" />
         ) : (
@@ -296,20 +273,17 @@ function RowCard({
         )}
       </View>
       <View style={{ flex: 1, gap: 3 }}>
-        <Text style={{ color: c.text, fontSize: 15, fontWeight: '700' }} numberOfLines={1}>
+        <Text style={{ color: c.text, fontSize: 15, fontWeight: '500' }} numberOfLines={1}>
           {title}
         </Text>
         <Text style={{ color: c.muted, fontSize: 12 }} numberOfLines={1}>
           {sub}
         </Text>
         {tag ? (
-          <View style={[styles.tag, { backgroundColor: c.surface }]}>
-            <Text style={{ color: c.text, fontSize: 10, fontWeight: '700', letterSpacing: 0.4 }}>{tag.toUpperCase()}</Text>
+          <View style={[styles.tag, { backgroundColor: c.brand }]}>
+            <Text style={{ color: c.text, fontSize: 10, fontWeight: '500', letterSpacing: 0.4 }}>{tag.toUpperCase()}</Text>
           </View>
         ) : null}
-      </View>
-      <View style={[styles.rowArrow, { backgroundColor: c.accent }]}>
-        <Ionicons name="arrow-forward" size={15} color={c.brand} />
       </View>
     </Pressable>
   );
@@ -318,12 +292,9 @@ function RowCard({
 const styles = StyleSheet.create({
   pad: { marginHorizontal: 20 },
   topRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  brandRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  mark: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center' },
-  markText: { fontWeight: '900', fontSize: 14, letterSpacing: 0.5 },
-  hello: { fontSize: 17, fontWeight: '800', letterSpacing: -0.3 },
-  modeRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 },
-  dot: { width: 7, height: 7, borderRadius: 4 },
+  hello: { fontSize: 22, fontWeight: '500', letterSpacing: -0.4 },
+  sectionLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  sectionMark: { width: 5, height: 20, borderRadius: 3 },
   roundBtn: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center' },
   search: {
     marginTop: 18,
@@ -341,26 +312,18 @@ const styles = StyleSheet.create({
     marginTop: 26,
     marginBottom: 12,
   },
-  sectionTitle: { fontSize: 22, fontWeight: '800', letterSpacing: -0.6 },
+  sectionTitle: { fontSize: 22, fontWeight: '500', letterSpacing: -0.6 },
   cover: { width: CARD_W, height: 180, borderRadius: 22, overflow: 'hidden', backgroundColor: '#0b0b0f' },
   coverFallback: { alignItems: 'center', justifyContent: 'center' },
   coverShade: { position: 'absolute', left: 0, right: 0, bottom: 0, height: '70%' },
   badge: { position: 'absolute', top: 12, left: 12, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 4 },
-  badgeText: { fontSize: 10, fontWeight: '900', letterSpacing: 0.6 },
+  badgeText: { fontSize: 10, fontWeight: '500', letterSpacing: 0.6 },
   coverText: { position: 'absolute', left: 14, right: 12, bottom: 12, gap: 6 },
-  coverTitle: { color: '#ffffff', fontSize: 16, lineHeight: 20, fontWeight: '800', letterSpacing: -0.2 },
+  coverTitle: { color: '#ffffff', fontSize: 16, lineHeight: 20, fontWeight: '500', letterSpacing: -0.2 },
   coverMeta: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   coverSub: { color: 'rgba(255,255,255,0.7)', fontSize: 12, flex: 1 },
-  coverPlay: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: '#c6ff3d',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   emptyHero: { borderRadius: 22, padding: 20, gap: 8 },
-  emptyTitle: { color: '#ffffff', fontSize: 20, fontWeight: '800', letterSpacing: -0.4 },
+  emptyTitle: { color: '#ffffff', fontSize: 20, fontWeight: '500', letterSpacing: -0.4 },
   emptySub: { color: 'rgba(255,255,255,0.65)', fontSize: 13, lineHeight: 18 },
   emptyBtn: {
     marginTop: 8,
@@ -372,8 +335,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 10,
   },
-  chip: { paddingHorizontal: 16, paddingVertical: 9, borderRadius: 999 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 10, borderRadius: 20 },
+  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 6 },
+  chip: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8 },
   rowThumb: {
     width: 58,
     height: 58,
@@ -382,8 +346,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     overflow: 'hidden',
   },
-  rowArrow: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
   tag: { alignSelf: 'flex-start', borderRadius: 999, paddingHorizontal: 7, paddingVertical: 2, marginTop: 2 },
-  toggleCard: { marginTop: 26, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16, borderRadius: 20 },
-  note: { fontSize: 12, lineHeight: 17, paddingTop: 18 },
+  toggleCard: { marginTop: 22, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16, borderRadius: 20 },
 });

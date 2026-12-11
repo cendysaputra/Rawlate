@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ComponentProps } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
 import { router, useFocusEffect } from 'expo-router';
 
-import { Body, Button, Card, Chips, ErrorText, Field, Label, ProgressBar, Screen, Toggle, useColors } from '@/components/ui';
+import { Body, Button, Card, Chips, ErrorText, Field, Label, ProgressBar, Screen, Section, Toggle, useColors } from '@/components/ui';
 import { api, createJob, guessMime, LANG_LABELS } from '@/lib/api';
 import { onPendingUpload, takePendingUpload, type PendingUpload } from '@/lib/pending';
 import { isConfigured, useSettings } from '@/lib/settings';
@@ -131,7 +132,7 @@ export default function UploadScreen() {
     return (
       <Screen style={{ padding: 16 }}>
         <Card>
-          <Body>Isi alamat server dan API key di Pengaturan dulu.</Body>
+          <Body>Isi API key di Pengaturan dulu.</Body>
           <Button title="Buka Pengaturan" onPress={() => router.navigate('/settings')} />
         </Card>
       </Screen>
@@ -146,21 +147,28 @@ export default function UploadScreen() {
   return (
     <Screen>
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <Card>
-          <Label>Halaman</Label>
-          <View style={{ flexDirection: 'row', gap: 8 }}>
-            <Button title="Dari galeri" kind="secondary" onPress={pickImages} style={{ flex: 1 }} disabled={busy} />
-            <Button title="File / CBZ / ZIP" kind="secondary" onPress={pickFiles} style={{ flex: 1 }} disabled={busy} />
+        <Section title="Halaman">
+          <View style={{ flexDirection: 'row', gap: 10 }}>
+            <PickTile icon="images-outline" label="Galeri" onPress={pickImages} disabled={busy} />
+            <PickTile icon="folder-open-outline" label="File / CBZ / ZIP" onPress={pickFiles} disabled={busy} />
           </View>
-          {origin?.source === 'share' ? <Body muted>Diterima dari menu Bagikan.</Body> : null}
-          {origin?.source === 'browser' ? <Body muted>Dari browser: {origin.sourceUrl}</Body> : null}
-          {files.length === 0 ? (
-            <Body muted>Belum ada file. Urutan halaman mengikuti urutan pilih (galeri) atau nama file.</Body>
-          ) : (
-            <View style={{ gap: 4 }}>
+          {origin?.source === 'share' ? <Body muted>Dari menu Bagikan</Body> : null}
+          {origin?.source === 'browser' ? (
+            <Body muted style={{ fontSize: 13 }}>
+              Dari browser: {origin.sourceUrl}
+            </Body>
+          ) : null}
+          {files.length === 0 ? null : (
+            <View style={{ gap: 2 }}>
+              <View style={styles.listHead}>
+                <Text style={{ color: c.text, fontWeight: '500' }}>{files.length} file</Text>
+                <Pressable onPress={() => setFiles([])} hitSlop={8}>
+                  <Text style={{ color: c.muted, fontSize: 13 }}>Kosongkan</Text>
+                </Pressable>
+              </View>
               {files.map((f, i) => (
                 <View key={f.uri} style={styles.fileRow}>
-                  <Text style={{ color: c.muted, width: 28 }}>{i + 1}.</Text>
+                  <Text style={{ color: c.muted, width: 26, fontSize: 13 }}>{i + 1}</Text>
                   <Text style={{ color: c.text, flex: 1 }} numberOfLines={1}>
                     {f.name}
                   </Text>
@@ -169,18 +177,15 @@ export default function UploadScreen() {
                     hitSlop={8}
                     onPress={() => setFiles((prev) => prev.filter((x) => x.uri !== f.uri))}
                   >
-                    <Text style={{ color: c.danger, fontWeight: '700' }}>✕</Text>
+                    <Ionicons name="close" size={18} color={c.muted} />
                   </Pressable>
                 </View>
               ))}
-              <Pressable onPress={() => setFiles([])}>
-                <Text style={{ color: c.muted, marginTop: 4 }}>Kosongkan</Text>
-              </Pressable>
             </View>
           )}
-        </Card>
+        </Section>
 
-        <Card>
+        <Section title="Terjemahan">
           <Label>Bahasa sumber</Label>
           <Chips<SourceLang>
             value={sourceLang}
@@ -192,30 +197,20 @@ export default function UploadScreen() {
             value={honorifics}
             onChange={setHonorifics}
             options={[
-              { value: 'keep', label: 'Pertahankan (-san, senpai)' },
-              { value: 'adapt', label: 'Adaptasi (Kak, Pak)' },
+              { value: 'keep', label: 'Pertahankan' },
+              { value: 'adapt', label: 'Adaptasi' },
             ]}
           />
-          <Toggle
-            label="Terjemahkan efek suara (SFX)"
-            hint="Mati: SFX dibiarkan asli"
-            value={translateSfx}
-            onChange={setTranslateSfx}
-          />
-          <Toggle
-            label="Webtoon terpotong: sambung dulu"
-            hint="Untuk potongan pendek berlebar sama; jangan dipakai untuk halaman manga biasa"
-            value={stitch}
-            onChange={setStitch}
-          />
-        </Card>
+          <Toggle label="Terjemahkan SFX" value={translateSfx} onChange={setTranslateSfx} />
+          <Toggle label="Sambung potongan webtoon" value={stitch} onChange={setStitch} />
+        </Section>
 
-        <Card>
-          <Field label="Judul (untuk glosarium)" value={title} onChangeText={setTitle} placeholder="mis. Solo Leveling" />
+        <Section title="Detail">
+          <Field label="Judul" value={title} onChangeText={setTitle} placeholder="mis. Solo Leveling" />
           {titleMatches.length ? (
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
               {titleMatches.map((t) => (
-                <Pressable key={t.id} onPress={() => setTitle(t.name)} style={[styles.suggest, { backgroundColor: c.chip }]}>
+                <Pressable key={t.id} onPress={() => setTitle(t.name)} style={[styles.suggest, { backgroundColor: c.card }]}>
                   <Text style={{ color: c.text }}>{t.name}</Text>
                 </Pressable>
               ))}
@@ -223,7 +218,7 @@ export default function UploadScreen() {
           ) : null}
           <Field label="Nama chapter" value={name} onChangeText={setName} placeholder="Otomatis dari nama file" />
           <Field
-            label="Instruksi tambahan untuk penerjemah"
+            label="Instruksi tambahan"
             value={instructions}
             onChangeText={setInstructions}
             placeholder="mis. tokoh utama bicara kasar"
@@ -240,7 +235,7 @@ export default function UploadScreen() {
               />
             </>
           ) : null}
-        </Card>
+        </Section>
 
         <ErrorText>{error}</ErrorText>
         {busy ? (
@@ -260,8 +255,38 @@ export default function UploadScreen() {
   );
 }
 
+function PickTile({
+  icon,
+  label,
+  onPress,
+  disabled,
+}: {
+  icon: ComponentProps<typeof Ionicons>['name'];
+  label: string;
+  onPress: () => void;
+  disabled?: boolean;
+}) {
+  const c = useColors();
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={disabled}
+      accessibilityRole="button"
+      style={({ pressed }) => [styles.tile, { backgroundColor: c.surface, opacity: disabled ? 0.45 : pressed ? 0.8 : 1 }]}
+    >
+      <View style={[styles.tileIcon, { backgroundColor: c.brand }]}>
+        <Ionicons name={icon} size={20} color={c.brandInk} />
+      </View>
+      <Text style={{ color: c.text, fontWeight: '500', fontSize: 13 }}>{label}</Text>
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create({
-  content: { padding: 16, gap: 14, paddingBottom: 40 },
-  fileRow: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 3 },
+  content: { padding: 16, gap: 22, paddingBottom: 40 },
+  listHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 },
+  fileRow: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 5 },
+  tile: { flex: 1, alignItems: 'center', gap: 8, paddingVertical: 18, borderRadius: 18 },
+  tileIcon: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
   suggest: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 14 },
 });

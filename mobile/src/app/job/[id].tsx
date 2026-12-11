@@ -60,7 +60,7 @@ export default function JobScreen() {
   const retry = (page: PageInfo) => run(() => api.retryPage(settings, id, page.index));
 
   const remove = async () => {
-    if (!(await confirm('Hapus chapter?', 'Hasil di server dihapus. Salinan offline juga dihapus.'))) return;
+    if (!(await confirm('Hapus chapter?', 'Hasil dan salinan offline ikut terhapus.'))) return;
     await run(async () => {
       await api.deleteJob(settings, id);
       deleteOffline(id);
@@ -194,7 +194,7 @@ export default function JobScreen() {
                   onChange={(f) => run(() => api.changeFont(settings, id, f || null))}
                   options={[{ value: '', label: 'Bawaan' }, ...fonts.map((f) => ({ value: f, label: f.replace(/\.(ttf|otf|ttc)$/i, '') }))]}
                 />
-                <Body muted>Mengganti font merender ulang semua halaman tanpa memanggil LLM lagi.</Body>
+                <Body muted>Semua halaman dirender ulang.</Body>
               </Card>
             ) : null}
             <ErrorText>{actionError}</ErrorText>
@@ -203,7 +203,7 @@ export default function JobScreen() {
         }
         renderItem={({ item }) => (
           <Card style={styles.pageRow}>
-            <Text style={{ color: c.text, width: 36, fontWeight: '700' }}>{item.index}</Text>
+            <Text style={{ color: c.text, width: 36, fontWeight: '500' }}>{item.index}</Text>
             <View style={{ flex: 1, gap: 2 }}>
               <Text style={{ color: c.text }} numberOfLines={1}>
                 {item.name}

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, useFocusEffect } from 'expo-router';
 
-import { Body, Button, Card, Chips, ErrorText, Field, Label, Screen, Toggle, useColors } from '@/components/ui';
+import { Body, Button, Chips, ErrorText, Field, Label, Screen, Section, Toggle, useColors } from '@/components/ui';
 import { api, LANG_LABELS } from '@/lib/api';
 import { clockTime, megabytes } from '@/lib/format';
 import { clearImageCache } from '@/lib/cleanup';
@@ -68,10 +69,9 @@ export default function SettingsScreen() {
   return (
     <Screen>
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <Card>
-          <Label>Server</Label>
+        <Section title="Server">
           <Field
-            label="Alamat backend"
+            label="Alamat server"
             value={serverUrl}
             onChangeText={setServerUrl}
             placeholder={DEFAULT_SERVER_URL}
@@ -80,7 +80,7 @@ export default function SettingsScreen() {
             keyboardType="url"
           />
           <Field
-            label="API key (sama dengan API_KEY di server)"
+            label="API key"
             value={apiKey}
             onChangeText={setApiKey}
             placeholder="kunci rahasia"
@@ -89,7 +89,7 @@ export default function SettingsScreen() {
             secureTextEntry
           />
           <Field
-            label="Model LLM (opsional, kosong = default server)"
+            label="Model (opsional)"
             value={model}
             onChangeText={setModel}
             placeholder={health?.llm?.model ?? 'default server'}
@@ -100,7 +100,7 @@ export default function SettingsScreen() {
           <ErrorText>{error}</ErrorText>
           {health && !error ? (
             <View style={{ gap: 2 }}>
-              <Text style={{ color: c.ok, fontWeight: '700' }}>Terhubung · backend v{health.version}</Text>
+              <Text style={{ color: c.ok, fontWeight: '500' }}>Terhubung · backend v{health.version}</Text>
               {health.llm && health.gpu && health.queue ? (
                 <>
                   <Body muted>
@@ -132,17 +132,16 @@ export default function SettingsScreen() {
               ) : null}
             </View>
           ) : null}
-        </Card>
+        </Section>
 
-        <Card>
-          <Label>Default terjemahan</Label>
-          <Body muted>Bahasa sumber</Body>
+        <Section title="Terjemahan">
+          <Label>Bahasa sumber</Label>
           <Chips<SourceLang>
             value={settings.sourceLang}
             onChange={(v) => update({ sourceLang: v })}
             options={(['auto', 'ja', 'ko', 'zh', 'en'] as SourceLang[]).map((v) => ({ value: v, label: LANG_LABELS[v] }))}
           />
-          <Body muted>Honorifik</Body>
+          <Label>Honorifik</Label>
           <Chips<Honorifics>
             value={settings.honorifics}
             onChange={(v) => update({ honorifics: v })}
@@ -152,47 +151,44 @@ export default function SettingsScreen() {
             ]}
           />
           <Toggle label="Terjemahkan SFX" value={settings.translateSfx} onChange={(v) => update({ translateSfx: v })} />
-        </Card>
+        </Section>
 
-        <Card>
-          <Label>Reader</Label>
+        <Section title="Reader">
           <Chips<ReaderMode>
             value={settings.readerMode}
             onChange={(v) => update({ readerMode: v })}
             options={[
-              { value: 'vertical', label: 'Webtoon (vertikal)' },
+              { value: 'vertical', label: 'Webtoon' },
               { value: 'rtl', label: 'Manga (kanan→kiri)' },
               { value: 'ltr', label: 'Kiri→kanan' },
             ]}
           />
-        </Card>
+        </Section>
 
-        <Card>
-          <Label>Glosarium per judul</Label>
+        <Section title="Glosarium">
           {titles.length === 0 ? <Body muted>Belum ada judul.</Body> : null}
           {titles.map((t) => (
             <Pressable
               key={t.id}
               onPress={() => router.push({ pathname: '/glossary/[titleId]', params: { titleId: String(t.id), name: t.name } })}
-              style={[styles.titleRow, { borderColor: c.border }]}
+              style={styles.titleRow}
             >
               <Text style={{ color: c.text, flex: 1, fontSize: 15 }}>{t.name}</Text>
-              <Text style={{ color: c.muted }}>
+              <Text style={{ color: c.muted, fontSize: 13 }}>
                 {t.terms} istilah · {t.chapters} ch
               </Text>
+              <Ionicons name="chevron-forward" size={16} color={c.muted} />
             </Pressable>
           ))}
-          <View style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-end' }}>
+          <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
             <View style={{ flex: 1 }}>
               <Field value={newTitle} onChangeText={setNewTitle} placeholder="Judul baru" />
             </View>
-            <Button title="Tambah" kind="secondary" onPress={addTitle} disabled={!newTitle.trim()} />
+            <Button title="Tambah" onPress={addTitle} disabled={!newTitle.trim()} />
           </View>
-        </Card>
+        </Section>
 
-        <Card>
-          <Label>Penyimpanan</Label>
-          <Body muted>Hapus gambar yang tersimpan sementara di perangkat. Chapter offline tidak ikut terhapus.</Body>
+        <Section title="Penyimpanan">
           <Button
             title="Hapus cache gambar"
             kind="secondary"
@@ -203,10 +199,10 @@ export default function SettingsScreen() {
             }}
           />
           {cacheNote ? <Body muted>{cacheNote}</Body> : null}
-        </Card>
+        </Section>
 
-        <Body muted style={{ fontSize: 12 }}>
-          Untuk pemakaian pribadi. Jangan sebarkan hasil terjemahan (hak cipta).
+        <Body muted style={{ fontSize: 12, textAlign: 'center' }}>
+          Untuk pemakaian pribadi
         </Body>
       </ScrollView>
     </Screen>
@@ -214,6 +210,6 @@ export default function SettingsScreen() {
 }
 
 const styles = StyleSheet.create({
-  content: { padding: 16, gap: 14, paddingBottom: 40 },
-  titleRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth },
+  content: { padding: 16, gap: 22, paddingBottom: 40 },
+  titleRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 8 },
 });

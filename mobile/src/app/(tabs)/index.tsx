@@ -78,7 +78,7 @@ function WebPreviewBrowser() {
     setLast(u);
     setError(null);
     if (!isConfigured(settings)) {
-      setError('Atur alamat server dan API key di Pengaturan dulu.');
+      setError('Isi API key di Pengaturan dulu.');
       return;
     }
     setBusy(true);
@@ -112,7 +112,7 @@ function WebPreviewBrowser() {
           <Body muted>
             {busy
               ? 'Mengirim link ke server…'
-              : 'Versi web: server mengambil chapter dari link lalu menerjemahkannya. Banyak situs memblokir server; untuk situs seperti itu pakai ekstensi browser atau app Android.'}
+              : 'Versi web: tempel link chapter.'}
           </Body>
           <ErrorText>{error}</ErrorText>
           {last && error ? (
@@ -397,7 +397,7 @@ function NativeBrowser() {
     };
     setNextUrl(msg.nextUrl ?? null);
     if (msg.images.length < (current.auto ? AUTO_MIN_IMAGES : 1)) {
-      if (!current.auto) setError('Tidak ada gambar chapter yang ditemukan di halaman ini.');
+      if (!current.auto) setError('Gambar chapter tidak ditemukan.');
       setPhase({ kind: 'idle' });
       return;
     }
@@ -554,7 +554,7 @@ function NativeBrowser() {
           ) : (
             <View style={[styles.autoPill, { backgroundColor: c.card }]}>
               <Ionicons name="language" size={15} color={c.muted} />
-              <Text style={{ color: c.muted, fontWeight: '800', fontSize: 12 }}>ID · Manual</Text>
+              <Text style={{ color: c.muted, fontWeight: '500', fontSize: 12 }}>ID · Manual</Text>
             </View>
           )}
         </Pressable>
@@ -627,7 +627,7 @@ function StatusPanel({
   } else if (phase.kind === 'waking') {
     body = (
       <View style={styles.row}>
-        <Body muted style={{ flex: 1 }}>Server sedang bangun… (bisa sampai 1 menit)</Body>
+        <Body muted style={{ flex: 1 }}>Server sedang bangun…</Body>
         <Button title="Batal" kind="secondary" small onPress={onCancel} />
       </View>
     );
@@ -730,6 +730,6 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderRadius: 999,
   },
-  autoPillOn: { color: '#0b0b0f', fontWeight: '800', fontSize: 12 },
+  autoPillOn: { color: '#0b0b0f', fontWeight: '500', fontSize: 12 },
   row: { flexDirection: 'row', gap: 8 },
 });

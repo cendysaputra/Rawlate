@@ -62,7 +62,7 @@ export default function GlossaryScreen() {
         contentContainerStyle={{ padding: 16, gap: 10 }}
         ListHeaderComponent={
           <Card style={{ marginBottom: 6 }}>
-            <Body muted>Istilah di sini dikirim ke LLM untuk setiap halaman judul ini (nama tokoh, jurus, tempat).</Body>
+            <Body muted>Nama tokoh, jurus, dan tempat.</Body>
             <Field label="Teks sumber" value={source} onChangeText={setSource} placeholder="先輩" autoCapitalize="none" />
             <Field label="Terjemahan" value={target} onChangeText={setTarget} placeholder="Senpai" />
             <Field label="Catatan (opsional)" value={note} onChangeText={setNote} placeholder="kakak kelas" />
@@ -82,7 +82,7 @@ export default function GlossaryScreen() {
             <Card style={styles.row}>
               <View style={{ flex: 1 }}>
                 <Text style={{ color: c.text, fontSize: 16 }}>
-                  {item.source} → <Text style={{ fontWeight: '700' }}>{item.target}</Text>
+                  {item.source} → <Text style={{ fontWeight: '500' }}>{item.target}</Text>
                 </Text>
                 {item.note ? <Text style={{ color: c.muted }}>{item.note}</Text> : null}
               </View>

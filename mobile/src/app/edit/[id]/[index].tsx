@@ -84,7 +84,7 @@ export default function EditPageScreen() {
           </ZoomableView>
           {page?.rerender_pending ? (
             <View style={styles.overlay} pointerEvents="none">
-              <Text style={{ color: '#fff', fontWeight: '700' }}>Merender ulang…</Text>
+              <Text style={{ color: '#fff', fontWeight: '500' }}>Merender ulang…</Text>
             </View>
           ) : null}
         </View>
@@ -103,10 +103,10 @@ export default function EditPageScreen() {
             <Button title="‹" small kind="secondary" onPress={() => go(index - 1)} disabled={index <= 1} />
             <Button title="›" small kind="secondary" onPress={() => go(index + 1)} disabled={!total || index >= total} />
           </View>
-          <Body muted>Pinch untuk zoom. Kosongkan terjemahan untuk membiarkan teks asli (mis. SFX).</Body>
+          <Body muted>Kosongkan untuk pakai teks asli.</Body>
           <ErrorText>{error}</ErrorText>
           {regions === null ? <Body muted>Memuat teks…</Body> : null}
-          {regions?.length === 0 ? <Body muted>Tidak ada balon teks terdeteksi di halaman ini.</Body> : null}
+          {regions?.length === 0 ? <Body muted>Tidak ada balon teks.</Body> : null}
           {regions?.map((r) => (
             <Card key={r.id} style={{ gap: 6 }}>
               <Label>Balon {r.id + 1}</Label>

@@ -38,7 +38,7 @@ export function useColors(): Palette {
 }
 
 /** Web switch thumb. */
-export const WEB_THUMB = { activeThumbColor: '#c6ff3d' } as object;
+export const WEB_THUMB = { activeThumbColor: '#0b0b0f' } as object;
 
 /** Lime accent view. */
 export function BrandView({ children, style }: { children?: ReactNode; style?: StyleProp<ViewStyle> }) {
@@ -98,8 +98,8 @@ export function Button({
   small?: boolean;
 }) {
   const c = useColors();
-  const bg = kind === 'primary' ? c.accent : kind === 'danger' ? c.danger : c.chip;
-  const fg = kind === 'secondary' ? c.text : kind === 'primary' ? c.accentText : '#fff';
+  const bg = kind === 'primary' ? c.brand : kind === 'danger' ? c.danger : c.surface;
+  const fg = kind === 'danger' ? '#fff' : c.text;
   return (
     <Pressable
       accessibilityRole="button"
@@ -130,7 +130,7 @@ export function Field(props: TextInputProps & { label?: string }) {
       <TextInput
         placeholderTextColor={c.muted}
         {...rest}
-        style={[styles.input, { color: c.text, borderColor: c.border, backgroundColor: c.surface }, style]}
+        style={[styles.input, { color: c.text, borderColor: c.surface, backgroundColor: c.surface }, style]}
       />
     </View>
   );
@@ -156,9 +156,9 @@ export function Chips<T extends string>({
             accessibilityRole="radio"
             accessibilityState={{ selected: active }}
             onPress={() => onChange(o.value)}
-            style={[styles.chip, { backgroundColor: active ? c.accent : c.surface }]}
+            style={[styles.chip, { backgroundColor: active ? c.brand : c.surface }]}
           >
-            <Text style={{ color: active ? c.accentText : c.text, fontWeight: active ? '700' : '500' }}>{o.label}</Text>
+            <Text style={{ color: c.text, fontSize: 13, fontWeight: active ? '500' : '500' }}>{o.label}</Text>
           </Pressable>
         );
       })}
@@ -177,12 +177,31 @@ export function Toggle({ label, value, onChange, hint }: { label: string; value:
       <Switch
         value={value}
         onValueChange={onChange}
-        trackColor={{ true: c.accent, false: c.border }}
-        thumbColor={value ? c.brand : '#ffffff'}
+        trackColor={{ true: c.brand, false: c.border }}
+        thumbColor={value ? c.accent : '#ffffff'}
         {...WEB_THUMB}
       />
     </View>
   );
+}
+
+/** Titled group of rows. */
+export function Section({ title, children, style }: { title: string; children: ReactNode; style?: StyleProp<ViewStyle> }) {
+  const c = useColors();
+  return (
+    <View style={{ gap: 10 }}>
+      <View style={styles.sectionHead}>
+        <View style={[styles.sectionMark, { backgroundColor: c.brand }]} />
+        <Text style={[styles.sectionTitle, { color: c.text }]}>{title}</Text>
+      </View>
+      <View style={[styles.card, { backgroundColor: c.card }, style]}>{children}</View>
+    </View>
+  );
+}
+
+export function Divider() {
+  const c = useColors();
+  return <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: c.border }} />;
 }
 
 export function ProgressBar({ value }: { value: number }) {
@@ -213,15 +232,18 @@ export function statusColor(c: Palette, status: string): string {
 
 const styles = StyleSheet.create({
   card: { borderRadius: 22, padding: 16, gap: 10 },
-  title: { fontSize: 22, fontWeight: '800', letterSpacing: -0.5 },
+  title: { fontSize: 22, fontWeight: '500', letterSpacing: -0.5 },
   label: { fontSize: 12, fontWeight: '600', letterSpacing: 0.2 },
   body: { fontSize: 15, lineHeight: 21 },
   button: { minHeight: 50, borderRadius: 999, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 20 },
   buttonSmall: { minHeight: 38, paddingHorizontal: 14 },
-  buttonText: { fontSize: 15, fontWeight: '700' },
+  buttonText: { fontSize: 15, fontWeight: '500' },
   input: { borderWidth: 1, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999 },
+  sectionHead: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 4 },
+  sectionMark: { width: 4, height: 16, borderRadius: 2 },
+  sectionTitle: { fontSize: 15, fontWeight: '500', letterSpacing: -0.2 },
   toggle: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   progress: { height: 8, borderRadius: 4, overflow: 'hidden' },
   badge: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2, alignSelf: 'flex-start' },
