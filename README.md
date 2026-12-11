@@ -44,16 +44,9 @@ Panelingo is a self-hosted comic translator. You open a chapter in its built-in 
 
 ## How it works
 
-```mermaid
-flowchart LR
-    A["Expo app<br/>built-in browser"] --> S
-    B["Browser extension"] --> S
-    C["Web app<br/>paste a link"] --> S
-    S["FastAPI server<br/>queue + cache"] --> E["manga-image-translator<br/>detect · OCR · inpaint"]
-    E --> L["LLM<br/>translate, validated JSON"]
-    L --> T["Typesetter<br/>render WebP"]
-    T --> R["Translated page<br/>swapped in place"]
-```
+<p align="center">
+  <img src="docs/img/how-it-works.svg" width="900" alt="Flow: the app, extension, or web app sends images to the server, then the engine, the LLM, the typesetter, and back to the reader">
+</p>
 
 1. **Collect.** The app, extension, or web app finds the chapter images on the page and sends them to your server. For pasted links, the server downloads the images itself, with SSRF protection.
 2. **Detect.** [manga-image-translator](https://github.com/zyddnys/manga-image-translator) finds the speech bubbles, reads the text (OCR), and erases it from the image.
