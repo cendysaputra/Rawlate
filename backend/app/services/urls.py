@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-import posixpath
 from urllib.parse import parse_qsl, quote, quote_plus, urlencode, urlsplit, urlunsplit
 
 TRACKING_PARAMS = re.compile(
@@ -44,8 +43,12 @@ def normalize_source_url(raw: str) -> str:
     if len(path) > 1:
         path = path.rstrip("/") or "/"
     # Hash routers keep the hash
-    fragment = parts.fragment if re.match(r"^!?/", parts.fragment) else ""
+    fragment = quote(parts.fragment, safe=_FRAGMENT_SAFE) if re.match(r"^!?/", parts.fragment) else ""
     return urlunsplit((scheme, host, path, urlencode(query, quote_via=_form_quote), fragment))
+
+
+# URL() escapes only these in a fragment: space " < > ` and non-ASCII
+_FRAGMENT_SAFE = "".join(chr(c) for c in range(0x21, 0x7F) if chr(c) not in '"<>`')
 
 
 def _form_quote(v: str, safe: str = "", encoding: str | None = None, errors: str | None = None) -> str:
@@ -56,11 +59,18 @@ def _form_quote(v: str, safe: str = "", encoding: str | None = None, errors: str
 def _clean_path(path: str) -> str:
     """Resolve ./.. and percent-encode like URL()."""
     if "/." in path:
-        trailing = path.endswith(("/", "/.", "/.."))
-        path = posixpath.normpath(path)
-        if path.startswith("//"):
-            path = "/" + path.lstrip("/")
-        if trailing and path != "/":
-            path += "/"
+        out: list[str] = []
+        segments = path.split("/")[1:]
+        for k, seg in enumerate(segments):
+            last = k == len(segments) - 1
+            if seg == "..":
+                if out:
+                    out.pop()
+            elif seg != ".":
+                out.append(seg)  # empty segments kept
+                continue
+            if last:
+                out.append("")  # trailing slash
+        path = "/" + "/".join(out)
     # Existing escapes kept, like URL()
     return quote(path, safe="/%:@!$&'()*+,;=-._~|[]")

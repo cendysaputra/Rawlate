@@ -46,6 +46,8 @@ class LinkFetcher:
         self.transport_factory = transport_factory
         self._tasks: set[asyncio.Task[None]] = set()
         self._domain_locks: dict[str, asyncio.Lock] = {}
+        # Jobs using or waiting on each lock
+        self._domain_users: dict[str, int] = {}
         self._slots = asyncio.Semaphore(settings.fetch_parallel_jobs)
 
     def recover(self) -> int:
@@ -88,8 +90,9 @@ class LinkFetcher:
     async def run(self, job_id: str, url: str, *, stitch: bool, name_from_page: bool) -> None:
         host = urlsplit(url).hostname or ""
         lock = self._domain_locks.setdefault(host, asyncio.Lock())
+        self._domain_users[host] = self._domain_users.get(host, 0) + 1
         try:
-            async with self._slots, lock:  # memory cap; one fetch per site
+            async with lock, self._slots:  # one fetch per site; memory cap
                 async with asyncio.timeout(self.settings.fetch_total_seconds):
                     html, files, failed = await self._download(job_id, url)
                 pages, skipped = await run_in_threadpool(self._prepare, files, failed, stitch)
@@ -107,8 +110,10 @@ class LinkFetcher:
             logger.exception("Link job %s failed", job_id)
             self._finish_failed(job_id, f"Gagal mengambil link: {type(e).__name__}")
         finally:
-            if not lock.locked() and self._domain_locks.get(host) is lock:
-                del self._domain_locks[host]
+            self._domain_users[host] -= 1
+            if not self._domain_users[host]:
+                del self._domain_users[host]
+                self._domain_locks.pop(host, None)
 
     async def _download(self, job_id: str, url: str) -> tuple[str, list[tuple[str, bytes]], list[str]]:
         transport = self.transport_factory() if self.transport_factory else None

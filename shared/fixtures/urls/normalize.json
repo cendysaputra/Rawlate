@@ -62,5 +62,29 @@
   {
     "in": "HTTP://S.TEST:80/X/",
     "out": "http://s.test/X"
+  },
+  {
+    "in": "https://s.test/a//b/./c",
+    "out": "https://s.test/a//b/c"
+  },
+  {
+    "in": "https://s.test/r#/ch 5",
+    "out": "https://s.test/r#/ch%205"
+  },
+  {
+    "in": "https://s.test/a/b/..",
+    "out": "https://s.test/a"
+  },
+  {
+    "in": "https://s.test/a/../../b/.",
+    "out": "https://s.test/b"
+  },
+  {
+    "in": "https://s.test/x/.hidden/1",
+    "out": "https://s.test/x/.hidden/1"
+  },
+  {
+    "in": "https://s.test/r#!/ch/<5>",
+    "out": "https://s.test/r#!/ch/%3C5%3E"
   }
 ]

@@ -151,8 +151,11 @@ async def download_images(
         return None
 
     # First error cancels the rest
-    async with asyncio.TaskGroup() as group:
-        tasks = [group.create_task(one(k, u)) for k, u in enumerate(urls)]
+    try:
+        async with asyncio.TaskGroup() as group:
+            tasks = [group.create_task(one(k, u)) for k, u in enumerate(urls)]
+    except* FetchError as eg:
+        raise eg.exceptions[0] from None
     results = [t.result() for t in tasks]
     files = [r for r in results if r is not None]
     failed = [u for u, r in zip(urls, results, strict=True) if r is None]

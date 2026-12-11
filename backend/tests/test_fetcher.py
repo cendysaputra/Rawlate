@@ -131,13 +131,13 @@ def site(
         url = str(request.url)
         if url.split("?")[0] == "https://reader.example.com/series/x/chapter-3":
             return httpx.Response(301, headers={"location": PAGE})
-        if url == PAGE:
+        if url.split("?")[0] == PAGE:
             if block:
                 return httpx.Response(403, headers={"cf-mitigated": "challenge"}, text="<title>Just a moment</title>")
             return httpx.Response(200, headers={"content-type": "text/html; charset=utf-8"}, text=html)
         if url.startswith(CDN):
             n = int(url.rsplit("/", 1)[-1][:2])
-            if request.headers.get("referer") != PAGE or n == missing:
+            if request.headers.get("referer", "").split("?")[0] != PAGE or n == missing:
                 return httpx.Response(403)
             return httpx.Response(200, headers={"content-type": "image/png"}, content=png_bytes())
         return httpx.Response(404)
@@ -254,3 +254,31 @@ def test_link_job_total_deadline(link_env: tuple[TestClient, list[httpx.Request]
     job = client.get(f"/jobs/{job['id']}", headers=KEY).json()
     assert job["status"] == "failed" and "terlalu lambat" in job["fetch_error"]
     assert client.app_state.fetcher._domain_locks == {}  # type: ignore[attr-defined]
+
+
+def test_link_job_over_size_limit_says_so(link_env: tuple[TestClient, list[httpx.Request], dict]) -> None:
+    client, _, _ = link_env
+    # Room for one image, not three
+    limit = len(png_bytes()) * 1.5 / (1024 * 1024)
+    client.app_state.fetcher.settings.max_upload_mb = limit  # type: ignore[attr-defined]
+    job = client.post("/jobs/from-url", headers=KEY, json={"url": PAGE}).json()
+    wait_fetch(client)
+    job = client.get(f"/jobs/{job['id']}", headers=KEY).json()
+    assert job["status"] == "failed" and "melebihi" in job["fetch_error"]
+
+
+def test_same_site_links_run_one_at_a_time(link_env: tuple[TestClient, list[httpx.Request], dict]) -> None:
+    client, requests, behaviour = link_env
+    behaviour["slow"] = 0.05
+    fetcher = client.app_state.fetcher  # type: ignore[attr-defined]
+    ids = [
+        client.post("/jobs/from-url", headers=KEY, json={"url": f"{PAGE}?n={n}"}).json()["id"] for n in range(3)
+    ]
+    wait_fetch(client)
+    assert fetcher._domain_locks == {} and fetcher._domain_users == {}
+    # Page requests never overlap: each job's images come before the next page
+    pages = [k for k, q in enumerate(requests) if str(q.url).startswith(PAGE)]
+    images = [k for k, q in enumerate(requests) if str(q.url).startswith(CDN)]
+    assert len(pages) == 3 and all(sum(1 for i in images if i < p) % 3 == 0 for p in pages)
+    got = [client.get(f"/jobs/{i}", headers=KEY).json() for i in ids]
+    assert [j["total_pages"] for j in got] == [3, 3, 3], [(j["status"], j["fetch_error"]) for j in got]
