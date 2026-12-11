@@ -10,6 +10,17 @@
 </p>
 
 <p align="center">
+  <img src="https://img.shields.io/badge/license-GPL--3.0-0b0b0f?style=flat-square" alt="License: GPL-3.0">
+  <img src="https://img.shields.io/badge/platform-Android-0b0b0f?style=flat-square&logo=android&logoColor=c6ff3d" alt="Platform: Android">
+  <img src="https://img.shields.io/badge/Expo-SDK%2058-0b0b0f?style=flat-square&logo=expo&logoColor=c6ff3d" alt="Expo SDK 58">
+  <img src="https://img.shields.io/badge/TypeScript-0b0b0f?style=flat-square&logo=typescript&logoColor=c6ff3d" alt="TypeScript">
+  <img src="https://img.shields.io/badge/Python-3.11%2B-0b0b0f?style=flat-square&logo=python&logoColor=c6ff3d" alt="Python 3.11+">
+  <img src="https://img.shields.io/badge/FastAPI-0b0b0f?style=flat-square&logo=fastapi&logoColor=c6ff3d" alt="FastAPI">
+  <img src="https://img.shields.io/badge/LLM-Claude%20%7C%20OpenAI--compatible-0b0b0f?style=flat-square" alt="LLM: Claude or OpenAI-compatible">
+  <img src="https://img.shields.io/badge/use-personal%20only-c6ff3d?style=flat-square" alt="Personal use only">
+</p>
+
+<p align="center">
   <img src="docs/img/screens.png" width="820" alt="Panelingo app: browser home, library, reader, and upload screens">
 </p>
 
@@ -33,15 +44,24 @@ Panelingo is a self-hosted comic translator. You open a chapter in its built-in 
 
 ## How it works
 
+```mermaid
+flowchart LR
+    A["Expo app<br/>built-in browser"] --> S
+    B["Browser extension"] --> S
+    C["Web app<br/>paste a link"] --> S
+    S["FastAPI server<br/>queue + cache"] --> E["manga-image-translator<br/>detect · OCR · inpaint"]
+    E --> L["LLM<br/>translate, validated JSON"]
+    L --> T["Typesetter<br/>render WebP"]
+    T --> R["Translated page<br/>swapped in place"]
 ```
-Expo app (WebView)     ─┐
-Browser extension      ─┼─ images ──▶ FastAPI: queue + cache
-Web app (paste a link) ─┘  (the server fetches links, SSRF-guarded)
-                                  ▼
-                 manga-image-translator: detect → OCR → inpaint
-                                  ▼
-                 LLM (validated JSON) → typesetter → WebP ──▶ back to the page
-```
+
+1. **Collect.** The app, extension, or web app finds the chapter images on the page and sends them to your server. For pasted links, the server downloads the images itself, with SSRF protection.
+2. **Detect.** [manga-image-translator](https://github.com/zyddnys/manga-image-translator) finds the speech bubbles, reads the text (OCR), and erases it from the image.
+3. **Translate.** All the text on a page goes to the LLM in one request, together with the title's glossary. The reply must be valid JSON, or it is retried.
+4. **Typeset.** Panelingo's typesetter fits the Indonesian text into each bubble and saves the page as WebP. Results are cached by image hash.
+5. **Swap.** The translated pages replace the originals on the page you're reading, and are kept in your library.
+
+### Project layout
 
 | Folder | What's inside |
 |---|---|
