@@ -1,9 +1,16 @@
 # Panelingo backend
 # CPU: docker build --build-arg TORCH_VARIANT=cpu -t panelingo-backend .
 # GPU: docker build -t panelingo-backend .
+#
+# The engine (zyddnys/manga-image-translator) is fetched at the commit pinned
+# by the backend/engine submodule, so the image also builds on hosts that do
+# not check out git submodules (e.g. Railway). Keep ENGINE_REF in sync with
+# `git ls-tree HEAD backend/engine` when the submodule is updated.
 FROM python:3.13-slim
 
 ARG TORCH_VARIANT=cuda
+ARG ENGINE_REPO=https://github.com/zyddnys/manga-image-translator.git
+ARG ENGINE_REF=89d7a8ead7fc6f9b21236a6c51d3854ccfe0acbf
 ENV PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     HF_HUB_DISABLE_XET=1
@@ -15,7 +22,13 @@ RUN apt-get update \
 
 WORKDIR /app
 
-COPY engine/requirements.txt engine/requirements.txt
+# Engine source at the pinned commit
+RUN git init -q engine \
+    && git -C engine remote add origin "$ENGINE_REPO" \
+    && git -C engine fetch -q --depth 1 origin "$ENGINE_REF" \
+    && git -C engine checkout -q FETCH_HEAD \
+    && rm -rf engine/.git
+
 RUN if [ "$TORCH_VARIANT" = "cpu" ]; then \
         pip install torch==2.14.1 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cpu; \
     fi \
@@ -24,9 +37,9 @@ RUN if [ "$TORCH_VARIANT" = "cpu" ]; then \
 COPY requirements.txt requirements.txt
 RUN pip install -r requirements.txt
 
-COPY engine/ engine/
 COPY app/ app/
-RUN mkdir -p storage fonts
+COPY fonts/ fonts/
+RUN mkdir -p storage
 
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s CMD curl -fsS http://localhost:8000/health || exit 1
