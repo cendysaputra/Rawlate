@@ -11,12 +11,21 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, UnidentifiedImageError, features
 
-IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}
+def _avif_supported() -> bool:
+    try:
+        return bool(features.check("avif"))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+# AVIF when this Pillow can decode it
+AVIF = _avif_supported()
+IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"} | ({".avif"} if AVIF else set())
 ARCHIVE_EXTS = {".cbz", ".zip"}
 # Allowed decoders
-IMAGE_FORMATS = ("JPEG", "PNG", "WEBP", "BMP", "GIF")
+IMAGE_FORMATS = ("JPEG", "PNG", "WEBP", "BMP", "GIF") + (("AVIF",) if AVIF else ())
 # Decompression bomb guard
 Image.MAX_IMAGE_PIXELS = 200_000_000
 # Encoder size limits

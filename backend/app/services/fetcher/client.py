@@ -10,6 +10,7 @@ import httpx
 
 from app.config import Settings
 from app.services.fetcher.guard import BlockedUrlError, GuardedTransport, check_url
+from app.services.storage import AVIF
 
 MAX_REDIRECTS = 5
 MAX_IMAGE_MB = 25
@@ -102,8 +103,9 @@ def looks_like_image(data: bytes) -> bool:
     head = data[:16]
     if head.startswith(IMAGE_MAGIC):
         return True
-    # AVIF/HEIC not decodable by the backend
-    return head[:4] == b"RIFF" and head[8:12] == b"WEBP"
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return True
+    return AVIF and head[4:12] in (b"ftypavif", b"ftypavis")
 
 
 async def download_images(
@@ -163,4 +165,6 @@ def _ext(data: bytes) -> str:
         return ".bmp"
     if head[:4] == b"RIFF":
         return ".webp"
+    if head[4:8] == b"ftyp":
+        return ".avif"
     return ".jpg"

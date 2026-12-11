@@ -115,7 +115,7 @@ Cadangan untuk versi web tanpa ekstensi. Banyak situs memblokir IP datacenter at
 - Kunci dibandingkan dalam waktu konstan. Kunci kosong atau masih nilai contoh ditolak (503).
 - Terlalu banyak kunci salah dari satu klien (`AUTH_MAX_FAILURES` per 5 menit) diblokir sementara (429).
 - Ukuran request dibatasi saat streaming: `MAX_UPLOAD_MB` untuk unggahan, 1 MB untuk endpoint lain.
-- Hanya JPEG/PNG/WEBP/BMP/GIF yang didekode; batas piksel dan batas ekstraksi arsip berlaku untuk seluruh unggahan.
+- Hanya JPEG/PNG/WEBP/BMP/GIF (dan AVIF kalau Pillow mendukungnya) yang didekode; batas piksel dan batas ekstraksi arsip berlaku untuk seluruh unggahan.
 - `/docs` dan `/openapi.json` mati kecuali `ENABLE_DOCS=true`.
 - API key backend tidak pernah masuk ke halaman situs di WebView atau ke content script ekstensi; pesan dari halaman divalidasi sebelum dipakai.
 - Jangan buka backend ke internet tanpa HTTPS. Pakai VPN (mis. Tailscale) atau reverse proxy dengan TLS.

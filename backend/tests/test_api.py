@@ -15,6 +15,7 @@ from app.db import get_engine
 from app.main import create_app
 from app.pipeline.processor import ProcessedPage, Region
 from app.pipeline.schemas import TranslationOptions
+from app.services.storage import AVIF
 from tests.test_storage import make_zip, png_bytes
 
 KEY = {"X-API-Key": "rahasia"}
@@ -299,6 +300,16 @@ def test_library_matches_normalized_url(env: tuple[TestClient, FakeProcessor]) -
     assert job["source_url"] == "https://contoh.test/ch1"
     items = client.get("/library", headers=KEY, params={"source_url": "https://contoh.test/ch1/"}).json()["items"]
     assert [j["id"] for j in items] == [job["id"]]
+
+
+@pytest.mark.skipif(not AVIF, reason="Pillow without AVIF")
+def test_avif_upload_accepted(env: tuple[TestClient, FakeProcessor]) -> None:
+    client, _ = env
+    buf = io.BytesIO()
+    Image.new("RGB", (64, 80), (10, 20, 30)).save(buf, format="AVIF")
+    job = upload(client, [("1.avif", buf.getvalue())])
+    drain(client)
+    assert client.get(f"/jobs/{job['id']}", headers=KEY).json()["status"] == "done"
 
 
 def test_source_url_must_be_http(env: tuple[TestClient, FakeProcessor]) -> None:
