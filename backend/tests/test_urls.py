@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -43,3 +44,11 @@ def test_startup_migration_normalizes_old_rows(tmp_path: Path) -> None:
     with engine.connect() as conn:
         assert conn.execute(text("SELECT source_url FROM job")).scalar_one() == "https://s.test/c/1"
         assert conn.execute(text("PRAGMA user_version")).scalar_one() >= 1
+
+
+URL_FIXTURE = Path(__file__).resolve().parents[2] / "shared" / "fixtures" / "urls" / "normalize.json"
+
+
+@pytest.mark.parametrize("case", json.loads(URL_FIXTURE.read_text(encoding="utf-8")), ids=lambda c: c["in"])
+def test_shared_url_fixture(case: dict) -> None:
+    assert normalize_source_url(case["in"]) == case["out"]

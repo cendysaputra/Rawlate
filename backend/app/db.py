@@ -69,6 +69,7 @@ MIGRATIONS = [
     _add_columns("job", {"stage": "VARCHAR", "fetch_error": "VARCHAR"}),
     _add_columns("page", {"retry_at": "DATETIME", "deferrals": "INTEGER NOT NULL DEFAULT 0"}),
     _indexes,
+    _normalize_source_urls,  # rules v2: unicode paths, IDNA hosts, hash routes
 ]
 
 

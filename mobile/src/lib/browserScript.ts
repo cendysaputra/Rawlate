@@ -12,11 +12,10 @@ export type { ScannedImage };
 export { extFromMime, looksLikeSlicedWebtoon, normalizeSourceUrl };
 
 export type PageMessage =
-  | { type: 'scan-progress'; step: number }
-  | { type: 'scan'; images: ScannedImage[]; pageUrl: string; title: string; userAgent: string; nextUrl?: string }
-  | { type: 'fetched'; i: number; dataUrl?: string; error?: string }
+  | { type: 'scan'; id: number; images: ScannedImage[]; pageUrl: string; title: string; userAgent: string; nextUrl?: string }
+  | { type: 'fetched'; req: number; dataUrl?: string; error?: string }
   | { type: 'replaced'; count: number }
-  | { type: 'error'; message: string }
+  | { type: 'error'; id: number; message: string }
   | { type: 'meta'; url: string; title: string; image?: string };
 
 /** Page helpers, from shared/scan.ts. */
@@ -43,11 +42,20 @@ export const runMeta = () => `(function () {
   } catch (e) {}
 })(); true;`;
 
-export const runScan = () => `${BOOTSTRAP}; window.__panelingo.scan(); true;`;
-export const runFetch = (i: number) => `${BOOTSTRAP}; window.__panelingo.fetchImage(${i}); true;`;
-export const runRestore = () => `${BOOTSTRAP}; window.__panelingo.restore(); true;`;
+// Runtime is installed by a scan; later calls only use it
+const ifReady = (call: string, otherwise = '') =>
+  `if (window.__panelingo) { window.__panelingo.${call}; } ${otherwise ? `else { ${otherwise} }` : ''} true;`;
+
+export const runScan = (id: number) => `${BOOTSTRAP}; window.__panelingo.scan(${id}); true;`;
+export const runCancelScan = () => ifReady('scanId = -1');
+export const runFetch = (i: number, req: number) =>
+  ifReady(
+    `fetchImage(${i}, ${req})`,
+    `window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'fetched', req: ${req}, error: 'halaman berganti' }));`,
+  );
+export const runRestore = () => ifReady('restore()');
 export const runReplace = (mode: 'swap' | 'insert', index: number, dataUrl: string, total: number) =>
-  `${BOOTSTRAP}; window.__panelingo.replace(${JSON.stringify(mode)}, ${index}, ${JSON.stringify(dataUrl)}, ${total}); true;`;
+  ifReady(`replace(${JSON.stringify(mode)}, ${index}, ${JSON.stringify(dataUrl)}, ${total})`);
 
 const MAX_SCAN_IMAGES = 500;
 const isHttpUrl = (v: unknown): v is string => typeof v === 'string' && /^https?:\/\//i.test(v);
@@ -63,27 +71,25 @@ export function parsePageMessage(raw: string): PageMessage | null {
   if (!m || typeof m !== 'object') return null;
   const str = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max) : '');
   switch (m.type) {
-    case 'scan-progress':
-      return { type: 'scan-progress', step: Number(m.step) || 0 };
     case 'fetched':
-      if (!Number.isInteger(m.i)) return null;
+      if (!Number.isInteger(m.req)) return null;
       return {
         type: 'fetched',
-        i: m.i as number,
+        req: m.req as number,
         dataUrl: typeof m.dataUrl === 'string' && m.dataUrl.startsWith('data:') ? m.dataUrl : undefined,
         error: typeof m.error === 'string' ? m.error.slice(0, 200) : undefined,
       };
     case 'replaced':
       return { type: 'replaced', count: Number(m.count) || 0 };
     case 'error':
-      return { type: 'error', message: str(m.message, 300) || 'Kesalahan di halaman' };
+      return { type: 'error', id: Number(m.id) || 0, message: str(m.message, 300) || 'Kesalahan di halaman' };
     case 'meta':
       if (!isHttpUrl(m.url)) return null;
       return { type: 'meta', url: m.url, title: str(m.title, 200), image: isHttpUrl(m.image) ? m.image : undefined };
     case 'scan': {
       // Unblock scanning
       if (!Array.isArray(m.images) || !isHttpUrl(m.pageUrl)) {
-        return { type: 'error', message: 'Halaman ini tidak bisa dipindai.' };
+        return { type: 'error', id: Number(m.id) || 0, message: 'Halaman ini tidak bisa dipindai.' };
       }
       const images: ScannedImage[] = [];
       for (const it of m.images.slice(0, MAX_SCAN_IMAGES) as Record<string, unknown>[]) {
@@ -92,6 +98,7 @@ export function parsePageMessage(raw: string): PageMessage | null {
       }
       return {
         type: 'scan',
+        id: Number(m.id) || 0,
         images,
         pageUrl: m.pageUrl,
         title: str(m.title, 300),

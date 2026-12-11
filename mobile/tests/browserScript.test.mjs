@@ -12,7 +12,8 @@ test('rejects malformed messages', () => {
   assert.equal(parsePageMessage('null'), null);
   assert.equal(parsePageMessage('"text"'), null);
   assert.equal(parse({ type: 'unknown' }), null);
-  assert.equal(parse({ type: 'fetched', i: 'x' }), null);
+  assert.equal(parse({ type: 'fetched', req: 'x' }), null);
+  assert.equal(parse({ type: 'scan-progress', step: 1 }), null);
 });
 
 test('scan keeps valid images only', () => {
@@ -47,9 +48,9 @@ test('meta needs http urls', () => {
 
 test('fetched accepts any data url', () => {
   const generic = 'data:application/octet-stream;base64,AAAA';
-  assert.equal(parse({ type: 'fetched', i: 2, dataUrl: generic }).dataUrl, generic);
-  assert.equal(parse({ type: 'fetched', i: 2, dataUrl: 'https://evil.test/x' }).dataUrl, undefined);
-  assert.equal(parse({ type: 'fetched', i: 2, error: 'HTTP 403' }).error, 'HTTP 403');
+  assert.equal(parse({ type: 'fetched', req: 2, dataUrl: generic }).dataUrl, generic);
+  assert.equal(parse({ type: 'fetched', req: 2, dataUrl: 'https://evil.test/x' }).dataUrl, undefined);
+  assert.equal(parse({ type: 'fetched', req: 2, error: 'HTTP 403' }).error, 'HTTP 403');
 });
 
 test('webtoon slice detection', () => {

@@ -45,6 +45,9 @@ const MIN_WIDTH_SHARE = 0.4;
 const JUNK_RE =
   /(^|[\W_])(logo|icon|favicon|avatar|banner|ads?|advert\w*|sponsor\w*|promo|thumb(nail)?s?|emoji|badge|button|gravatar|discord|patreon|ko-?fi|paypal|facebook|twitter|social)([\W_]|$)/i;
 const JUNK_HOST_RE = /(doubleclick|googlesyndication|adservice|adnxs|exoclick|juicyads|popads|propellerads|mgid)\./i;
+// Folder named like junk (a series slug like "ad-astra" is not)
+const JUNK_DIR_RE =
+  /^(ads?|adverts?|advertising|banners?|icons?|logos?|avatars?|emojis?|badges?|buttons?|sponsors?|promos?|thumbs?|thumbnails?|social)$/i;
 
 /** Ad, logo or icon. */
 export function isJunkImage(src: string, hint = ''): boolean {
@@ -56,7 +59,9 @@ export function isJunkImage(src: string, hint = ''): boolean {
   } catch {
     // relative or data URL
   }
-  return JUNK_RE.test(path) || JUNK_RE.test(hint);
+  const segments = path.split('/');
+  const file = segments.pop() ?? '';
+  return JUNK_RE.test(file) || segments.some((s) => JUNK_DIR_RE.test(s)) || JUNK_RE.test(hint);
 }
 
 /** Chapter images, in reading order. */
@@ -108,7 +113,8 @@ export function normalizeSourceUrl(raw: string): string {
     return raw.trim();
   }
   if (u.protocol !== 'http:' && u.protocol !== 'https:') return raw.trim();
-  u.hash = '';
+  // Hash routers (#/ch/5, #!/ch/5) keep the hash
+  if (!/^#!?\//.test(u.hash)) u.hash = '';
   u.hostname = u.hostname.toLowerCase();
   if ((u.protocol === 'https:' && u.port === '443') || (u.protocol === 'http:' && u.port === '80')) u.port = '';
   const kept = [...u.searchParams.entries()].filter(([k]) => !TRACKING_PARAMS.test(k));
@@ -155,13 +161,45 @@ function tagAttrs(tag: string): Record<string, string> {
   return out;
 }
 
+/** URL and descriptor pairs; commas inside URLs (data:) kept. */
+function srcsetEntries(srcset: string): [string, string][] {
+  const out: [string, string][] = [];
+  let pos = 0;
+  const s = srcset;
+  while (pos < s.length) {
+    while (pos < s.length && /[\s,]/.test(s[pos])) pos++;
+    if (pos >= s.length) break;
+    let end = pos;
+    while (end < s.length && !/\s/.test(s[end])) end++;
+    let url = s.slice(pos, end);
+    pos = end;
+    let desc = '';
+    if (url.endsWith(',')) {
+      url = url.replace(/,+$/, '');
+    } else {
+      const comma = s.indexOf(',', pos);
+      const stop = comma < 0 ? s.length : comma;
+      desc = s.slice(pos, stop).trim();
+      pos = stop + 1;
+    }
+    if (url) out.push([url, desc.split(/\s+/)[0] || '1x']);
+  }
+  return out;
+}
+
+/** Lazy attribute value is an image address. */
+export function lazyValueOk(attr: string, v: string): boolean {
+  if (!v || /\s/.test(v.trim()) || v.indexOf('{') >= 0) return false;
+  // Generic names: need an image extension
+  if (attr === 'data-url' || attr === 'data-lazy') return /\.(jpe?g|png|webp|avif|gif)(\?|#|$)/i.test(v);
+  return /[/.]/.test(v);
+}
+
 /** Largest srcset entry. */
 export function bestFromSrcset(srcset: string): string | null {
   let best: string | null = null;
   let size = -1;
-  for (const part of srcset.split(/,\s+/)) {
-    const [url, desc = '1x'] = part.trim().split(/\s+/);
-    if (!url) continue;
+  for (const [url, desc] of srcsetEntries(srcset)) {
     const n = parseFloat(desc) * (desc.endsWith('w') ? 1 : 1000);
     if (n > size) {
       size = n;
@@ -214,7 +252,7 @@ export function extractImageUrlsFromHtml(html: string, baseUrl: string): string[
   for (const tag of html.match(IMG_TAG_RE) ?? []) {
     const a = tagAttrs(tag);
     const options = [
-      ...LAZY_ATTRS.map((k) => a[k]),
+      ...LAZY_ATTRS.map((k) => (a[k] && lazyValueOk(k, a[k]) ? a[k] : null)),
       a['data-srcset'] ? bestFromSrcset(a['data-srcset']) : null,
       a.srcset ? bestFromSrcset(a.srcset) : null,
       a.src,
@@ -247,6 +285,8 @@ export function pickStaticImages(urls: string[]): string[] {
 
 const NEXT_TEXT_RE =
   /^\s*(next(\s+(chapter|ch\.?|episode|ep\.?))?|chapter\s+berikut(nya)?|berikut(nya)?|selanjutnya|lanjut|siguiente|suivant|次(の話|話|へ)?|다음(\s*화)?|下一(话|章|話)|›|»|>>|→)\s*[›»>→]*\s*$/i;
+const PAGE_PARAM_RE = /^(page|p|pg|paged|cpage|offset|start)$/i;
+const CHAPTER_WORD_RE = /chapter|\bch\.?\b|episode|\bep\.?\b|berikut|話|화|话|章/i;
 const NEXT_CLASS_RE = /(^|[\s_-])(next|nextchap|next-chap|next_chap|btn-next|nav-next)([\s_-]|$)/i;
 
 export interface LinkInfo {
@@ -276,23 +316,27 @@ export function pickNextChapter(links: LinkInfo[], pageUrl: string): string | nu
       return null;
     }
   };
-  for (const l of links) {
-    if (/(^|\s)next(\s|$)/i.test(l.rel ?? '')) {
+  const label = (l: LinkInfo) => (l.text || l.ariaLabel || '').trim();
+  const isText = (l: LinkInfo) => label(l).length <= 40 && NEXT_TEXT_RE.test(label(l));
+  // Pagination (?page=2) is not a chapter
+  const isPagination = (href: string) => {
+    const u = new URL(href);
+    if (u.pathname.replace(/\/+$/, '') !== page.pathname.replace(/\/+$/, '') || u.hash !== page.hash) return false;
+    const keys = new Set([...u.searchParams.keys(), ...page.searchParams.keys()]);
+    const changed = [...keys].filter((k) => u.searchParams.get(k) !== page.searchParams.get(k));
+    return changed.length > 0 && changed.every((k) => PAGE_PARAM_RE.test(k));
+  };
+  const rules: ((l: LinkInfo) => boolean)[] = [
+    (l) => isText(l) && CHAPTER_WORD_RE.test(label(l)),
+    (l) => NEXT_CLASS_RE.test(l.className ?? ''),
+    (l) => /(^|\s)next(\s|$)/i.test(l.rel ?? ''),
+    isText,
+  ];
+  for (const rule of rules) {
+    for (const l of links) {
+      if (!rule(l)) continue;
       const v = valid(l.href);
-      if (v) return v;
-    }
-  }
-  for (const l of links) {
-    const label = (l.text || l.ariaLabel || '').trim();
-    if (label.length <= 40 && NEXT_TEXT_RE.test(label)) {
-      const v = valid(l.href);
-      if (v) return v;
-    }
-  }
-  for (const l of links) {
-    if (NEXT_CLASS_RE.test(l.className ?? '')) {
-      const v = valid(l.href);
-      if (v) return v;
+      if (v && !isPagination(v)) return v;
     }
   }
   return null;
@@ -304,7 +348,7 @@ export function pickNextChapter(links: LinkInfo[], pageUrl: string): string | nu
 export function resolveLazy(img: HTMLImageElement, baseUrl: string): void {
   for (const attr of LAZY_ATTRS) {
     const v = img.getAttribute(attr);
-    if (v && !/^data:image\/(gif|svg)/.test(v) && img.src !== v && v.indexOf('{') < 0) {
+    if (v && lazyValueOk(attr, v) && !/^data:image\/(gif|svg)/.test(v) && img.src !== v) {
       try {
         img.src = new URL(v.trim(), baseUrl).href;
       } catch {
@@ -321,10 +365,15 @@ export function resolveLazy(img: HTMLImageElement, baseUrl: string): void {
 function waitLoaded(img: HTMLImageElement, ms: number): Promise<void> {
   if (img.complete && img.naturalWidth) return Promise.resolve();
   return new Promise((resolve) => {
-    const done = () => resolve();
-    img.addEventListener('load', done, { once: true });
-    img.addEventListener('error', done, { once: true });
-    setTimeout(done, ms);
+    const done = () => {
+      clearTimeout(timer);
+      img.removeEventListener('load', done);
+      img.removeEventListener('error', done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    img.addEventListener('load', done);
+    img.addEventListener('error', done);
   });
 }
 
@@ -453,7 +502,10 @@ export function swapImage(img: HTMLImageElement, url: string): void {
 export function insertImage(imgs: HTMLImageElement[], inserted: HTMLImageElement[], index: number, url: string): void {
   const first = imgs[0];
   if (!first || !first.parentNode) return;
-  if (index === 0) {
+  const last = inserted[inserted.length - 1];
+  // New pass: first strip, or index went back
+  const newPass = !last || index <= Number(last.dataset.panelingoIndex ?? -1);
+  if (newPass) {
     inserted.splice(0).forEach((el) => el.remove());
     imgs.forEach((im) => {
       im.dataset[HIDDEN] = '1';
@@ -462,6 +514,7 @@ export function insertImage(imgs: HTMLImageElement[], inserted: HTMLImageElement
   }
   const doc = first.ownerDocument;
   const el = doc.createElement('img');
+  el.dataset.panelingoIndex = String(index);
   el.src = url;
   el.style.cssText = `display:block;width:100%;max-width:${first.naturalWidth || 900}px;height:auto;margin:0 auto;`;
   const anchor = inserted.length ? inserted[inserted.length - 1].nextSibling : first;

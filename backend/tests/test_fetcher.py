@@ -42,6 +42,18 @@ def test_unclosed_scripts_stay_linear() -> None:
     assert extract_image_urls(closed, "https://s.test/") == ["https://c.test/p/01.jpg", "https://c.test/p/02.png"]
 
 
+def test_static_extraction_edge_cases() -> None:
+    assert best_from_srcset("a.jpg 400w,b.jpg 1200w") == "b.jpg"
+    assert best_from_srcset("data:image/png;base64,AA== 1x, big.jpg 2x") == "big.jpg"
+    html = (
+        '<img data-lazy="true" src="https://c.test/s/01.jpg">'
+        '<img data-url="https://s.test/ch/2" src="https://c.test/s/02.jpg">'
+    )
+    assert extract_image_urls(html, "https://s.test/") == ["https://c.test/s/01.jpg", "https://c.test/s/02.jpg"]
+    assert not is_junk_image("https://s.test/manga/ad-astra/ch1/01.jpg")
+    assert is_junk_image("https://s.test/ads/123.jpg")
+
+
 def test_srcset_and_junk() -> None:
     assert best_from_srcset("a.jpg 480w, b.jpg 1080w, c.jpg 720w") == "b.jpg"
     assert best_from_srcset("a.jpg, b.jpg 2x") == "b.jpg"

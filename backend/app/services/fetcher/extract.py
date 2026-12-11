@@ -27,6 +27,11 @@ JUNK_RE = re.compile(
     r"|gravatar|discord|patreon|ko-?fi|paypal|facebook|twitter|social)([\W_]|$)",
     re.IGNORECASE,
 )
+JUNK_DIR_RE = re.compile(
+    r"^(ads?|adverts?|advertising|banners?|icons?|logos?|avatars?|emojis?|badges?|buttons?|sponsors?|promos?"
+    r"|thumbs?|thumbnails?|social)$",
+    re.IGNORECASE,
+)
 JUNK_HOST_RE = re.compile(
     r"(doubleclick|googlesyndication|adservice|adnxs|exoclick|juicyads|popads|propellerads|mgid)\.", re.IGNORECASE
 )
@@ -54,7 +59,17 @@ def is_junk_image(src: str, hint: str = "") -> bool:
             path = parts.path
     except ValueError:
         pass
-    return bool(JUNK_RE.search(path) or JUNK_RE.search(hint))
+    *folders, file = path.split("/")
+    return bool(JUNK_RE.search(file) or any(JUNK_DIR_RE.match(f) for f in folders) or JUNK_RE.search(hint))
+
+
+def lazy_value_ok(attr: str, v: str) -> bool:
+    """Lazy attribute value is an image address."""
+    if not v or re.search(r"\s", v.strip()) or "{" in v:
+        return False
+    if attr in ("data-url", "data-lazy"):  # generic names
+        return bool(re.search(r"\.(jpe?g|png|webp|avif|gif)(\?|#|$)", v, re.IGNORECASE))
+    return bool(re.search(r"[/.]", v))
 
 
 def _decode(v: str) -> str:
@@ -73,15 +88,35 @@ def _attrs(tag: str) -> dict[str, str]:
     return out
 
 
+def _srcset_entries(s: str) -> list[tuple[str, str]]:
+    """URL and descriptor pairs; commas inside URLs (data:) kept."""
+    out: list[tuple[str, str]] = []
+    pos, n = 0, len(s)
+    while pos < n:
+        while pos < n and (s[pos].isspace() or s[pos] == ","):
+            pos += 1
+        if pos >= n:
+            break
+        end = pos
+        while end < n and not s[end].isspace():
+            end += 1
+        url, pos, desc = s[pos:end], end, ""
+        if url.endswith(","):
+            url = url.rstrip(",")
+        else:
+            comma = s.find(",", pos)
+            stop = n if comma < 0 else comma
+            desc, pos = s[pos:stop].strip(), stop + 1
+        if url:
+            out.append((url, (desc.split() or ["1x"])[0]))
+    return out
+
+
 def best_from_srcset(srcset: str) -> str | None:
     """Largest srcset entry."""
     best: str | None = None
     size = -1.0
-    for part in re.split(r",\s+", srcset):
-        bits = part.strip().split()
-        if not bits:
-            continue
-        url, desc = bits[0], bits[1] if len(bits) > 1 else "1x"
+    for url, desc in _srcset_entries(srcset):
         num = re.match(r"[+-]?\d*\.?\d+", desc)  # like parseFloat
         n = (float(num.group(0)) if num else float("nan")) * (1 if desc.endswith("w") else 1000)
         if math.isnan(n):  # never wins
@@ -117,7 +152,7 @@ def extract_image_urls(html: str, base_url: str) -> list[str]:
 
     for tag in IMG_TAG_RE.findall(html):
         a = _attrs(tag)
-        options = [a.get(k) for k in LAZY_ATTRS]
+        options = [a.get(k) if lazy_value_ok(k, a.get(k) or "") else None for k in LAZY_ATTRS]
         options += [
             best_from_srcset(a["data-srcset"]) if a.get("data-srcset") else None,
             best_from_srcset(a["srcset"]) if a.get("srcset") else None,

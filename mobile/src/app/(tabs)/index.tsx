@@ -17,6 +17,7 @@ import {
   looksLikeSlicedWebtoon,
   normalizeSourceUrl,
   parsePageMessage,
+  runCancelScan,
   runFetch,
   runMeta,
   runReplace,
@@ -38,7 +39,7 @@ type Phase =
   | { kind: 'downloading'; done: number; total: number }
   | { kind: 'uploading'; progress: number }
   | { kind: 'translating'; job: Job; replaced: number }
-  | { kind: 'done'; job: Job; showing: boolean };
+  | { kind: 'done'; job: Job; showing: boolean; scanned: number };
 
 /** Chapter image threshold. */
 const AUTO_MIN_IMAGES = 2;
@@ -141,6 +142,8 @@ function NativeBrowser() {
   const pendingFetch = useRef(new Map<number, (r: { dataUrl?: string; error?: string }) => void>());
   /** Run token. */
   const run = useRef(0);
+  const fetchSeq = useRef(0);
+  const scanSeq = useRef(0);
   const phaseRef = useRef(phase);
   phaseRef.current = phase;
   const navRef = useRef(nav);
@@ -150,8 +153,17 @@ function NativeBrowser() {
 
   const inject = (js: string) => webRef.current?.injectJavaScript(js);
 
-  const cancel = () => {
+  /** Stop the current run and its page work. */
+  const stopRun = () => {
     run.current += 1;
+    inject(runCancelScan());
+    // Release waiting fetches
+    pendingFetch.current.forEach((resolve) => resolve({ error: 'dibatalkan' }));
+    pendingFetch.current.clear();
+  };
+
+  const cancel = () => {
+    stopRun();
     setPhase({ kind: 'idle' });
     setError(null);
   };
@@ -180,10 +192,12 @@ function NativeBrowser() {
 
   const fetchInPage = (i: number) =>
     new Promise<{ dataUrl?: string; error?: string }>((resolve) => {
-      pendingFetch.current.set(i, resolve);
-      inject(runFetch(i));
+      // Own id per request
+      const req = ++fetchSeq.current;
+      pendingFetch.current.set(req, resolve);
+      inject(runFetch(i, req));
       setTimeout(() => {
-        if (pendingFetch.current.delete(i)) resolve({ error: 'timeout' });
+        if (pendingFetch.current.delete(req)) resolve({ error: 'timeout' });
       }, 30000);
     });
 
@@ -215,7 +229,15 @@ function NativeBrowser() {
 
   // ---------- replace images ----------
 
-  const injectResult = async (job: Job, pageIndex: number, version: string | null, mode: 'swap' | 'insert', k: number, total: number) => {
+  const injectResult = async (
+    job: Job,
+    pageIndex: number,
+    version: string | null,
+    mode: 'swap' | 'insert',
+    k: number,
+    total: number,
+    token: number,
+  ) => {
     const { ext, mime } = resultType(version);
     const dir = new Directory(Paths.cache, 'browser-result');
     if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
@@ -226,6 +248,7 @@ function NativeBrowser() {
     );
     const b64 = await file.base64();
     file.delete();
+    if (token !== run.current) return; // page changed
     inject(runReplace(mode, k, `data:${mime};base64,${b64}`, total));
   };
 
@@ -244,30 +267,34 @@ function NativeBrowser() {
           for (let k = 0; k < pages.length; k++) {
             const p = pages[k];
             if (p.status !== 'done' || replaced.has(p.index)) continue;
-            await injectResult(job, p.index, p.version, 'swap', k, pages.length);
+            await injectResult(job, p.index, p.version, 'swap', k, pages.length, token);
             if (token !== run.current) return;
             replaced.add(p.index);
           }
         } else if (finished) {
           for (let k = 0; k < pages.length; k++) {
             if (pages[k].status !== 'done') continue;
-            await injectResult(job, pages[k].index, pages[k].version, 'insert', k, pages.length);
+            await injectResult(job, pages[k].index, pages[k].version, 'insert', k, pages.length, token);
             if (token !== run.current) return;
             replaced.add(pages[k].index);
           }
         }
       } catch (e) {
+        if (token !== run.current) return;
         setError(`Gagal menampilkan hasil: ${(e as Error).message}`);
       }
+      if (token !== run.current) return;
       if (finished) {
-        setPhase({ kind: 'done', job, showing: replaced.size > 0 });
+        setPhase({ kind: 'done', job, showing: replaced.size > 0, scanned: scannedCount });
         return;
       }
       setPhase({ kind: 'translating', job, replaced: replaced.size });
       await sleep(2500);
+      if (token !== run.current) return;
       try {
         job = await api.job(settings, job.id);
       } catch (e) {
+        if (token !== run.current) return;
         setError((e as Error).message);
         await sleep(4000);
       }
@@ -276,8 +303,10 @@ function NativeBrowser() {
 
   /** Reuse or upload. */
   const translate = async (scan: Scan, useStitch: boolean) => {
-    const token = run.current;
+    // New run: a second tap replaces the first
+    const token = ++run.current;
     setError(null);
+    setPhase({ kind: 'downloading', done: 0, total: scan.images.length });
     try {
       await wakeServer(settings, () => {
         if (token === run.current) setPhase({ kind: 'waking' });
@@ -298,6 +327,7 @@ function NativeBrowser() {
           setPhase({ kind: 'downloading', done: files.length, total: scan.images.length });
           files.push(await saveImage(img, dir, scan));
         }
+        if (token !== run.current) return;
         setPhase({ kind: 'uploading', progress: 0 });
         const job = await createJob(
           settings,
@@ -331,7 +361,7 @@ function NativeBrowser() {
   const startScan = (auto: boolean) => {
     setError(null);
     setPhase({ kind: 'scanning', auto });
-    inject(runScan());
+    inject(runScan(++scanSeq.current));
   };
 
   const onMessage = (event: WebViewMessageEvent) => {
@@ -339,8 +369,8 @@ function NativeBrowser() {
     const msg = parsePageMessage(event.nativeEvent.data);
     if (!msg) return;
     if (msg.type === 'fetched') {
-      const resolve = pendingFetch.current.get(msg.i);
-      pendingFetch.current.delete(msg.i);
+      const resolve = pendingFetch.current.get(msg.req);
+      pendingFetch.current.delete(msg.req);
       resolve?.(msg);
       return;
     }
@@ -350,13 +380,14 @@ function NativeBrowser() {
       return;
     }
     if (msg.type === 'error') {
+      if (msg.id !== scanSeq.current || phaseRef.current.kind !== 'scanning') return; // stale
       setError(msg.message);
       setPhase({ kind: 'idle' });
       return;
     }
     if (msg.type !== 'scan') return;
     const current = phaseRef.current;
-    if (current.kind !== 'scanning') return; // stale scan
+    if (current.kind !== 'scanning' || msg.id !== scanSeq.current) return; // stale scan
     const scan: Scan = {
       images: msg.images,
       pageUrl: msg.pageUrl,
@@ -373,7 +404,6 @@ function NativeBrowser() {
     const webtoon = looksLikeSlicedWebtoon(msg.images);
     setStitch(webtoon);
     if (current.auto) {
-      setPhase({ kind: 'downloading', done: 0, total: msg.images.length });
       void translate(scan, webtoon);
     } else {
       setPhase({ kind: 'found', scan });
@@ -383,7 +413,7 @@ function NativeBrowser() {
   const onNavigation = (n: WebViewNavigation) => {
     const prev = navRef.current;
     if (n.loading && prev && n.url !== prev.url) {
-      run.current += 1; // cancel old run
+      stopRun(); // cancel old run
       setPhase({ kind: 'idle' });
       setNextUrl(null);
     }
@@ -408,8 +438,12 @@ function NativeBrowser() {
   useEffect(() => {
     if (!nav || nav.loading || !autoHere || !configured) return;
     if (lastAutoUrl.current === nav.url || phaseRef.current.kind !== 'idle') return;
-    lastAutoUrl.current = nav.url;
-    const t = setTimeout(() => startScan(true), 1500);
+    const target = nav.url;
+    const t = setTimeout(() => {
+      // Mark only when it really starts
+      lastAutoUrl.current = target;
+      startScan(true);
+    }, 1500);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [nav?.url, nav?.loading, autoHere, configured]);
@@ -490,11 +524,12 @@ function NativeBrowser() {
             onCancel={cancel}
             onRestore={(job) => {
               inject(runRestore());
-              setPhase({ kind: 'done', job, showing: false });
+              setPhase((p) => ({ kind: 'done', job, showing: false, scanned: p.kind === 'done' ? p.scanned : job.total_pages }));
             }}
             onShow={(job) => {
               const token = ++run.current;
-              void monitor(job, job.total_pages, token);
+              const p = phaseRef.current;
+              void monitor(job, p.kind === 'done' ? p.scanned : job.total_pages, token);
             }}
             nextUrl={nextUrl}
             onNext={(u) => open(u)}

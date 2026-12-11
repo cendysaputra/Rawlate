@@ -1,0 +1,66 @@
+[
+  {
+    "in": "https://x.com/read#/chapter/5",
+    "out": "https://x.com/read#/chapter/5"
+  },
+  {
+    "in": "https://x.com/read#!/chapter/6",
+    "out": "https://x.com/read#!/chapter/6"
+  },
+  {
+    "in": "https://Site.test/ch/1/#top",
+    "out": "https://site.test/ch/1"
+  },
+  {
+    "in": "https://s.test/웹툰/1",
+    "out": "https://s.test/%EC%9B%B9%ED%88%B0/1"
+  },
+  {
+    "in": "https://例え.jp/a",
+    "out": "https://xn--r8jz45g.jp/a"
+  },
+  {
+    "in": "https://s.test/a/./b/../c",
+    "out": "https://s.test/a/c"
+  },
+  {
+    "in": "https://s.test/a?b=~x&a=*y&c=a b",
+    "out": "https://s.test/a?a=*y&b=%7Ex&c=a+b"
+  },
+  {
+    "in": "https://s.test/x?q=%E3%81%82&z=1",
+    "out": "https://s.test/x?q=%E3%81%82&z=1"
+  },
+  {
+    "in": "https://s.test/a%2Fb/c",
+    "out": "https://s.test/a%2Fb/c"
+  },
+  {
+    "in": "https://s.test/ch/1?utm_source=x&b=2&a=1&fbclid=z",
+    "out": "https://s.test/ch/1?a=1&b=2"
+  },
+  {
+    "in": "https://site.test:443/",
+    "out": "https://site.test/"
+  },
+  {
+    "in": "https://s.test/a//",
+    "out": "https://s.test/a"
+  },
+  {
+    "in": "https://s.test/p|q^r",
+    "out": "https://s.test/p|q%5Er"
+  },
+  {
+    "in": "https://s.test/a[1]",
+    "out": "https://s.test/a[1]"
+  },
+  {
+    "in": "https://s.test/read.php?ch=5&page=2#x",
+    "out": "https://s.test/read.php?ch=5&page=2"
+  },
+  {
+    "in": "HTTP://S.TEST:80/X/",
+    "out": "http://s.test/X"
+  }
+]

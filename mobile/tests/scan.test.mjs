@@ -59,3 +59,29 @@ test('srcset picks largest', () => {
   assert.equal(scan.bestFromSrcset('a.jpg 480w, b.jpg 1080w, c.jpg 720w'), 'b.jpg');
   assert.equal(scan.bestFromSrcset('a.jpg, b.jpg 2x'), 'b.jpg');
 });
+
+test('normalize source url: shared fixture', () => {
+  const cases = JSON.parse(readFileSync(new URL('../../shared/fixtures/urls/normalize.json', import.meta.url), 'utf8'));
+  for (const c of cases) assert.equal(scan.normalizeSourceUrl(c.in), c.out, c.in);
+});
+
+test('next chapter prefers chapter links over pagination', () => {
+  const page = 'https://s.test/manga/x/ch-5';
+  const links = [
+    { href: 'https://s.test/manga/x/ch-5?page=2', text: '»', rel: 'next' },
+    { href: 'https://s.test/manga/x/ch-6', text: 'Next Chapter' },
+  ];
+  assert.equal(scan.pickNextChapter(links, page), 'https://s.test/manga/x/ch-6');
+  assert.equal(scan.pickNextChapter([links[0]], page), null);
+  const q = [{ href: 'https://s.test/read.php?ch=6', text: 'Next' }];
+  assert.equal(scan.pickNextChapter(q, 'https://s.test/read.php?ch=5'), 'https://s.test/read.php?ch=6');
+});
+
+test('static extraction edge cases', () => {
+  assert.equal(scan.bestFromSrcset('a.jpg 400w,b.jpg 1200w'), 'b.jpg');
+  assert.equal(scan.bestFromSrcset('data:image/png;base64,AA== 1x, big.jpg 2x'), 'big.jpg');
+  const html = '<img data-lazy="true" src="https://c.test/s/01.jpg"><img data-url="https://s.test/ch/2" src="https://c.test/s/02.jpg">';
+  assert.deepEqual(scan.extractImageUrlsFromHtml(html, 'https://s.test/'), ['https://c.test/s/01.jpg', 'https://c.test/s/02.jpg']);
+  assert.equal(scan.isJunkImage('https://s.test/manga/ad-astra/ch1/01.jpg'), false);
+  assert.equal(scan.isJunkImage('https://s.test/ads/123.jpg'), true);
+});

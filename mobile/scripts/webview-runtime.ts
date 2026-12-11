@@ -6,8 +6,10 @@ import { insertImage, readImageInPage, restoreImages, scanDocument, swapImage } 
 interface Runtime {
   imgs: HTMLImageElement[];
   inserted: HTMLImageElement[];
-  scan: () => Promise<void>;
-  fetchImage: (i: number) => Promise<void>;
+  /** Current scan; others stop */
+  scanId: number;
+  scan: (id: number) => Promise<void>;
+  fetchImage: (i: number, req: number) => Promise<void>;
   replace: (mode: 'swap' | 'insert', index: number, url: string, total: number) => void;
   restore: () => void;
 }
@@ -34,15 +36,17 @@ if (!w.__panelingo) {
   const P: Runtime = {
     imgs: [],
     inserted: [],
-    async scan() {
+    scanId: 0,
+    async scan(id) {
+      P.scanId = id;
+      const cancelled = () => P.scanId !== id;
       try {
-        const r = await scanDocument(window, document, {
-          skip: P.inserted,
-          onProgress: (step) => send({ type: 'scan-progress', step }),
-        });
+        const r = await scanDocument(window, document, { skip: P.inserted, cancelled });
+        if (cancelled()) return;
         P.imgs = r.imgs;
         send({
           type: 'scan',
+          id,
           pageUrl: r.pageUrl,
           title: r.title,
           userAgent: navigator.userAgent,
@@ -50,16 +54,16 @@ if (!w.__panelingo) {
           images: r.images,
         });
       } catch (e) {
-        send({ type: 'error', message: String((e as Error)?.message ?? e) });
+        if (!cancelled()) send({ type: 'error', id, message: String((e as Error)?.message ?? e) });
       }
     },
-    async fetchImage(i) {
+    async fetchImage(i, req) {
       const img = P.imgs[i];
-      if (!img) return send({ type: 'fetched', i, error: 'gambar tidak ditemukan' });
+      if (!img) return send({ type: 'fetched', req, error: 'gambar tidak ditemukan' });
       try {
-        send({ type: 'fetched', i, dataUrl: await blobToDataUrl(await readImageInPage(img)) });
+        send({ type: 'fetched', req, dataUrl: await blobToDataUrl(await readImageInPage(img)) });
       } catch (e) {
-        send({ type: 'fetched', i, error: String((e as Error)?.message ?? e) });
+        send({ type: 'fetched', req, error: String((e as Error)?.message ?? e) });
       }
     },
     replace(mode, index, url, total) {
