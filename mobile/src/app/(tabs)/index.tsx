@@ -8,7 +8,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { BrowserHome } from '@/components/BrowserHome';
 import { Body, Button, ErrorText, BrandView, ProgressBar, Toggle, useColors } from '@/components/ui';
 import { WebViewCompat, type WebView, type WebViewMessageEvent, type WebViewNavigation } from '@/components/WebViewCompat';
-import { api, authHeaders, createJob, pageImageUrl, resultType, wakeServer } from '@/lib/api';
+import { api, ApiError, authHeaders, createJob, pageImageUrl, resultType, wakeServer } from '@/lib/api';
 import { isAutoSite, siteKey, toggleAutoSite } from '@/lib/autoSites';
 import { clockTime } from '@/lib/format';
 import { hostOf, useBrowserData } from '@/lib/browserData';
@@ -39,6 +39,7 @@ type Phase =
   | { kind: 'waking' }
   | { kind: 'found'; scan: Scan }
   | { kind: 'downloading'; done: number; total: number }
+  | { kind: 'fetching' }
   | { kind: 'uploading'; progress: number }
   | { kind: 'translating'; job: Job; replaced: number; overlaid: number }
   | { kind: 'done'; job: Job; showing: boolean; scanned: number };
@@ -338,6 +339,33 @@ function NativeBrowser() {
         await monitor(await api.job(settings, existing.id), scan.images.length, token);
         return;
       }
+      const options = {
+        source_lang: settings.sourceLang,
+        honorifics: settings.honorifics,
+        translate_sfx: settings.translateSfx,
+        font: settings.font || undefined,
+        model: settings.model || undefined,
+        name: scan.title.slice(0, 120) || undefined,
+        stitch: useStitch,
+      };
+      // Server downloads first: no upload on slow data
+      if (scan.images.every((img) => /^https?:\/\//i.test(img.src))) {
+        setPhase({ kind: 'fetching' });
+        try {
+          const job = await api.fromImages(settings, {
+            page_url: scan.pageUrl,
+            image_urls: scan.images.map((img) => img.src),
+            ...options,
+          });
+          if (token !== run.current) return;
+          await monitor(job, scan.images.length, token);
+          return;
+        } catch (e) {
+          if (token !== run.current) return;
+          // Site refused the server: upload instead
+          if (e instanceof ApiError && e.status === 401) throw e;
+        }
+      }
       const dir = new Directory(Paths.cache, 'browser', String(Date.now()));
       dir.create({ intermediates: true });
       try {
@@ -351,18 +379,7 @@ function NativeBrowser() {
         setPhase({ kind: 'uploading', progress: 0 });
         const job = await createJob(
           settings,
-          {
-            files,
-            source_lang: settings.sourceLang,
-            honorifics: settings.honorifics,
-            translate_sfx: settings.translateSfx,
-            font: settings.font || undefined,
-            model: settings.model || undefined,
-            name: scan.title.slice(0, 120) || undefined,
-            source: 'browser',
-            source_url: sourceUrl,
-            stitch: useStitch,
-          },
+          { files, ...options, source: 'browser', source_url: sourceUrl },
           (p) => {
             if (token === run.current) setPhase({ kind: 'uploading', progress: p });
           },
@@ -671,10 +688,18 @@ function StatusPanel({
         <ProgressBar value={phase.done / phase.total} />
       </>
     );
+  } else if (phase.kind === 'fetching') {
+    body = (
+      <View style={styles.row}>
+        <Body muted style={{ flex: 1 }}>Server mengambil gambar…</Body>
+        <Button title="Batal" kind="secondary" small onPress={onCancel} />
+      </View>
+    );
   } else if (phase.kind === 'uploading') {
+    const sent = phase.progress >= 1;
     body = (
       <>
-        <Body muted>Mengirim ke server… {Math.round(phase.progress * 100)}%</Body>
+        <Body muted>{sent ? 'Menunggu server…' : `Mengirim ke server… ${Math.round(phase.progress * 100)}%`}</Body>
         <ProgressBar value={phase.progress} />
       </>
     );

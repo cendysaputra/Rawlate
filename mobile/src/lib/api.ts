@@ -119,6 +119,21 @@ export const api = {
     c: Conn,
     body: { url: string; source_lang: string; honorifics: string; translate_sfx: boolean; font?: string; model?: string },
   ) => request<Job>(c, '/jobs/from-url', { method: 'POST', ...json(body) }, 30000),
+  /** Server downloads the listed images. */
+  fromImages: (
+    c: Conn,
+    body: {
+      page_url: string;
+      image_urls: string[];
+      source_lang: string;
+      honorifics: string;
+      translate_sfx: boolean;
+      font?: string;
+      model?: string;
+      name?: string;
+      stitch: boolean;
+    },
+  ) => request<Job>(c, '/jobs/from-images', { method: 'POST', ...json(body) }, 330000),
   deleteJob: (c: Conn, id: string) => request<void>(c, `/jobs/${id}`, { method: 'DELETE' }),
   pageText: (c: Conn, id: string, index: number) => request<PageText>(c, `/jobs/${id}/pages/${index}/text`),
   /** Text boxes, ready before the rendered page. */
@@ -184,7 +199,10 @@ export async function createJob(
     for (const [k, v] of Object.entries(authHeaders(conn))) xhr.setRequestHeader(k, v);
     xhr.setRequestHeader('Accept', 'application/json');
     xhr.upload.onprogress = (e) => {
-      if (e.lengthComputable && onProgress) onProgress(e.loaded / e.total);
+      if (!e.lengthComputable || !onProgress || !e.total) return;
+      // RN Android counts each byte twice
+      const loaded = Platform.OS === 'android' ? e.loaded / 2 : e.loaded;
+      onProgress(Math.min(1, loaded / e.total));
     };
     xhr.onload = () => {
       let body: unknown = null;
