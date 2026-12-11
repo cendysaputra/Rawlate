@@ -97,6 +97,15 @@ Cadangan untuk versi web tanpa ekstensi. Banyak situs memblokir IP datacenter at
 - `extract.py`: port dari `shared/scan.ts` (atribut lazy, `srcset` terbesar, `<noscript>`, URL gambar di `<script>`, buang logo/iklan, kelompok gambar sefolder terbesar, minimal 2). Diuji dengan fixture HTML yang sama dengan app/ekstensi.
 - `runner.py`: satu fetch per situs sekaligus; gambar yang gagal dilewati; hasil diserahkan ke pipeline biasa (sambung webtoon → antrean). Batas `FETCH_MAX_JOBS_PER_HOUR` (0 = fitur mati). Fetch yang terputus karena restart ditandai gagal.
 
+### Kuota LLM dan server
+
+- `DAILY_PAGE_LIMIT` (0 = tanpa batas): jumlah halaman per hari yang dikirim ke LLM. Kalau tercapai, halaman baru **ditahan** (job tetap "Diproses", tidak gagal) sampai hari kuota berganti pada `DAILY_RESET_HOUR_UTC` (bawaan 8 = tengah malam waktu Pasifik, saat kuota harian Gemini gratis direset). Respons job memuat `quota_wait_until`; app dan ekstensi menampilkan jam lanjutnya. Halaman dari cache, halaman tanpa teks, dan render ulang setelah edit tidak dihitung dan tidak ditahan.
+- Contoh: kuota Gemini Flash Lite gratis (cek angkanya di Google AI Studio) dikurangi cadangan untuk retry, mis. `DAILY_PAGE_LIMIT=400` kalau kuotanya 500 request/hari.
+- Halaman tanpa teks tidak dikirim ke LLM (dicek di `LLMTranslator.translate_page`).
+- 429 dari LLM: translator mencoba lagi beberapa kali dalam satu request (5–40 detik). Kalau masih 429, halaman **tertunda** (kembali ke antrean dengan pesan "Tertunda…") dan dicoba lagi otomatis setelah 1, 2, 4 … maks 60 menit; setelah 24 kali baru ditandai gagal.
+- `/health` (dengan kunci) melaporkan `quota` (terpakai/batas/jam reset) dan `storage` (sisa disk, `low` kalau < 500 MB atau < 10%, ukuran folder model, apakah model ada di volume). App (Pengaturan) dan ekstensi (tes koneksi) memberi peringatan kalau ruang hampir penuh.
+- **Lokasi model engine**: engine mengunduh model saat pertama dipakai ke `backend/engine/models` (di image: `/app/engine/models`), yaitu di luar volume. Setiap container baru (redeploy) mengunduh ulang, dan halaman pertama setelahnya lambat. `ENGINE_MODEL_DIR=/app/storage/models` menyimpannya di volume Railway. Ukuran sebenarnya terlihat di `/health` → `storage.models_mb` setelah satu chapter diterjemahkan; pindahkan ke volume kalau sisa volume 5 GB masih cukup setelah dikurangi ukuran itu.
+
 ### Ukuran dan penyimpanan
 
 - Hasil terjemahan disimpan sebagai WebP (`RESULT_FORMAT=webp`, `RESULT_QUALITY=90`), kira-kira sepertiga ukuran PNG. Pilihan lain: `jpeg`, atau `png` untuk hasil tanpa kompresi lossy.

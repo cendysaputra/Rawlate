@@ -180,9 +180,9 @@ Browser headless (Playwright) sengaja tidak dimasukkan: menambah ratusan MB imag
 - [x] `.env.example`: `FETCH_TIMEOUT_SECONDS`, `FETCH_MAX_HTML_MB`, `FETCH_CONCURRENCY`, `FETCH_USER_AGENT`, `FETCH_MAX_JOBS_PER_HOUR`.
 
 ### Fase 6 — Hemat kuota dan server
-- [ ] `DAILY_PAGE_LIMIT`, halaman tertunda, retry otomatis.
-- [ ] Lewati LLM untuk halaman tanpa teks.
-- [ ] Ukur lokasi model engine (volume vs unduh ulang); sisa ruang di `/health`.
+- [x] `DAILY_PAGE_LIMIT`, halaman tertunda, retry otomatis.
+- [x] Lewati LLM untuk halaman tanpa teks (sudah begitu sejak v1; kini juga tidak dihitung kuota).
+- [x] Ukur lokasi model engine (volume vs unduh ulang); sisa ruang di `/health`. Model ada di luar volume (unduh ulang tiap container baru); `ENGINE_MODEL_DIR` bisa memindahkannya. Ukuran MB dibaca dari `/health` di Railway.
 
 ## 11. Di luar cakupan
 
