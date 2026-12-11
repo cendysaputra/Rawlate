@@ -149,6 +149,16 @@ Pasang di Chrome/Edge (pribadi, tanpa Web Store):
 3. Halaman Pengaturan terbuka otomatis: isi alamat server (mis. URL Railway) dan API key, tekan **Simpan**. Chrome meminta izin ke alamat server; izinkan. Pesan "Terhubung · provider model" berarti siap.
 4. Setelah `npm run build` ulang, tekan tombol muat ulang ekstensi di `chrome://extensions`.
 
+Pasang di Firefox (desktop dan Android), pribadi lewat AMO *unlisted* (tidak tampil di toko):
+1. Buat kunci API di addons.mozilla.org → Developer Hub → *Manage API Keys* (sekali).
+2. `cd extension && npm run build:firefox`, lalu
+   `WEB_EXT_API_KEY=... WEB_EXT_API_SECRET=... npm run sign:firefox` (jangan simpan kunci ini di repo). Hasilnya `.xpi` di `dist/signed/`.
+3. Desktop: `about:addons` → ikon roda → *Install Add-on From File…* → pilih `.xpi`.
+4. Android (Firefox 128+): *Settings → About Firefox*, ketuk logo 5 kali untuk menyalakan menu debug, lalu *Settings → Install add-on from file* dan pilih `.xpi` yang sudah disalin ke HP.
+5. Uji cepat tanpa tanda tangan (desktop, hilang saat browser ditutup): `about:debugging` → *This Firefox* → *Load Temporary Add-on* → `dist/firefox/manifest.json`.
+
+Di Firefox, hasil dipasang sebagai `data:` URL (halaman Firefox tidak bisa memuat `blob:` buatan content script).
+
 Pakai:
 - Buka chapter, klik ikon Panelingo → **Terjemahkan halaman ini**. Tombol melayang di kanan bawah menampilkan progres, **Lihat asli**/**Tampilkan terjemahan**, dan **Chapter berikutnya** kalau link-nya ditemukan.
 - **Terjemah otomatis di situs ini** (popup) meminta izin untuk situs itu saja, lalu setiap halaman chapter di situs itu langsung diterjemahkan.

@@ -163,9 +163,9 @@ Browser headless (Playwright) sengaja tidak dimasukkan: menambah ratusan MB imag
 - [x] Pesan "server sedang bangun" saat backend Railway baru bangun dari sleep.
 
 ### Fase 3 — Firefox dan kenyamanan
-- [ ] Build Firefox (desktop + Android), tanda tangan AMO unlisted.
-- [ ] Chapter berikutnya, terjemah chapter berikutnya di latar (maks 1, hanya kalau sedang dibaca).
-- [ ] Kelompokkan chapter per judul di Pustaka.
+- [x] Build Firefox (desktop + Android) dan skrip tanda tangan AMO unlisted (`npm run sign:firefox`). Tanda tangan butuh kunci AMO milik Cendi; belum diuji di Firefox sungguhan.
+- [x] Chapter berikutnya, terjemah chapter berikutnya di latar (maks 1, hanya kalau sedang dibaca). Di ekstensi; opsi mati secara bawaan.
+- [x] Kelompokkan chapter per judul di Pustaka (judul seri, lalu situs).
 
 ### Fase 4 — App Android di HP sungguhan
 - [ ] Profil `preview` di `eas.json`, build APK, pasang di HP.
