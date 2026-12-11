@@ -20,12 +20,16 @@
   <img src="https://img.shields.io/badge/use-personal%20only-c6ff3d?style=flat-square" alt="Personal use only">
 </p>
 
+<br>
+
 <p align="center">
   <img src="docs/img/screens.png" width="820" alt="Panelingo app: browser home, library, reader, and upload screens">
 </p>
 
 > [!WARNING]
 > **Personal use only. Do not republish anything Panelingo translates.** See the [disclaimer](#disclaimer).
+
+<br>
 
 ## What it does
 
@@ -41,6 +45,8 @@ Panelingo is a self-hosted comic translator. You open a chapter in its built-in 
 
 ![Original page, the engine's default render, and the Panelingo typesetter](docs/img/layout.png)
 <sub>Left to right: original page, the engine's default render, Panelingo's typesetter (self-made test page).</sub>
+
+<br>
 
 ## How it works
 
@@ -62,6 +68,8 @@ Panelingo is a self-hosted comic translator. You open a chapter in its built-in 
 | `mobile/` | Android app built with Expo SDK 58 and TypeScript. |
 | `extension/` | Manifest V3 browser extension for Chrome/Edge and Firefox. The API key stays in its background worker. |
 | `shared/` | Page scanner shared by the app and the extension. |
+
+<br>
 
 ## Quick start
 
@@ -104,6 +112,8 @@ cd mobile && npm install && npx expo run:android
 
 The app's interface is in Indonesian, since that is the language it translates into.
 
+<br>
+
 ## Security
 
 - **Authentication.** Every endpoint except `/health` needs the `X-API-Key` header. The key is checked in constant time before the request body is read. If `API_KEY` is unset or still the example value, every request is rejected. Too many wrong keys block the client for a few minutes (`AUTH_MAX_FAILURES`). API docs are off unless `ENABLE_DOCS=true`.
@@ -116,6 +126,8 @@ The app's interface is in Indonesian, since that is the language it translates i
 
 Found a vulnerability? Please report it privately, as described in [`SECURITY.md`](SECURITY.md).
 
+<br>
+
 ## Docs
 
 | Document | Contents |
@@ -123,6 +135,8 @@ Found a vulnerability? Please report it privately, as described in [`SECURITY.md
 | [`docs/DOCS.md`](docs/DOCS.md) | Setup, LLM providers, API reference, security, app, roadmap |
 | [`PLAN.md`](PLAN.md) | Plan v2: translate straight from the browser |
 | [`docs/PLAN-v1.md`](docs/PLAN-v1.md) | Plan v1 (done) |
+
+<br>
 
 ## Status
 
@@ -133,6 +147,8 @@ Plan v1 and the code of plan v2 are implemented. Not yet fully tested:
 - the typesetter on a wide range of real pages.
 
 Issues and pull requests are welcome.
+
+<br>
 
 ## Disclaimer
 
@@ -147,6 +163,8 @@ Panelingo is a personal reading tool. It does not host, store, or distribute any
 The copyright of every comic belongs to its authors and publishers. Follow each site's terms of service, and support creators by reading and buying through official platforms.
 
 You are solely responsible for how you use Panelingo and anything it produces. The authors and contributors of this project accept no liability for misuse.
+
+<br>
 
 ## License
 
