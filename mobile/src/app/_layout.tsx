@@ -5,6 +5,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { ShareHandler } from '@/components/ShareHandler';
 import { useColors } from '@/components/ui';
+import { cleanTempFiles } from '@/lib/cleanup';
 import { SettingsProvider } from '@/lib/settings';
 
 function RootStack() {
@@ -30,6 +31,9 @@ function RootStack() {
     </>
   );
 }
+
+// Startup cleanup
+cleanTempFiles();
 
 export default function RootLayout() {
   return (

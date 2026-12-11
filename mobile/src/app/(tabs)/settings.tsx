@@ -4,6 +4,7 @@ import { router, useFocusEffect } from 'expo-router';
 
 import { Body, Button, Card, Chips, ErrorText, Field, Label, Screen, Toggle, useColors } from '@/components/ui';
 import { api, LANG_LABELS } from '@/lib/api';
+import { clearImageCache } from '@/lib/cleanup';
 import { normalizeServerUrl, useSettings } from '@/lib/settings';
 import type { Health, Honorifics, ReaderMode, SourceLang, TitleInfo } from '@/lib/types';
 
@@ -18,6 +19,7 @@ export default function SettingsScreen() {
   const [testing, setTesting] = useState(false);
   const [titles, setTitles] = useState<TitleInfo[]>([]);
   const [newTitle, setNewTitle] = useState('');
+  const [cacheNote, setCacheNote] = useState<string | null>(null);
 
   useEffect(() => {
     setServerUrl(settings.serverUrl);
@@ -167,6 +169,21 @@ export default function SettingsScreen() {
             </View>
             <Button title="Tambah" kind="secondary" onPress={addTitle} disabled={!newTitle.trim()} />
           </View>
+        </Card>
+
+        <Card>
+          <Label>Penyimpanan</Label>
+          <Body muted>Hapus gambar yang tersimpan sementara di perangkat. Chapter offline tidak ikut terhapus.</Body>
+          <Button
+            title="Hapus cache gambar"
+            kind="secondary"
+            onPress={() => {
+              clearImageCache()
+                .then(() => setCacheNote('Cache dihapus.'))
+                .catch((e: Error) => setCacheNote(e.message));
+            }}
+          />
+          {cacheNote ? <Body muted>{cacheNote}</Body> : null}
         </Card>
 
         <Body muted style={{ fontSize: 12 }}>

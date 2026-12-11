@@ -1,7 +1,7 @@
 import { Platform } from 'react-native';
 import { Directory, File, Paths } from 'expo-file-system';
 
-import { authHeaders, pageImageUrl } from './api';
+import { authHeaders, pageImageUrl, resultType } from './api';
 import type { Settings } from './settings';
 import type { Job } from './types';
 
@@ -73,7 +73,7 @@ export async function saveOffline(
   const files: Record<number, string> = {};
   let done = 0;
   for (const page of pages) {
-    const name = `${pad(page.index)}.png`;
+    const name = `${pad(page.index)}.${resultType(page.version).ext}`;
     await File.downloadFileAsync(pageImageUrl(conn, job.id, page.index, page.version), new File(dir, name), {
       headers: authHeaders(conn),
       idempotent: true,

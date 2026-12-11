@@ -132,7 +132,7 @@ export const BOOTSTRAP = `
         var c = document.createElement('canvas');
         c.width = img.naturalWidth; c.height = img.naturalHeight;
         c.getContext('2d').drawImage(img, 0, 0);
-        send({ type: 'fetched', i: i, dataUrl: c.toDataURL('image/png') });
+        send({ type: 'fetched', i: i, dataUrl: c.toDataURL('image/jpeg', 0.92) });
       } catch (e2) {
         send({ type: 'fetched', i: i, error: String(e && e.message || e) });
       }

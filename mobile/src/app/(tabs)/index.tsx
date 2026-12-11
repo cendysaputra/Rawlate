@@ -8,7 +8,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { BrowserHome } from '@/components/BrowserHome';
 import { Body, Button, ErrorText, BrandView, ProgressBar, Toggle, useColors } from '@/components/ui';
 import { WebViewCompat, type WebView, type WebViewMessageEvent, type WebViewNavigation } from '@/components/WebViewCompat';
-import { api, authHeaders, createJob, pageImageUrl } from '@/lib/api';
+import { api, authHeaders, createJob, pageImageUrl, resultType } from '@/lib/api';
 import { hostOf, useBrowserData } from '@/lib/browserData';
 import {
   extFromMime,
@@ -163,16 +163,17 @@ function NativeBrowser() {
   // ---------- replace images ----------
 
   const injectResult = async (job: Job, pageIndex: number, version: string | null, mode: 'swap' | 'insert', k: number, total: number) => {
+    const { ext, mime } = resultType(version);
     const dir = new Directory(Paths.cache, 'browser-result');
     if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
     const file = await File.downloadFileAsync(
       pageImageUrl(settings, job.id, pageIndex, version),
-      new File(dir, `${job.id}-${pageIndex}.png`),
+      new File(dir, `${job.id}-${pageIndex}.${ext}`),
       { headers: authHeaders(settings), idempotent: true },
     );
     const b64 = await file.base64();
     file.delete();
-    inject(runReplace(mode, k, `data:image/png;base64,${b64}`, total));
+    inject(runReplace(mode, k, `data:${mime};base64,${b64}`, total));
   };
 
   /** Watch job, swap images. */

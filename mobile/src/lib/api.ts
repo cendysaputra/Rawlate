@@ -29,6 +29,14 @@ export function pageImageUrl(conn: Conn, jobId: string, index: number, version?:
   return url(conn, `/jobs/${jobId}/pages/${index}${v}`);
 }
 
+const RESULT_MIME: Record<string, string> = { webp: 'image/webp', jpg: 'image/jpeg', png: 'image/png' };
+
+/** Result file type. */
+export function resultType(version?: string | null): { ext: string; mime: string } {
+  const ext = version?.split('.').pop()?.toLowerCase() ?? '';
+  return ext in RESULT_MIME ? { ext, mime: RESULT_MIME[ext] } : { ext: 'png', mime: 'image/png' };
+}
+
 export function originalImageUrl(conn: Conn, jobId: string, index: number): string {
   return url(conn, `/jobs/${jobId}/pages/${index}/original`);
 }
