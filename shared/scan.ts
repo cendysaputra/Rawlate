@@ -390,9 +390,46 @@ export interface ScanOptions {
 }
 
 /** A chapter page on screen: an image, or a canvas the site's viewer draws into. */
-export type PageImage = HTMLImageElement | HTMLCanvasElement;
+export type PageImage = HTMLImageElement | HTMLCanvasElement | HTMLElement;
 
 export const isCanvas = (el: Element): el is HTMLCanvasElement => el.tagName === 'CANVAS';
+export const isImg = (el: Element): el is HTMLImageElement => el.tagName === 'IMG';
+
+const BG_SRC = 'panelingoBg';
+const BG_W = 'panelingoBgW';
+const BG_H = 'panelingoBgH';
+
+/** First url() of an element's background image. */
+export function backgroundUrl(el: Element, win: Window): string | null {
+  const bg = win.getComputedStyle(el).backgroundImage;
+  if (!bg || bg === 'none') return null;
+  const m = bg.match(/url\(\s*(['"]?)(.*?)\1\s*\)/);
+  if (!m || !m[2] || /^data:image\/(svg|gif)/i.test(m[2])) return null;
+  return m[2];
+}
+
+function naturalSize(url: string, ms: number): Promise<[number, number]> {
+  return new Promise((resolve) => {
+    const im = new Image();
+    const timer = setTimeout(() => resolve([0, 0]), ms);
+    im.onload = () => {
+      clearTimeout(timer);
+      resolve([im.naturalWidth, im.naturalHeight]);
+    };
+    im.onerror = () => {
+      clearTimeout(timer);
+      resolve([0, 0]);
+    };
+    im.src = url;
+  });
+}
+
+/** What the app sees for a page element. */
+export function pageSource(el: PageImage, i: number): { src: string; w: number; h: number } {
+  if (isCanvas(el)) return { src: `canvas:${i}`, w: el.width, h: el.height };
+  if (isImg(el)) return { src: el.currentSrc || el.src, w: el.naturalWidth, h: el.naturalHeight };
+  return { src: el.dataset[BG_SRC] ?? '', w: Number(el.dataset[BG_W]) || 0, h: Number(el.dataset[BG_H]) || 0 };
+}
 
 export interface ScanResult {
   imgs: PageImage[];
@@ -455,41 +492,59 @@ export async function scanDocument(win: Window, doc: Document, opts: ScanOptions
       hint: `${img.id} ${typeof img.className === 'string' ? img.className : ''} ${img.alt}`.slice(0, 200),
     };
   });
-  const picked = pickChapterImages(candidates);
-  let imgs: PageImage[] = picked.map((k) => all[k]);
-  // Viewers that draw pages into canvases (scrambled images)
+  const groups: PageImage[][] = [pickChapterImages(candidates).map((k) => all[k])];
+  const box = (el: Element, src: string, w: number, h: number, hint: string): Candidate => {
+    const style = win.getComputedStyle(el);
+    const rect = el.getBoundingClientRect();
+    return {
+      src,
+      w,
+      h,
+      width: rect.width,
+      top: rect.top + win.scrollY,
+      left: rect.left,
+      hidden: style.display === 'none' || style.visibility === 'hidden' || rect.width === 0,
+      hint: `${el.id} ${typeof el.className === 'string' ? el.className : ''} ${hint}`.slice(0, 200),
+    };
+  };
+  // Viewers that draw pages into canvases
   const canvases = Array.from(doc.querySelectorAll('canvas'));
   if (canvases.length) {
-    const rendered = (el: Element): number => {
-      const r = el.getBoundingClientRect();
-      return r.width * r.height;
-    };
-    const canvasCandidates: Candidate[] = canvases.map((c, k) => {
-      const style = win.getComputedStyle(c);
-      const rect = c.getBoundingClientRect();
-      return {
-        src: `canvas:${k}`,
-        w: c.width,
-        h: c.height,
-        width: rect.width,
-        top: rect.top + win.scrollY,
-        left: rect.left + win.scrollX,
-        hidden: style.display === 'none' || style.visibility === 'hidden' || rect.width === 0,
-        hint: `${c.id} ${typeof c.className === 'string' ? c.className : ''}`.slice(0, 200),
-      };
-    });
-    const pickedCanvases = pickChapterImages(canvasCandidates).map((k) => canvases[k]);
-    const area = (els: Element[]): number => els.reduce((sum, el) => sum + rendered(el), 0);
-    if (pickedCanvases.length && area(pickedCanvases) > area(imgs)) imgs = pickedCanvases;
+    const picked = pickChapterImages(canvases.map((c, k) => box(c, `canvas:${k}`, c.width, c.height, '')));
+    groups.push(picked.map((k) => canvases[k]));
   }
+  // Viewers that show pages as CSS backgrounds (e.g. descrambled blob: images)
+  const backed = Array.from(doc.body.querySelectorAll<HTMLElement>('*')).filter((el) => {
+    if (el.tagName === 'IMG' || el.tagName === 'CANVAS' || el.dataset.panelingoOverlay !== undefined) return false;
+    const r = el.getBoundingClientRect();
+    return r.width >= MIN_W / 2 && r.height >= MIN_H / 2 && backgroundUrl(el, win) !== null;
+  });
+  if (backed.length) {
+    const sizes = await Promise.all(backed.map((el) => naturalSize(backgroundUrl(el, win) as string, 8000)));
+    const picked = pickChapterImages(
+      backed.map((el, k) => box(el, backgroundUrl(el, win) as string, sizes[k][0], sizes[k][1], '')),
+    );
+    groups.push(
+      picked.map((k) => {
+        const el = backed[k];
+        el.dataset[BG_SRC] = backgroundUrl(el, win) as string;
+        el.dataset[BG_W] = String(sizes[k][0]);
+        el.dataset[BG_H] = String(sizes[k][1]);
+        return el;
+      }),
+    );
+  }
+  // The kind that covers the most screen
+  const area = (els: Element[]): number =>
+    els.reduce((sum, el) => {
+      const r = el.getBoundingClientRect();
+      return sum + r.width * r.height;
+    }, 0);
+  const imgs = groups.reduce((best, g) => (area(g) > area(best) ? g : best));
   if (!opts.noScroll) win.scrollTo(0, startY);
   return {
     imgs,
-    images: imgs.map((el, i) =>
-      isCanvas(el)
-        ? { i, src: `canvas:${i}`, w: el.width, h: el.height }
-        : { i, src: el.currentSrc || el.src, w: el.naturalWidth, h: el.naturalHeight },
-    ),
+    images: imgs.map((el, i) => ({ i, ...pageSource(el, i) })),
     pageUrl: win.location.href,
     title: doc.title,
     nextUrl: findNextChapter(doc, win.location.href),
@@ -543,6 +598,11 @@ export function swapImage(img: PageImage, url: string): void {
     drawUrl(img, url);
     return;
   }
+  if (!isImg(img)) {
+    if (img.dataset[ORIGINAL] === undefined) img.dataset[ORIGINAL] = img.style.backgroundImage || '-';
+    img.style.backgroundImage = `url("${url}")`;
+    return;
+  }
   if (!img.dataset[ORIGINAL]) img.dataset[ORIGINAL] = img.currentSrc || img.src;
   img.removeAttribute('srcset');
   img.removeAttribute('loading');
@@ -576,7 +636,7 @@ export function insertImage(imgs: PageImage[], inserted: HTMLImageElement[], ind
   const el = doc.createElement('img');
   el.dataset.panelingoIndex = String(index);
   el.src = url;
-  el.style.cssText = `display:block;width:100%;max-width:${(isCanvas(first) ? first.width : first.naturalWidth) || 900}px;height:auto;margin:0 auto;`;
+  el.style.cssText = `display:block;width:100%;max-width:${pageSource(first, 0).w || 900}px;height:auto;margin:0 auto;`;
   const anchor = inserted.length ? inserted[inserted.length - 1].nextSibling : first;
   first.parentNode.insertBefore(el, anchor);
   inserted.push(el);
@@ -597,6 +657,18 @@ export function restoreImages(imgs: PageImage[], inserted: HTMLImageElement[], o
         ctx?.clearRect(0, 0, img.width, img.height);
         ctx?.drawImage(copy, 0, 0);
         canvasOriginals.delete(img);
+      }
+      if (img.dataset[HIDDEN]) {
+        img.style.display = '';
+        delete img.dataset[HIDDEN];
+      }
+      return;
+    }
+    if (!isImg(img)) {
+      const orig = img.dataset[ORIGINAL];
+      if (orig !== undefined) {
+        img.style.backgroundImage = orig === '-' ? '' : orig;
+        delete img.dataset[ORIGINAL];
       }
       if (img.dataset[HIDDEN]) {
         img.style.display = '';
@@ -657,6 +729,11 @@ export async function readCanvas(canvas: HTMLCanvasElement): Promise<Blob> {
 /** Read bytes from page. */
 export async function readImageInPage(img: PageImage): Promise<Blob> {
   if (isCanvas(img)) return readCanvas(img);
+  if (!isImg(img)) {
+    const res = await fetch(img.dataset[BG_SRC] ?? '', { credentials: 'include' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.blob();
+  }
   const src = img.dataset[ORIGINAL] || img.currentSrc || img.src;
   try {
     const res = await fetch(src, { credentials: 'include' });
