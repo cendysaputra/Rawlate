@@ -29,6 +29,16 @@ def open_image(data: bytes) -> Image.Image:
     return Image.open(io.BytesIO(data), formats=IMAGE_FORMATS)
 
 
+def match_size(png: bytes, size: tuple[int, int]) -> bytes:
+    """Keep original resolution."""
+    with open_image(png) as img:
+        if img.size == size:
+            return png
+        buf = io.BytesIO()
+        img.convert("RGB").resize(size, Image.LANCZOS).save(buf, format="PNG")
+    return buf.getvalue()
+
+
 def encode_result(png: bytes, fmt: str, quality: int) -> tuple[bytes, str]:
     """Compress result image."""
     if fmt == "png":

@@ -24,7 +24,7 @@ from app.services.jobs import (
     refresh_job_status,
     translation_options,
 )
-from app.services.storage import Storage, encode_result, open_image
+from app.services.storage import Storage, encode_result, match_size, open_image
 
 PURGE_INTERVAL = 3600.0
 
@@ -204,7 +204,10 @@ class Worker:
                     image, options, font=opts.font, model=opts.model, fixed_translations=fixed
                 )
                 regions = out.regions
-                data, ext = encode_result(out.png, self.settings.result_format, self.settings.result_quality)
+                png = match_size(out.png, image.size)
+                if png is not out.png:
+                    logger.warning("Result of %s page %d resized back to %dx%d", job_id, index, *image.size)
+                data, ext = encode_result(png, self.settings.result_format, self.settings.result_quality)
                 if rerender:
                     with Session(self.db) as s:
                         p = s.exec(select(Page).where(Page.job_id == job_id, Page.index == index)).first()

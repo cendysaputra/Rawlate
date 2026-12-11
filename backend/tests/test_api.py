@@ -514,3 +514,27 @@ def test_webtoon_restitch_keeps_jpeg(env: tuple[TestClient, FakeProcessor]) -> N
 
     job = upload(client, [(f"{i:02d}.jpg", jpg()) for i in range(5)], stitch="true")
     assert job["pages"][0]["name"] == "strip-001.jpg"
+
+
+def test_result_keeps_original_resolution(env: tuple[TestClient, FakeProcessor]) -> None:
+    client, proc = env
+    buf = io.BytesIO()
+    Image.effect_noise((640, 900), 30).convert("RGB").save(buf, format="PNG")
+    job = upload(client, [("1.png", buf.getvalue())])
+    original = proc.process
+
+    async def shrink(image: Image.Image, *args: object, **kwargs: object) -> ProcessedPage:
+        out = await original(image, *args, **kwargs)  # type: ignore[arg-type]
+        small = io.BytesIO()
+        Image.open(io.BytesIO(out.png)).resize((320, 450)).save(small, format="PNG")
+        return ProcessedPage(png=small.getvalue(), regions=out.regions)
+
+    proc.process = shrink  # type: ignore[method-assign]
+    drain(client)
+    result = client.get(f"/jobs/{job['id']}/pages/1", headers=KEY)
+    assert Image.open(io.BytesIO(result.content)).size == (640, 900)
+    proc.process = original  # type: ignore[method-assign]
+    edit = client.put(f"/jobs/{job['id']}/pages/1/text", headers=KEY, json={"regions": [{"id": 0, "translation": "Hai"}]})
+    assert edit.status_code == 202
+    drain(client)
+    assert Image.open(io.BytesIO(client.get(f"/jobs/{job['id']}/pages/1", headers=KEY).content)).size == (640, 900)

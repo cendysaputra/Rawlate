@@ -87,7 +87,8 @@ Semua endpoint kecuali `/health` wajib header `X-API-Key`.
 
 ### Ukuran dan penyimpanan
 
-- Hasil terjemahan disimpan sebagai WebP (`RESULT_FORMAT=webp`, `RESULT_QUALITY=85`), kira-kira seperempat ukuran PNG. Pilihan lain: `jpeg` atau `png`. Strip yang lebih tinggi dari 16.383 px otomatis memakai JPEG.
+- Hasil terjemahan disimpan sebagai WebP (`RESULT_FORMAT=webp`, `RESULT_QUALITY=90`), kira-kira sepertiga ukuran PNG. Pilihan lain: `jpeg`, atau `png` untuk hasil tanpa kompresi lossy.
+- Resolusi hasil selalu sama dengan gambar asli (lebar × tinggi piksel); kompresi hanya mengubah ukuran berkas. Strip yang lebih tinggi dari 16.383 px otomatis memakai JPEG.
 - Potongan webtoon yang disambung ulang disimpan sebagai JPEG kalau sumbernya JPEG/WebP.
 - Menghapus chapter juga menghapus berkas cache yang tidak dipakai chapter lain.
 - `JOB_RETENTION_DAYS=30` menghapus otomatis chapter yang sudah selesai dan tidak berubah selama 30 hari. Bawaan `0` (tidak pernah dihapus).

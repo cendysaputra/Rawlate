@@ -166,3 +166,20 @@ def test_encode_result_tall_strip_falls_back_to_jpeg() -> None:
     Image.effect_noise((64, 17000), 60).convert("RGB").save(buf, format="PNG")
     data, ext = encode_result(buf.getvalue(), "webp", 85)
     assert ext == ".jpg" and Image.open(io.BytesIO(data)).size == (64, 17000)
+
+
+def test_match_size_restores_resolution() -> None:
+    from app.services.storage import match_size
+
+    png = png_bytes("white", (40, 60))
+    assert match_size(png, (40, 60)) is png
+    assert Image.open(io.BytesIO(match_size(png, (80, 120)))).size == (80, 120)
+
+
+@pytest.mark.parametrize("fmt", ["webp", "jpeg", "png"])
+def test_encode_result_keeps_resolution(fmt: str) -> None:
+    from app.services.storage import encode_result
+
+    for size in ((301, 457), (1400, 2000)):
+        data, _ = encode_result(noisy_png(size), fmt, 90)
+        assert Image.open(io.BytesIO(data)).size == size

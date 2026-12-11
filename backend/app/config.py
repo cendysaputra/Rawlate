@@ -64,7 +64,7 @@ class Settings(BaseSettings):
     storage_dir: Path = BACKEND_DIR / "storage"
     database_url: str = Field(default="", description="Empty: <storage_dir>/panelingo.db")
     result_format: Literal["webp", "jpeg", "png"] = Field(default="webp", description="Result image format")
-    result_quality: int = Field(default=85, ge=40, le=100, description="WebP/JPEG quality")
+    result_quality: int = Field(default=90, ge=40, le=100, description="WebP/JPEG quality")
     job_retention_days: int = Field(default=0, ge=0, description="Delete finished jobs after N days; 0 keeps them")
 
     # Server
