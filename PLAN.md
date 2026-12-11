@@ -168,10 +168,10 @@ Browser headless (Playwright) sengaja tidak dimasukkan: menambah ratusan MB imag
 - [x] Kelompokkan chapter per judul di Pustaka (judul seri, lalu situs).
 
 ### Fase 4 — App Android di HP sungguhan
-- [ ] Profil `preview` di `eas.json`, build APK, pasang di HP.
+- [ ] Profil `preview` di `eas.json` (sudah), build APK, pasang di HP (butuh akun Expo dan HP Cendi; langkah di DOCS bagian 5).
 - [ ] Uji browser bawaan di 3–5 situs yang Cendi pakai; catat hasil per situs di `docs/DOCS.md`.
-- [ ] Perbaiki pemindaian/unduhan yang gagal (modul pindai bersama dari Fase 1); pesan "server sedang bangun".
-- [ ] Terjemah otomatis per domain.
+- [x] Perbaiki pemindaian/unduhan yang gagal (modul pindai bersama dari Fase 1); pesan "server sedang bangun". Perbaikan per situs menyusul hasil uji di HP.
+- [x] Terjemah otomatis per domain, tombol Chapter berikutnya.
 
 ### Fase 5 — Tempel link di lang.cendys.com (cadangan)
 - [ ] `app/services/fetcher/` + SSRF guard + tes.

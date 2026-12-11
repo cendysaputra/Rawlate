@@ -131,6 +131,19 @@ Cara kerja browser:
 
 Gambar atau CBZ yang di-share dari app lain masuk ke layar Unggah; link dibuka di Browser.
 
+Terjemah otomatis berlaku per situs: tekan pil **ID** di bilah bawah browser untuk menyalakan/mematikan situs yang sedang dibuka. Sakelar di beranda browser mematikan semuanya sekaligus. Setelah chapter selesai, tombol **Berikutnya →** muncul kalau link chapter berikutnya ditemukan. Kalau server baru bangun dari sleep, panel menampilkan "Server sedang bangun…" dan menunggu sampai 90 detik.
+
+Build APK pribadi (browser bawaan butuh build native, tidak jalan di Expo Go):
+
+```bash
+cd mobile
+npx eas-cli@latest login                                 # sekali, akun Expo milik sendiri
+npx eas-cli@latest build -p android --profile preview    # APK, unduh dari link yang diberikan
+# atau lokal (butuh Android SDK + JDK 17): npx expo run:android --variant release
+```
+
+Pasang APK di HP (izinkan "instal dari sumber tidak dikenal"), buka Pengaturan, isi alamat server dan API key.
+
 Logika pindai dipakai bersama app dan ekstensi: `shared/scan.ts`. Setelah mengubahnya, jalankan `npm run build:scan` di `mobile/` (membuat ulang `src/lib/scanRuntime.generated.ts`); `npm test` gagal kalau file itu basi. Fixture pola situs ada di `shared/fixtures/`.
 
 ## 5a. Ekstensi browser (`extension/`)
