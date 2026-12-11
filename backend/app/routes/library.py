@@ -9,6 +9,7 @@ from app.models import Job, Title
 from app.pipeline.processor import available_fonts
 from app.routes.deps import get_db
 from app.services.jobs import job_to_dict
+from app.services.urls import normalize_source_url
 
 router = APIRouter(tags=["library"])
 
@@ -27,7 +28,7 @@ def library(
     if status:
         query = query.where(Job.status == status)
     if source_url:
-        query = query.where(Job.source_url == source_url)
+        query = query.where(Job.source_url == normalize_source_url(source_url))
     if title:
         query = query.join(Title, col(Title.id) == col(Job.title_id)).where(Title.name == title)
     jobs = list(session.exec(query.offset(offset).limit(limit)))

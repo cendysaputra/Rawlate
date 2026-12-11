@@ -28,6 +28,7 @@ from app.services.jobs import (
     refresh_job_status,
 )
 from app.services.storage import Storage, UploadError, collect_pages
+from app.services.urls import normalize_source_url
 from app.services.webtoon import stitch_webtoon
 from app.services.worker import Worker
 
@@ -90,6 +91,8 @@ async def create(
     source_url = (source_url or "").strip() or None
     if source_url and (len(source_url) > MAX_URL_LEN or not re.match(r"https?://", source_url, re.IGNORECASE)):
         raise HTTPException(422, "source_url must be an http(s) URL")
+    if source_url:
+        source_url = normalize_source_url(source_url)
     for label, value in (("name", name), ("title", title)):
         if value and len(value) > MAX_NAME_LEN:
             raise HTTPException(422, f"{label} is too long (max {MAX_NAME_LEN} characters)")

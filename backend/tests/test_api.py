@@ -293,6 +293,14 @@ def test_glossary_term_with_slash_can_be_deleted(env: tuple[TestClient, FakeProc
     assert client.put(f"/titles/{tid}/glossary", headers=KEY, json={"source": " ", "target": "x"}).status_code == 422
 
 
+def test_library_matches_normalized_url(env: tuple[TestClient, FakeProcessor]) -> None:
+    client, _ = env
+    job = upload(client, [("1.png", png_bytes())], source="browser", source_url="https://Contoh.test/ch1/?utm_source=x#p2")
+    assert job["source_url"] == "https://contoh.test/ch1"
+    items = client.get("/library", headers=KEY, params={"source_url": "https://contoh.test/ch1/"}).json()["items"]
+    assert [j["id"] for j in items] == [job["id"]]
+
+
 def test_source_url_must_be_http(env: tuple[TestClient, FakeProcessor]) -> None:
     client, _ = env
     r = client.post(

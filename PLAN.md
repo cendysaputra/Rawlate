@@ -149,9 +149,9 @@ Browser headless (Playwright) sengaja tidak dimasukkan: menambah ratusan MB imag
 ## 10. Fase pengerjaan
 
 ### Fase 1 — Modul pindai bersama
-- [ ] Pindahkan logika pindai/saring ke `shared/scan.ts`, `browserScript.ts` dibangun dari modul itu (app tetap jalan seperti sebelumnya).
-- [ ] Fixture HTML per situs + tes (`npm test`).
-- [ ] Normalisasi URL untuk pemakaian ulang hasil.
+- [x] Pindahkan logika pindai/saring ke `shared/scan.ts`, `browserScript.ts` dibangun dari modul itu (app tetap jalan seperti sebelumnya).
+- [x] Fixture per pola situs + tes (`npm test`). Fixture JSON di `shared/fixtures/`; fixture situs asli menunggu daftar situs dari Cendi (bagian 12).
+- [x] Normalisasi URL untuk pemakaian ulang hasil.
 
 ### Fase 2 — Ekstensi Chrome (desktop)
 - [ ] `extension/` Manifest V3: content script, background, popup, options.
