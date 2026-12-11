@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import socket
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -29,6 +30,16 @@ def test_html_fixture_matches_ts(name: str) -> None:
     html = (FIXTURES / f"{name}.html").read_text(encoding="utf-8")
     spec = json.loads((FIXTURES / f"{name}.json").read_text(encoding="utf-8"))
     assert pick_static_images(extract_image_urls(html, spec["pageUrl"])) == spec["expect"]
+
+
+def test_unclosed_scripts_stay_linear() -> None:
+    # Was quadratic: 8000 unclosed tags took ~13 s
+    html = "<script>var a=1;" * 8000 + '<script>x="https://c.test/p/01.jpg"</script>'
+    start = time.perf_counter()
+    assert extract_image_urls(html, "https://s.test/") == ["https://c.test/p/01.jpg"]
+    assert time.perf_counter() - start < 1.0
+    closed = '<SCRIPT>a="https:\\/\\/c.test\\/p\\/01.jpg"</script><script>b="https://c.test/p/02.png"</script>'
+    assert extract_image_urls(closed, "https://s.test/") == ["https://c.test/p/01.jpg", "https://c.test/p/02.png"]
 
 
 def test_srcset_and_junk() -> None:
@@ -95,12 +106,16 @@ PAGE = "https://reader.example.com/series/x/chapter-3/"
 CDN = "https://cdn.example.net/x/3/"
 
 
-def site(requests: list[httpx.Request], *, block: bool = False, missing: int | None = None) -> httpx.MockTransport:
+def site(
+    requests: list[httpx.Request], *, block: bool = False, missing: int | None = None, slow: float = 0.0
+) -> httpx.MockTransport:
     images = "".join(f'<img data-src="{CDN}{i:02d}.png" src="/spacer.gif">' for i in range(1, 4))
     html = f"<html><head><title>Seri X Chapter 3</title></head><body><img src='/logo.png'>{images}</body></html>"
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    async def handler(request: httpx.Request) -> httpx.Response:
         requests.append(request)
+        if slow:
+            await asyncio.sleep(slow)
         url = str(request.url)
         if url.split("?")[0] == "https://reader.example.com/series/x/chapter-3":
             return httpx.Response(301, headers={"location": PAGE})
@@ -121,7 +136,7 @@ def site(requests: list[httpx.Request], *, block: bool = False, missing: int | N
 @pytest.fixture
 def link_env(tmp_path: Path) -> Iterator[tuple[TestClient, list[httpx.Request], dict]]:
     requests: list[httpx.Request] = []
-    behaviour: dict = {"block": False, "missing": None}
+    behaviour: dict = {"block": False, "missing": None, "slow": 0.0}
     settings = Settings(
         _env_file=None,
         api_key="rahasia",
@@ -216,3 +231,14 @@ def test_interrupted_fetch_fails_on_restart(tmp_path: Path) -> None:
     with TestClient(app) as client:
         job = client.get(f"/jobs/{job_id}", headers=KEY).json()
     assert job["status"] == "failed" and "dimulai ulang" in job["fetch_error"]
+
+
+def test_link_job_total_deadline(link_env: tuple[TestClient, list[httpx.Request], dict]) -> None:
+    client, _, behaviour = link_env
+    behaviour["slow"] = 1.0
+    client.app_state.fetcher.settings.fetch_total_seconds = 0.3  # type: ignore[attr-defined]
+    job = client.post("/jobs/from-url", headers=KEY, json={"url": PAGE}).json()
+    wait_fetch(client)
+    job = client.get(f"/jobs/{job['id']}", headers=KEY).json()
+    assert job["status"] == "failed" and "terlalu lambat" in job["fetch_error"]
+    assert client.app_state.fetcher._domain_locks == {}  # type: ignore[attr-defined]

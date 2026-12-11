@@ -25,7 +25,7 @@ from app.services.jobs import (
     refresh_job_status,
     translation_options,
 )
-from app.services.quota import quota_exhausted, record_llm_page
+from app.services.quota import next_reset, quota_exhausted, record_llm_page
 from app.services.storage import Storage, encode_result, match_size, open_image
 
 PURGE_INTERVAL = 3600.0
@@ -132,10 +132,8 @@ class Worker:
 
     def _claim_next(self) -> tuple[str, int] | None:
         with Session(self.db) as s:
-            # Re-renders need no LLM: never held
+            # Quota is checked after the cache (see _process)
             ready = (Page.status == "queued") & (col(Page.retry_at).is_(None) | (col(Page.retry_at) <= now()))
-            if quota_exhausted(s, self.settings):
-                ready = ready & col(Page.rerender).is_(True)
             row = s.exec(
                 select(Page, Job)
                 .join(Job, col(Job.id) == col(Page.job_id))
@@ -197,6 +195,7 @@ class Worker:
             rerender = page.rerender and page.regions_json is not None
             fixed = regions_from_json(page.regions_json) if rerender and page.regions_json else None
             original_rel, image_hash = page.original_path, page.image_hash
+            exhausted = quota_exhausted(s, self.settings)
 
         provider, model = self.settings.resolve_model(opts.model)
         key = cache_key(image_hash, options, font=opts.font, provider=provider, model=model)
@@ -206,11 +205,15 @@ class Worker:
         from_cache = False
         error: str | None = None
         rate_limited = False
+        held = False
         try:
             cached = None if rerender else self._cached(key)
             if cached is not None:
                 result_rel, regions = cached
                 from_cache = True
+            elif exhausted and not rerender:
+                # Needs the LLM: wait for reset
+                held = True
             else:
                 image = open_image(self.storage.read(original_rel))
                 image.load()
@@ -244,6 +247,13 @@ class Worker:
             job = s.get(Job, job_id)
             if page is None or job is None:  # job deleted
                 self.storage.delete_job(job_id)  # drop leftovers
+                return
+            if held:
+                page.status = "queued"
+                page.retry_at = next_reset(now(), self.settings.daily_reset_hour_utc)
+                s.add(page)
+                refresh_job_status(s, job)
+                s.commit()
                 return
             if error is None and not from_cache and not rerender and any(r.text.strip() for r in regions):
                 record_llm_page(s, self.settings)

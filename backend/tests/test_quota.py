@@ -76,6 +76,19 @@ def test_cache_hits_do_not_count(limited: TestClient) -> None:
     assert client.get("/health", headers=KEY).json()["quota"]["used_today"] == 1
 
 
+def test_cache_hits_served_when_quota_is_used_up(limited: TestClient) -> None:
+    client = limited
+    first = pages(2)
+    upload(client, first)
+    drain(client)  # quota now used up
+    again = upload(client, first + [("9.png", png_bytes(color=(1, 99, 1)))])
+    drain(client)
+    data = client.get(f"/jobs/{again['id']}", headers=KEY).json()
+    # Cached pages done, new page waits
+    assert [p["status"] for p in data["pages"]] == ["done", "done", "queued"]
+    assert data["quota_wait_until"]
+
+
 class TextlessProcessor(FakeProcessor):
     async def process(self, image: Image.Image, options: TranslationOptions, **kw: object) -> ProcessedPage:
         out = await super().process(image, options, **kw)  # type: ignore[arg-type]
@@ -136,3 +149,19 @@ def test_health_reports_storage(tmp_path: Path) -> None:
         st = client.get("/health", headers=KEY).json()["storage"]
         assert st["free_mb"] > 0 and st["models_mb"] == 2 and st["models_on_volume"] is True
         assert "storage" not in client.get("/health").json()
+
+
+def test_retry_resets_deferrals(tmp_path: Path) -> None:
+    proc = RateLimitedProcessor()
+    with make_env(tmp_path, proc) as client:
+        job = upload(client, pages(1))
+        db = client.app_state.db  # type: ignore[attr-defined]
+        with Session(db) as s:
+            p = s.exec(select(Page)).one()
+            p.status, p.deferrals, p.error = "failed", 24, "x"
+            s.add(p)
+            s.commit()
+        assert client.post(f"/jobs/{job['id']}/pages/1/retry", headers=KEY).status_code == 202
+        drain(client)
+        page = client.get(f"/jobs/{job['id']}", headers=KEY).json()["pages"][0]
+        assert page["status"] == "queued" and page["error"].startswith("Tertunda")

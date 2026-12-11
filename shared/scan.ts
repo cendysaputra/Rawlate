@@ -133,7 +133,7 @@ export function extFromMime(mime: string | undefined, url: string): string {
 
 const IMG_TAG_RE = /<img\b[^>]*>/gi;
 const ATTR_RE = /([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g;
-const SCRIPT_RE = /<script\b[^>]*>([\s\S]*?)<\/script>/gi;
+const SCRIPT_OPEN_RE = /<script\b[^>]*>/gi;
 const SCRIPT_IMG_RE = /https?:\\?\/\\?\/(?:[^"'\s<>\\]|\\\/)+?\.(?:jpe?g|png|webp|avif)(?:\?[^"'\s<>\\]*)?/gi;
 const PLACEHOLDER_RE = /(^data:|\.svg(\?|$)|\.gif(\?|$)|(^|\/)(blank|loading|lazy|placeholder|spacer|pixel)[\w-]*\.\w+(\?|$))/i;
 
@@ -180,6 +180,23 @@ function absolute(url: string, base: string): string | null {
   }
 }
 
+/** Inline script texts; linear time. */
+function scriptBodies(html: string): string[] {
+  const lower = html.toLowerCase();
+  const out: string[] = [];
+  const open = new RegExp(SCRIPT_OPEN_RE.source, 'gi');
+  for (;;) {
+    const m = open.exec(html);
+    if (!m) break;
+    const start = m.index + m[0].length;
+    const end = lower.indexOf('</script', start);
+    if (end < 0) break; // unclosed: stop
+    out.push(html.slice(start, end));
+    open.lastIndex = end + 8;
+  }
+  return out;
+}
+
 /** Image URLs in raw HTML, in order. */
 export function extractImageUrlsFromHtml(html: string, baseUrl: string): string[] {
   const seen = new Set<string>();
@@ -204,8 +221,8 @@ export function extractImageUrlsFromHtml(html: string, baseUrl: string): string[
     ];
     for (const o of options) if (add(o)) break;
   }
-  for (const block of html.matchAll(SCRIPT_RE)) {
-    for (const m of block[1].matchAll(SCRIPT_IMG_RE)) add(m[0].replace(/\\\//g, '/'));
+  for (const body of scriptBodies(html)) {
+    for (const m of body.matchAll(SCRIPT_IMG_RE)) add(m[0].replace(/\\\//g, '/'));
   }
   return out;
 }

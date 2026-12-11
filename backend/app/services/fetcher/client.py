@@ -105,7 +105,8 @@ def looks_like_image(data: bytes) -> bool:
         return True
     if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
         return True
-    return AVIF and head[4:12] in (b"ftypavif", b"ftypavis")
+    # Major or compatible brand
+    return AVIF and head[4:8] == b"ftyp" and (b"avif" in data[8:40] or b"avis" in data[8:40])
 
 
 async def download_images(
@@ -149,7 +150,10 @@ async def download_images(
             await asyncio.sleep(1.0 * 2**attempt + random.uniform(0, 0.3))
         return None
 
-    results = await asyncio.gather(*(one(k, u) for k, u in enumerate(urls)))
+    # First error cancels the rest
+    async with asyncio.TaskGroup() as group:
+        tasks = [group.create_task(one(k, u)) for k, u in enumerate(urls)]
+    results = [t.result() for t in tasks]
     files = [r for r in results if r is not None]
     failed = [u for u, r in zip(urls, results, strict=True) if r is None]
     return files, failed

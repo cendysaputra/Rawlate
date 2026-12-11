@@ -46,6 +46,7 @@ class LinkFetcher:
         self.transport_factory = transport_factory
         self._tasks: set[asyncio.Task[None]] = set()
         self._domain_locks: dict[str, asyncio.Lock] = {}
+        self._slots = asyncio.Semaphore(settings.fetch_parallel_jobs)
 
     def recover(self) -> int:
         """Fail fetches cut by a restart."""
@@ -88,54 +89,73 @@ class LinkFetcher:
         host = urlsplit(url).hostname or ""
         lock = self._domain_locks.setdefault(host, asyncio.Lock())
         try:
-            async with lock:  # one fetch per site
-                transport = self.transport_factory() if self.transport_factory else None
-                async with make_client(self.settings, transport) as client:
-                    html, final_url = await fetch_html(client, url, self.settings)
-                    urls = pick_static_images(extract_image_urls(html, final_url))
-                    if len(urls) < 2:
-                        raise FetchError(NO_IMAGES)
-                    if len(urls) > self.settings.max_pages_per_job:
-                        urls = urls[: self.settings.max_pages_per_job]
-                    self._set_stage(job_id, "downloading")
-                    files, failed = await download_images(
-                        client,
-                        urls,
-                        referer=final_url,
-                        settings=self.settings,
-                        max_total_bytes=self.settings.max_upload_mb * 1024 * 1024,
-                    )
-            valid = await run_in_threadpool(_valid_only, files)
-            skipped = len(failed) + len(files) - len(valid)
-            files = valid
-            if not files:
-                raise FetchError("Gambar chapter tidak bisa diunduh (situs menolak server). Pakai app atau ekstensi.")
-            pages = await run_in_threadpool(
-                collect_pages,
-                files,
-                max_total_bytes=self.settings.max_upload_mb * 1024 * 1024,
-                max_pages=self.settings.max_pages_per_job,
-            )
-            if stitch:
-                pages = await run_in_threadpool(stitch_webtoon, pages)
-            with Session(self.db) as s:
-                job = s.get(Job, job_id)
-                if job is None:  # deleted meanwhile
-                    return
-                add_pages(s, self.storage, job, pages)
-                job.stage = None
-                if skipped:
-                    job.fetch_error = f"{skipped} gambar gagal diunduh dan dilewati"
-                if name_from_page:
-                    job.name = page_title(html) or job.name
-                refresh_job_status(s, job)
-                s.commit()
+            async with self._slots, lock:  # memory cap; one fetch per site
+                async with asyncio.timeout(self.settings.fetch_total_seconds):
+                    html, files, failed = await self._download(job_id, url)
+                pages, skipped = await run_in_threadpool(self._prepare, files, failed, stitch)
+                del files
+                title = (await run_in_threadpool(page_title, html)) if name_from_page else ""
+                del html
+                await run_in_threadpool(self._persist, job_id, pages, skipped, title)
             self.wake()
+        except TimeoutError:
+            limit = int(self.settings.fetch_total_seconds)
+            self._finish_failed(job_id, f"Situs terlalu lambat (lebih dari {limit} detik).")
         except (FetchError, UploadError) as e:
             self._finish_failed(job_id, str(e))
         except Exception as e:  # noqa: BLE001
             logger.exception("Link job %s failed", job_id)
             self._finish_failed(job_id, f"Gagal mengambil link: {type(e).__name__}")
+        finally:
+            if not lock.locked() and self._domain_locks.get(host) is lock:
+                del self._domain_locks[host]
+
+    async def _download(self, job_id: str, url: str) -> tuple[str, list[tuple[str, bytes]], list[str]]:
+        transport = self.transport_factory() if self.transport_factory else None
+        async with make_client(self.settings, transport) as client:
+            html, final_url = await fetch_html(client, url, self.settings)
+            # Regex work off the event loop
+            urls = await run_in_threadpool(lambda: pick_static_images(extract_image_urls(html, final_url)))
+            if len(urls) < 2:
+                raise FetchError(NO_IMAGES)
+            urls = urls[: self.settings.max_pages_per_job]
+            await run_in_threadpool(self._set_stage, job_id, "downloading")
+            files, failed = await download_images(
+                client,
+                urls,
+                referer=final_url,
+                settings=self.settings,
+                max_total_bytes=self.settings.max_upload_mb * 1024 * 1024,
+            )
+        return html, files, failed
+
+    def _prepare(
+        self, files: list[tuple[str, bytes]], failed: list[str], stitch: bool
+    ) -> tuple[list[tuple[str, bytes]], int]:
+        valid = _valid_only(files)
+        skipped = len(failed) + len(files) - len(valid)
+        if not valid:
+            raise FetchError("Gambar chapter tidak bisa diunduh (situs menolak server). Pakai app atau ekstensi.")
+        pages = collect_pages(
+            valid,
+            max_total_bytes=self.settings.max_upload_mb * 1024 * 1024,
+            max_pages=self.settings.max_pages_per_job,
+        )
+        return (stitch_webtoon(pages) if stitch else pages), skipped
+
+    def _persist(self, job_id: str, pages: list[tuple[str, bytes]], skipped: int, title: str) -> None:
+        with Session(self.db) as s:
+            job = s.get(Job, job_id)
+            if job is None:  # deleted meanwhile
+                return
+            add_pages(s, self.storage, job, pages)
+            job.stage = None
+            if skipped:
+                job.fetch_error = f"{skipped} gambar gagal diunduh dan dilewati"
+            if title:
+                job.name = title[:200]
+            refresh_job_status(s, job)
+            s.commit()
 
     def _finish_failed(self, job_id: str, message: str) -> None:
         with Session(self.db) as s:

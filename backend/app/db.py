@@ -56,11 +56,19 @@ def _add_columns(table: str, columns: dict[str, str]) -> Callable[[Connection], 
     return step
 
 
+def _indexes(conn: Connection) -> None:
+    # Worker claim, pending count, link lookup
+    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_page_status ON page (status)"))
+    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_page_rerender ON page (rerender) WHERE rerender = 1"))
+    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_job_source_url ON job (source_url)"))
+
+
 # Ordered, idempotent schema steps
 MIGRATIONS = [
     _normalize_source_urls,
     _add_columns("job", {"stage": "VARCHAR", "fetch_error": "VARCHAR"}),
     _add_columns("page", {"retry_at": "DATETIME", "deferrals": "INTEGER NOT NULL DEFAULT 0"}),
+    _indexes,
 ]
 
 

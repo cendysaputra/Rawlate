@@ -32,7 +32,7 @@ JUNK_HOST_RE = re.compile(
 )
 IMG_TAG_RE = re.compile(r"<img\b[^>]*>", re.IGNORECASE)
 ATTR_RE = re.compile(r"""([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""")
-SCRIPT_RE = re.compile(r"<script\b[^>]*>([\s\S]*?)</script>", re.IGNORECASE)
+SCRIPT_OPEN_RE = re.compile(r"<script\b[^>]*>", re.IGNORECASE)
 SCRIPT_IMG_RE = re.compile(
     r"""https?:\\?/\\?/(?:[^"'\s<>\\]|\\/)+?\.(?:jpe?g|png|webp|avif)(?:\?[^"'\s<>\\]*)?""", re.IGNORECASE
 )
@@ -126,9 +126,23 @@ def extract_image_urls(html: str, base_url: str) -> list[str]:
         for o in options:
             if add(o):
                 break
-    for block in SCRIPT_RE.finditer(html):
-        for m in SCRIPT_IMG_RE.finditer(block.group(1)):
+    for body in script_bodies(html):
+        for m in SCRIPT_IMG_RE.finditer(body):
             add(m.group(0).replace("\\/", "/"))
+    return out
+
+
+def script_bodies(html: str) -> list[str]:
+    """Inline script texts; linear time."""
+    lower = html.lower()
+    out: list[str] = []
+    pos = 0
+    while (m := SCRIPT_OPEN_RE.search(html, pos)) is not None:
+        end = lower.find("</script", m.end())
+        if end < 0:
+            break  # unclosed: stop
+        out.append(html[m.end() : end])
+        pos = end + 8
     return out
 
 

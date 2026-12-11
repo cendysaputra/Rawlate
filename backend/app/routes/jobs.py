@@ -195,7 +195,7 @@ async def create_from_url(body: FromUrl, session: DB, storage: ST, settings: CFG
         storage,
         pages=[],
         options=options,
-        name=(body.name or "").strip() or source_url,
+        name=((body.name or "").strip() or source_url)[:MAX_NAME_LEN],
         title=body.title,
         source="link",
         source_url=source_url,
@@ -322,6 +322,8 @@ def retry_page(job_id: str, index: int, session: DB, worker: WK) -> dict[str, An
         raise HTTPException(409, "Only failed pages can be retried")
     page.status = "queued"
     page.error = None
+    page.retry_at = None
+    page.deferrals = 0
     session.add(page)
     job = load_job(session, job_id)
     refresh_job_status(session, job)

@@ -81,6 +81,8 @@ class Settings(BaseSettings):
     fetch_timeout_seconds: float = Field(default=20.0, gt=0, description="Per request")
     fetch_max_html_mb: float = Field(default=5.0, gt=0, description="Max chapter page size")
     fetch_concurrency: int = Field(default=4, ge=1, le=16, description="Parallel image downloads")
+    fetch_total_seconds: float = Field(default=300.0, gt=0, description="Whole link job (page + images)")
+    fetch_parallel_jobs: int = Field(default=2, ge=1, le=8, description="Link jobs at once (memory)")
     fetch_user_agent: str = Field(
         default=(
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
