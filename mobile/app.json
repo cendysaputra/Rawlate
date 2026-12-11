@@ -2,6 +2,7 @@
   "expo": {
     "name": "Panelingo",
     "slug": "panelingo",
+    "owner": "cendysaputra-team",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -80,6 +81,11 @@
     "scheme": "panelingo",
     "experiments": {
       "typedRoutes": false
+    },
+    "extra": {
+      "eas": {
+        "projectId": "65771a05-87d5-4163-a58c-8857203f48ca"
+      }
     }
   }
 }
