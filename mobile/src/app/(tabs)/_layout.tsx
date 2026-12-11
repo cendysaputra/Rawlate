@@ -3,7 +3,7 @@ import { View, type ColorValue } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Tabs } from 'expo-router/tabs';
 
-import { GradientView, useColors } from '@/components/ui';
+import { BrandView, useColors } from '@/components/ui';
 
 type IconName = ComponentProps<typeof Ionicons>['name'];
 
@@ -12,14 +12,17 @@ function Icon({ name, focused, color }: { name: string; focused: boolean; color:
   return <Ionicons name={full} size={22} color={color as string} />;
 }
 
-/** Tombol tengah: lingkaran hitam (ungu saat aktif) untuk unggah chapter. */
+/** Tombol tengah: lingkaran hitam (hijau stabilo saat aktif) untuk unggah chapter. */
 function UploadIcon({ focused }: { focused: boolean }) {
-  const inner = <Ionicons name="add" size={26} color="#ffffff" />;
   const box = { width: 46, height: 46, borderRadius: 23, alignItems: 'center' as const, justifyContent: 'center' as const };
   return focused ? (
-    <GradientView style={box}>{inner}</GradientView>
+    <BrandView style={box}>
+      <Ionicons name="add" size={26} color="#0b0b0f" />
+    </BrandView>
   ) : (
-    <View style={[box, { backgroundColor: '#0b0b0f' }]}>{inner}</View>
+    <View style={[box, { backgroundColor: '#0b0b0f' }]}>
+      <Ionicons name="add" size={26} color="#c6ff3d" />
+    </View>
   );
 }
 
@@ -33,7 +36,7 @@ export default function TabsLayout() {
         headerTitleStyle: { fontWeight: '800', fontSize: 20 },
         headerShadowVisible: false,
         tabBarStyle: { backgroundColor: c.bg, borderTopColor: c.border, height: 64, paddingTop: 6 },
-        tabBarActiveTintColor: c.brand,
+        tabBarActiveTintColor: c.text,
         tabBarInactiveTintColor: c.muted,
         sceneStyle: { backgroundColor: c.bg },
       }}

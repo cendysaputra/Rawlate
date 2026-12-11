@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
 
 import { BrowserHome } from '@/components/BrowserHome';
-import { Body, Button, ErrorText, GradientView, ProgressBar, Toggle, useColors } from '@/components/ui';
+import { Body, Button, ErrorText, BrandView, ProgressBar, Toggle, useColors } from '@/components/ui';
 import { WebViewCompat, type WebView, type WebViewMessageEvent, type WebViewNavigation } from '@/components/WebViewCompat';
 import { api, authHeaders, createJob, pageImageUrl } from '@/lib/api';
 import { hostOf, useBrowserData } from '@/lib/browserData';
@@ -14,6 +14,7 @@ import {
   extFromMime,
   looksLikeSlicedWebtoon,
   runFetch,
+  runMeta,
   runReplace,
   runRestore,
   runScan,
@@ -290,6 +291,10 @@ function NativeBrowser() {
       resolve?.(msg);
       return;
     }
+    if (msg.type === 'meta') {
+      data.setMeta(msg.url, msg.title, msg.image);
+      return;
+    }
     if (msg.type === 'error') {
       setError(msg.message);
       setPhase({ kind: 'idle' });
@@ -324,6 +329,7 @@ function NativeBrowser() {
     if (!n.loading) {
       setAddress(n.url);
       data.addHistory(n.url, n.title);
+      inject(runMeta());
     }
   };
 
@@ -431,10 +437,10 @@ function NativeBrowser() {
           accessibilityState={{ checked: settings.autoTranslate }}
         >
           {settings.autoTranslate ? (
-            <GradientView style={styles.autoPill}>
-              <Ionicons name="language" size={15} color="#ffffff" />
+            <BrandView style={styles.autoPill}>
+              <Ionicons name="language" size={15} color={c.brandInk} />
               <Text style={styles.autoPillOn}>ID · Otomatis</Text>
-            </GradientView>
+            </BrandView>
           ) : (
             <View style={[styles.autoPill, { backgroundColor: c.card }]}>
               <Ionicons name="language" size={15} color={c.muted} />
@@ -597,6 +603,6 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderRadius: 999,
   },
-  autoPillOn: { color: '#ffffff', fontWeight: '800', fontSize: 12 },
+  autoPillOn: { color: '#0b0b0f', fontWeight: '800', fontSize: 12 },
   row: { flexDirection: 'row', gap: 8 },
 });

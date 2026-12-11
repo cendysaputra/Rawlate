@@ -5,6 +5,8 @@ import { loadJson, saveJson } from './jsonStore';
 export interface SiteEntry {
   url: string;
   title: string;
+  /** Gambar cover halaman (og:image), kalau ada */
+  image?: string;
   /** ms sejak epoch */
   at: number;
 }
@@ -44,11 +46,26 @@ export function useBrowserData() {
   const addHistory = useCallback((url: string, title: string) => {
     if (!/^https?:/i.test(url)) return;
     setHistory((prev) => {
-      const next = [{ url, title: title || hostOf(url), at: Date.now() }, ...prev.filter((h) => h.url !== url)].slice(
-        0,
-        HISTORY_MAX,
-      );
+      const old = prev.find((h) => h.url === url);
+      const entry: SiteEntry = { url, title: title || old?.title || hostOf(url), image: old?.image, at: Date.now() };
+      const next = [entry, ...prev.filter((h) => h.url !== url)].slice(0, HISTORY_MAX);
       void saveJson('history', next);
+      return next;
+    });
+  }, []);
+
+  /** Lengkapi judul/cover dari metadata halaman (dipanggil setelah halaman selesai dimuat). */
+  const setMeta = useCallback((url: string, title: string, image?: string) => {
+    const patch = (list: SiteEntry[]) =>
+      list.map((e) => (e.url === url ? { ...e, title: title || e.title, image: image ?? e.image } : e));
+    setHistory((prev) => {
+      const next = patch(prev);
+      void saveJson('history', next);
+      return next;
+    });
+    setBookmarks((prev) => {
+      const next = patch(prev);
+      void saveJson('bookmarks', next);
       return next;
     });
   }, []);
@@ -61,13 +78,16 @@ export function useBrowserData() {
   const toggleBookmark = useCallback((url: string, title: string) => {
     setBookmarks((prev) => {
       const exists = prev.some((b) => b.url === url);
-      const next = exists ? prev.filter((b) => b.url !== url) : [{ url, title: title || hostOf(url), at: Date.now() }, ...prev];
+      const image = history.find((h) => h.url === url)?.image;
+      const next = exists
+        ? prev.filter((b) => b.url !== url)
+        : [{ url, title: title || hostOf(url), image, at: Date.now() }, ...prev];
       void saveJson('bookmarks', next);
       return next;
     });
-  }, []);
+  }, [history]);
 
   const isBookmarked = useCallback((url: string) => bookmarks.some((b) => b.url === url), [bookmarks]);
 
-  return { history, bookmarks, addHistory, clearHistory, toggleBookmark, isBookmarked };
+  return { history, bookmarks, addHistory, setMeta, clearHistory, toggleBookmark, isBookmarked };
 }

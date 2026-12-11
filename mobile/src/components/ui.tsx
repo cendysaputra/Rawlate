@@ -12,27 +12,23 @@ import {
   type TextStyle,
   type ViewStyle,
 } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
 
-// Tema terang: dominan putih, elemen utama hitam, aksen gradasi ungu.
+// Tema terang: hitam-putih, satu aksen hijau stabilo. Teks di atas aksen selalu hitam.
 const light = {
   bg: '#ffffff',
-  card: '#f4f4f6',
+  card: '#f4f4f5',
   surface: '#ffffff',
   text: '#0b0b0f',
-  muted: '#8a8a95',
-  border: '#e9e9ee',
+  muted: '#86868f',
+  border: '#e8e8eb',
   accent: '#0b0b0f',
   accentText: '#ffffff',
-  brand: '#7c3aed',
-  brandSoft: '#f1eaff',
+  brand: '#c6ff3d',
+  brandInk: '#0b0b0f',
   danger: '#d92d20',
-  ok: '#12a150',
-  chip: '#efeff3',
+  ok: '#16a34a',
+  chip: '#efeff1',
 };
-
-/** Gradasi ungu untuk elemen penegas (kartu utama, progres, tombol tengah). */
-export const BRAND_GRADIENT = ['#4c1d95', '#7c3aed', '#c084fc'] as const;
 
 export type Palette = typeof light;
 
@@ -42,14 +38,11 @@ export function useColors(): Palette {
 }
 
 /** react-native-web memakai `activeThumbColor` (hijau bawaan) selain `thumbColor`. */
-export const WEB_THUMB = { activeThumbColor: '#ffffff' } as object;
+export const WEB_THUMB = { activeThumbColor: '#c6ff3d' } as object;
 
-export function GradientView({ children, style }: { children?: ReactNode; style?: StyleProp<ViewStyle> }) {
-  return (
-    <LinearGradient colors={BRAND_GRADIENT} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={style}>
-      {children}
-    </LinearGradient>
-  );
+/** Bidang berwarna aksen (hijau stabilo). */
+export function BrandView({ children, style }: { children?: ReactNode; style?: StyleProp<ViewStyle> }) {
+  return <View style={[{ backgroundColor: light.brand }, style]}>{children}</View>;
 }
 
 export function Screen({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
@@ -184,8 +177,8 @@ export function Toggle({ label, value, onChange, hint }: { label: string; value:
       <Switch
         value={value}
         onValueChange={onChange}
-        trackColor={{ true: c.brand, false: c.border }}
-        thumbColor="#ffffff"
+        trackColor={{ true: c.accent, false: c.border }}
+        thumbColor={value ? c.brand : '#ffffff'}
         {...WEB_THUMB}
       />
     </View>
@@ -197,7 +190,7 @@ export function ProgressBar({ value }: { value: number }) {
   const pct = Math.max(0, Math.min(1, value)) * 100;
   return (
     <View style={[styles.progress, { backgroundColor: c.chip }]}>
-      <GradientView style={{ width: `${pct}%`, height: '100%', borderRadius: 4 }} />
+      <View style={{ width: `${pct}%`, height: '100%', borderRadius: 4, backgroundColor: c.accent }} />
     </View>
   );
 }
@@ -214,7 +207,7 @@ export function Badge({ text, color }: { text: string; color?: string }) {
 export function statusColor(c: Palette, status: string): string {
   if (status === 'done') return c.ok;
   if (status === 'failed') return c.danger;
-  if (status === 'processing') return c.brand;
+  if (status === 'processing') return c.text;
   return c.muted;
 }
 

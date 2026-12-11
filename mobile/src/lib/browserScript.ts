@@ -14,7 +14,8 @@ export type PageMessage =
   | { type: 'scan'; images: ScannedImage[]; pageUrl: string; title: string; userAgent: string }
   | { type: 'fetched'; i: number; dataUrl?: string; error?: string }
   | { type: 'replaced'; count: number }
-  | { type: 'error'; message: string };
+  | { type: 'error'; message: string }
+  | { type: 'meta'; url: string; title: string; image?: string };
 
 /** Dipasang sekali per halaman: helper untuk scan, ambil byte gambar, dan ganti gambar. */
 export const BOOTSTRAP = `
@@ -183,6 +184,27 @@ export const BOOTSTRAP = `
 })();
 true;
 `;
+
+/** Ambil judul + gambar cover halaman (og:image dll.) untuk kartu riwayat/bookmark. Mandiri, tanpa BOOTSTRAP. */
+export const runMeta = () => `(function () {
+  try {
+    var pick = function (sel, attr) { var el = document.querySelector(sel); return el ? el.getAttribute(attr) : null; };
+    var img = pick('meta[property="og:image"]', 'content') || pick('meta[name="og:image"]', 'content') ||
+      pick('meta[name="twitter:image"]', 'content') || pick('meta[property="twitter:image"]', 'content') ||
+      pick('link[rel="image_src"]', 'href');
+    if (!img) {
+      var best = null, area = 0;
+      Array.prototype.forEach.call(document.images, function (el) {
+        var a = el.naturalWidth * el.naturalHeight;
+        if (el.naturalWidth >= 300 && a > area) { area = a; best = el.currentSrc || el.src; }
+      });
+      img = best;
+    }
+    if (img && img.indexOf('data:') !== 0) img = new URL(img, location.href).href; else img = null;
+    var title = pick('meta[property="og:title"]', 'content') || document.title || '';
+    window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'meta', url: location.href, title: title, image: img || undefined }));
+  } catch (e) {}
+})(); true;`;
 
 export const runScan = () => `${BOOTSTRAP}; window.__panelingo.scan(); true;`;
 export const runFetch = (i: number) => `${BOOTSTRAP}; window.__panelingo.fetchImage(${i}); true;`;

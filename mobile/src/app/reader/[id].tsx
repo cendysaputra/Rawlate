@@ -179,7 +179,7 @@ export default function ReaderScreen() {
                   onPress={() => changeMode(m.value)}
                   style={[styles.pill, mode === m.value && styles.pillActive]}
                 >
-                  <Text style={styles.text}>{m.label}</Text>
+                  <Text style={[styles.text, mode === m.value && styles.pillActiveText]}>{m.label}</Text>
                 </Pressable>
               ))}
             </View>
@@ -189,7 +189,7 @@ export default function ReaderScreen() {
                 disabled={usingOffline}
                 style={[styles.pill, showOriginal && styles.pillActive, usingOffline && { opacity: 0.4 }]}
               >
-                <Text style={styles.text}>{showOriginal ? 'Asli' : 'Terjemahan'}</Text>
+                <Text style={[styles.text, showOriginal && styles.pillActiveText]}>{showOriginal ? 'Asli' : 'Terjemahan'}</Text>
               </Pressable>
               <Pressable
                 onPress={() => router.push({ pathname: '/edit/[id]/[index]', params: { id, index: String(current) } })}
@@ -236,6 +236,7 @@ const styles = StyleSheet.create({
   },
   row: { flexDirection: 'row', gap: 8, alignItems: 'center', flexWrap: 'wrap' },
   pill: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.14)' },
-  pillActive: { backgroundColor: '#7c3aed' },
+  pillActive: { backgroundColor: '#c6ff3d' },
+  pillActiveText: { color: '#0b0b0f', fontWeight: '700' },
   footer: { alignItems: 'center', paddingTop: 24 },
 });

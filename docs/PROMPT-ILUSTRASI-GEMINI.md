@@ -9,13 +9,13 @@ Cara pakai:
 
 ## Arah visual
 
-UI app: dominan putih, elemen hitam (`#0B0B0F`), dan satu aksen gradasi ungu (`#4C1D95` → `#7C3AED` → `#C084FC`).
+UI app: hitam-putih (`#0B0B0F` dan `#FFFFFF`) dengan satu aksen hijau stabilo (`#C6FF3D`).
 
 Supaya tidak generik ("AI slop"), ilustrasinya **tidak** memakai gaya 3D clay, blob pastel, atau orang flat ala corporate. Gayanya mengambil dari dunia komik itu sendiri:
 - garis tinta manga hitam;
 - *screentone* (titik halftone);
 - banyak ruang putih;
-- ungu hanya sebagai aksen.
+- hijau stabilo hanya sebagai aksen.
 
 ## Gaya dasar (tempel sekali di awal)
 
@@ -25,7 +25,7 @@ You are creating a consistent illustration set for a mobile app called Panelingo
 Base style for EVERY image in this conversation:
 - Hand-inked manga line art: confident black ink lines (#0B0B0F) with varied line weight, like a professional manga artist's clean final inks.
 - Shading only with classic screentone: halftone dot patterns and fine hatching, no soft airbrush gradients on the line art.
-- Exactly one accent color: a violet gradient from #4C1D95 through #7C3AED to #C084FC, used sparingly on one focal element per image (a speech bubble, a glow, a highlight). Everything else is black ink on white.
+- Exactly one accent color: flat neon lime green #C6FF3D (like a highlighter marker), used sparingly on one focal element per image (a speech bubble, a highlight stroke). No gradients. Everything else is black ink on white.
 - Background: plain pure white (#FFFFFF) unless the prompt says otherwise. Generous empty space around the subject.
 - Composition: simple, one clear focal point, readable at small sizes on a phone.
 - Characters, if any, are original: a young adult reader with an expressive manga face, neutral casual clothing. Never resemble any existing manga, manhwa or anime character, franchise or artist.
@@ -49,18 +49,20 @@ Reply "OK" and wait for my image requests.
 
 Simpan hasil di `mobile/assets/illustrations/`. Gemini tidak menghasilkan latar transparan, jadi latarnya diminta polos (putih atau hitam) supaya menyatu dengan kartu di app.
 
+Catatan: beranda sekarang memakai cover asli dari halaman yang kamu buka (`og:image`), jadi ilustrasi terutama dipakai untuk ikon app, tampilan kosong, dan ikon kategori.
+
 ### 1. Ikon app
 
 ```
-App icon, 1024x1024, square, full-bleed background in the violet gradient (#4C1D95 to #C084FC, diagonal from top-left to bottom-right).
-Centered: a single bold manga speech bubble drawn in thick black ink with a white fill, its tail pointing down-left. Inside the bubble, a small black screentone halftone pattern fades in one corner. Simple, iconic, readable at 48 px. No text, no letters.
+App icon, 1024x1024, square, full-bleed solid black background (#0B0B0F).
+Centered: a single bold manga speech bubble drawn in thick black ink with a white fill, its tail pointing down-left. A short neon lime (#C6FF3D) highlighter stroke sweeps across the lower part of the bubble. Simple, iconic, readable at 48 px. No text, no letters.
 ```
 
 ### 2. Latar kartu "Lanjut baca"
 
 ```
 Wide banner, 1200x600. Background solid near-black #0B0B0F.
-On the right third: a loose stack of three tilted manga pages drawn as white ink line art (panel borders and abstract figures, no readable text), with one empty speech bubble glowing in the violet gradient as if being translated.
+On the right third: a loose stack of three tilted manga pages drawn as white ink line art (panel borders and abstract figures, no readable text), with one empty speech bubble filled with flat neon lime #C6FF3D as if being translated.
 The left two-thirds stay almost empty and dark so white text can sit on top. Subtle white halftone dots fading into the dark. Ink style, no 3D.
 ```
 
@@ -68,27 +70,27 @@ The left two-thirds stay almost empty and dark so white text can sit on top. Sub
 
 ```
 Square 800x800, white background.
-An original young adult reader sitting cross-legged, holding a phone, looking curious. Above the phone floats one empty speech bubble filled with the violet gradient, with a few small ink sparkle marks around it. Light screentone shading on clothes and floor shadow. Lots of white space around.
+An original young adult reader sitting cross-legged, holding a phone, looking curious. Above the phone floats one empty speech bubble filled with flat neon lime #C6FF3D, with a few small ink sparkle marks around it. Light screentone shading on clothes and floor shadow. Lots of white space around.
 ```
 
 ### 4. Kosong: pustaka kosong
 
 ```
 Square 800x800, white background.
-An empty wooden bookshelf drawn in black manga ink with screentone shading, a single thin manga volume leaning on its side. A small violet-gradient bookmark ribbon hangs from it as the only color. Calm, slightly humorous mood. Lots of white space.
+An empty wooden bookshelf drawn in black manga ink with screentone shading, a single thin manga volume leaning on its side. A small neon lime #C6FF3D bookmark ribbon hangs from it as the only color. Calm, slightly humorous mood. Lots of white space.
 ```
 
 ### 5. Belum terhubung ke server
 
 ```
 Square 800x800, white background.
-A phone and a small server box drawn in black manga ink, connected by a dashed cable with a plug that is not yet plugged in. The plug tip glows with the violet gradient. Speed lines around the plug like a manga action moment. Screentone shading.
+A phone and a small server box drawn in black manga ink, connected by a dashed cable with a plug that is not yet plugged in. The plug tip is neon lime #C6FF3D. Speed lines around the plug like a manga action moment. Screentone shading.
 ```
 
 ### 6. Ikon kategori (kirim tiga kali)
 
 ```
-Square 512x512, white background, small icon-like illustration, same ink + screentone style, centered, thick lines so it reads at 40 px. Violet gradient only on one small detail.
+Square 512x512, white background, small icon-like illustration, same ink + screentone style, centered, thick lines so it reads at 40 px. Neon lime #C6FF3D only on one small detail.
 Subject: [PILIH SATU]
 - manhwa: a tall vertical scrolling comic strip curling slightly at the bottom, like a webtoon on a phone.
 - manga: a closed paperback manga volume seen at a slight angle, spine on the right.
@@ -99,13 +101,13 @@ Subject: [PILIH SATU]
 
 ```
 Square 800x800, white background.
-A single manga panel drawn in black ink. Its speech bubble is mid-transformation: the left half shows abstract brush squiggles, the right half dissolves into clean empty space, with a sweeping violet-gradient brush stroke passing through it like a magic wipe. Speed lines and screentone. No readable characters or letters.
+A single manga panel drawn in black ink. Its speech bubble is mid-transformation: the left half shows abstract brush squiggles, the right half dissolves into clean empty space, with a sweeping neon lime #C6FF3D highlighter stroke passing through it like a magic wipe. Speed lines and screentone. No readable characters or letters.
 ```
 
 ## Cek sebelum dipakai
 
 - Tidak ada huruf atau angka. Model gambar sering menyelipkan teks palsu; kalau ada, minta ulang.
 - Tokoh tidak mirip karakter terkenal mana pun.
-- Ungu hanya di satu titik fokus. Kalau warnanya merembet ke mana-mana, minta: "Reduce the violet to only the focal element".
+- Hijau stabilo hanya di satu titik fokus. Kalau warnanya merembet ke mana-mana, minta: "Use the lime green only on the focal element".
 - Cek di ukuran kecil (perkecil ke 25%): masih terbaca atau tidak.
 - Kompres PNG sebelum di-commit (mis. lewat squoosh.app). Target di bawah 200 KB per ilustrasi dan di bawah 500 KB untuk ikon.
