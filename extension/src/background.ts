@@ -456,6 +456,12 @@ async function registerAuto(origins: string[]): Promise<void> {
   }
 }
 
+/** Sender is one of our own pages (popup, options), even when the options page is open in a tab. */
+function fromExtensionPage(sender: chrome.runtime.MessageSender): boolean {
+  const base = chrome.runtime.getURL('');
+  return typeof sender.url === 'string' && sender.url.startsWith(base);
+}
+
 async function handleRequest(req: RuntimeRequest, sender: chrome.runtime.MessageSender): Promise<unknown> {
   const s = await loadSettings();
   switch (req.type) {
@@ -467,7 +473,7 @@ async function handleRequest(req: RuntimeRequest, sender: chrome.runtime.Message
     }
     case 'set-auto': {
       // Popup/options only
-      if (sender.tab) return { ok: false };
+      if (!fromExtensionPage(sender)) return { ok: false };
       const origin = originPattern(req.origin.replace(/\/\*$/, '/'));
       if (!origin) return { ok: false };
       const set = new Set(s.autoOrigins);
@@ -478,7 +484,7 @@ async function handleRequest(req: RuntimeRequest, sender: chrome.runtime.Message
       return { ok: true };
     }
     case 'test-server': {
-      if (sender.tab) return { ok: false };
+      if (!fromExtensionPage(sender)) return { ok: false, message: 'Uji server hanya bisa dari halaman pengaturan ekstensi.' };
       try {
         const health = await wakeServer(s, () => undefined, 60000);
         if (!health.auth_configured) return { ok: false, message: 'API_KEY di server belum diatur.' };
@@ -500,7 +506,9 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, sendResponse) => {
   if (sender.id !== chrome.runtime.id || !raw || typeof raw !== 'object') return false;
   const req = raw as RuntimeRequest;
   if (!['auto-check', 'set-auto', 'test-server'].includes(req.type)) return false;
-  handleRequest(req, sender).then(sendResponse, () => sendResponse(null));
+  handleRequest(req, sender).then(sendResponse, (e: unknown) =>
+    sendResponse({ ok: false, message: `Galat di background: ${e instanceof Error ? e.message : String(e)}` }),
+  );
   return true;
 });
 

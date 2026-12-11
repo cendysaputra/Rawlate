@@ -82,8 +82,14 @@ form.onsubmit = async (e) => {
     prefetchNext: field<HTMLInputElement>('prefetchNext').checked,
   });
   say('Tersimpan. Menguji koneksi…');
-  const r = (await chrome.runtime.sendMessage({ type: 'test-server' })) as { ok: boolean; message?: string } | null;
-  say(r?.message ?? (r?.ok ? 'Terhubung.' : 'Gagal menguji server.'), !r?.ok);
+  let r: { ok: boolean; message?: string } | null;
+  try {
+    r = (await chrome.runtime.sendMessage({ type: 'test-server' })) as { ok: boolean; message?: string } | null;
+  } catch (err) {
+    say(`Gagal menguji server: ${(err as Error).message}`, true);
+    return;
+  }
+  say(r?.message ?? (r?.ok ? 'Terhubung.' : 'Gagal menguji server (tidak ada jawaban dari background).'), !r?.ok);
 };
 
 $<HTMLButtonElement>('#all-sites').onclick = async () => {
