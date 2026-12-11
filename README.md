@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/img/icon.png" width="112" alt="Panelingo icon: a speech bubble with a lime brush stroke">
+</p>
+
 # Panelingo
 
 A mobile comic browser that translates manga, manhwa, and manhua into Indonesian right on the page you're reading.
@@ -19,6 +23,12 @@ A mobile comic browser that translates manga, manhwa, and manhua into Indonesian
 - **Library and reader.** Webtoon and manga modes. Edit a bubble and re-render, save chapters offline, export as CBZ.
 - **Caching.** The same image is never translated twice.
 
+<p align="center">
+  <img src="docs/img/empty-start.png" width="220" alt="A reader looking at a comic on a phone">
+  <img src="docs/img/translating.png" width="220" alt="A scribbled speech bubble turning into a clean one">
+  <img src="docs/img/kind-manga.png" width="220" alt="A manga volume with a lime bookmark">
+</p>
+
 ## Architecture
 
 ```
@@ -26,7 +36,7 @@ Expo app (WebView) ──images──▶ FastAPI: queue + cache
                                  ▼
                      manga-image-translator: detect → OCR → inpaint
                                  ▼
-                     LLM (validated JSON) → typesetter → PNG ──▶ app
+                     LLM (validated JSON) → typesetter → WebP ──▶ app
 ```
 
 - `backend/` runs on FastAPI and SQLite. It uses [manga-image-translator](https://github.com/zyddnys/manga-image-translator) as an unmodified submodule.
