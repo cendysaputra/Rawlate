@@ -51,6 +51,7 @@ Pasang dependensi app dengan `npx expo install <paket>` (bukan npm add) supaya v
 - `lib/api.ts`: klien API (header `X-API-Key`). API key tidak boleh masuk ke halaman situs di WebView.
 
 ## Kode bersama dan ekstensi
+- `shared/overlay.ts`: kotak teks terjemahan di atas gambar asli (validasi, pemetaan strip webtoon ke gambar sumber, lapisan DOM). Dipakai runtime WebView app.
 - `shared/scan.ts`: pindai/saring gambar, chapter berikutnya, normalisasi URL, ekstraksi HTML statis. Dipakai app (`npm run build:scan` di `mobile/`) dan ekstensi. Versi Python dari normalisasi/ekstraksi ada di backend; jaga aturannya tetap sama (fixture di `shared/fixtures/`).
 - `extension/`: ekstensi MV3 (`npm run build` → `dist/chrome`, `dist/firefox`). API key hanya di background.
 

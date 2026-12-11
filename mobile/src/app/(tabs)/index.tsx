@@ -14,12 +14,15 @@ import { clockTime } from '@/lib/format';
 import { hostOf, useBrowserData } from '@/lib/browserData';
 import {
   extFromMime,
+  groupOverlay,
   looksLikeSlicedWebtoon,
   normalizeSourceUrl,
+  parseOverlay,
   parsePageMessage,
   runCancelScan,
   runFetch,
   runMeta,
+  runOverlay,
   runReplace,
   runRestore,
   runScan,
@@ -37,7 +40,7 @@ type Phase =
   | { kind: 'found'; scan: Scan }
   | { kind: 'downloading'; done: number; total: number }
   | { kind: 'uploading'; progress: number }
-  | { kind: 'translating'; job: Job; replaced: number }
+  | { kind: 'translating'; job: Job; replaced: number; overlaid: number }
   | { kind: 'done'; job: Job; showing: boolean; scanned: number };
 
 /** Chapter image threshold. */
@@ -255,12 +258,29 @@ function NativeBrowser() {
   const monitor = async (initial: Job, scannedCount: number, token: number) => {
     let job = initial;
     const replaced = new Set<number>();
+    const overlaid = new Set<number>();
     for (;;) {
       if (token !== run.current) return;
       const pages = job.pages ?? [];
       const stitched = pages.some((p) => p.name.startsWith('strip-'));
       const mode: 'swap' | 'insert' = !stitched && pages.length === scannedCount ? 'swap' : 'insert';
       const finished = !ACTIVE.has(job.status) && !pages.some((p) => p.rerender_pending);
+      // Text boxes first, while pages render
+      for (let k = 0; k < pages.length && !finished; k++) {
+        const p = pages[k];
+        if (!p.overlay || p.status === 'done' || overlaid.has(p.index)) continue;
+        try {
+          const boxes = parseOverlay(await api.pageOverlay(settings, job.id, p.index));
+          if (token !== run.current) return;
+          // Without spans the page must be the k-th image
+          if (boxes && (boxes.spans || (!stitched && pages.length === scannedCount))) {
+            inject(runOverlay(groupOverlay(boxes, k), String(p.index)));
+          }
+          overlaid.add(p.index);
+        } catch {
+          if (token !== run.current) return; // retried on the next poll
+        }
+      }
       try {
         if (mode === 'swap') {
           for (let k = 0; k < pages.length; k++) {
@@ -287,8 +307,9 @@ function NativeBrowser() {
         setPhase({ kind: 'done', job, showing: replaced.size > 0, scanned: scannedCount });
         return;
       }
-      setPhase({ kind: 'translating', job, replaced: replaced.size });
-      await sleep(2500);
+      setPhase({ kind: 'translating', job, replaced: replaced.size, overlaid: overlaid.size });
+      // Poll faster until every page has its text
+      await sleep(pages.some((p) => !p.overlay && p.status !== 'done') ? 1500 : 2500);
       if (token !== run.current) return;
       try {
         job = await api.job(settings, job.id);
@@ -663,7 +684,8 @@ function StatusPanel({
       <>
         <Body muted>
           Menerjemahkan {j.done_pages + j.failed_pages}/{j.total_pages}
-          {phase.replaced ? ` · ${phase.replaced} sudah tampil` : ''}…
+          {phase.replaced ? ` · ${phase.replaced} sudah tampil` : ''}
+          {phase.overlaid > phase.replaced ? ` · teks di ${phase.overlaid} halaman` : ''}…
         </Body>
         {j.quota_wait_until ? (
           <Body muted>Kuota LLM harian habis; lanjut otomatis pukul {clockTime(j.quota_wait_until)}.</Body>

@@ -121,6 +121,8 @@ export const api = {
   ) => request<Job>(c, '/jobs/from-url', { method: 'POST', ...json(body) }, 30000),
   deleteJob: (c: Conn, id: string) => request<void>(c, `/jobs/${id}`, { method: 'DELETE' }),
   pageText: (c: Conn, id: string, index: number) => request<PageText>(c, `/jobs/${id}/pages/${index}/text`),
+  /** Text boxes, ready before the rendered page. */
+  pageOverlay: (c: Conn, id: string, index: number) => request<unknown>(c, `/jobs/${id}/pages/${index}/overlay`),
   updatePageText: (c: Conn, id: string, index: number, regions: { id: number; translation: string }[]) =>
     request<PageText>(c, `/jobs/${id}/pages/${index}/text`, { method: 'PUT', ...json({ regions }) }),
   retryPage: (c: Conn, id: string, index: number) =>

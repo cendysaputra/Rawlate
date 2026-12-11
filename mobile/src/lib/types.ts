@@ -26,6 +26,8 @@ export interface PageInfo {
   /** Cache-busting version. */
   version: string | null;
   rerender_pending: boolean;
+  /** Text boxes ready before the render. */
+  overlay?: boolean;
 }
 
 export interface Job {

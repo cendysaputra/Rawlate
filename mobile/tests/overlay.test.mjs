@@ -1,0 +1,59 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { loadTs } from './load.mjs';
+
+const overlay = await loadTs('../../shared/overlay.ts');
+
+const region = (y1, y2, text = 'Halo') => ({ box: [10, y1, 90, y2], text, fg: [0, 0, 0], bg: [255, 255, 255], size: 20, bubble: true });
+
+test('parse overlay: keeps valid regions, clamps colors', () => {
+  const parsed = overlay.parseOverlay({
+    index: 3,
+    w: 800,
+    h: 1200,
+    spans: null,
+    regions: [
+      { box: [1, 2, 30, 40], text: 'Selamat pagi', fg: [300, -5, 12.6], bubble: true },
+      { box: [5, 5, 5, 9], text: 'kosong' },
+      { box: [1, 2, 3], text: 'rusak' },
+      { box: [1, 2, 30, 40] },
+    ],
+  });
+  assert.equal(parsed.regions.length, 1);
+  assert.deepEqual(parsed.regions[0].fg, [255, 0, 13]);
+  assert.equal(parsed.regions[0].bg, undefined);
+  assert.equal(parsed.spans, null);
+});
+
+test('parse overlay: rejects malformed payloads', () => {
+  assert.equal(overlay.parseOverlay(null), null);
+  assert.equal(overlay.parseOverlay({ index: 1, w: 0, h: 10, regions: [] }), null);
+  assert.equal(overlay.parseOverlay({ index: 1, w: 10, h: 10, regions: 'x' }), null);
+  assert.equal(overlay.parseOverlay({ index: 1, w: 10, h: 10, regions: [], spans: [[0, 0, -1, 5]] }), null);
+});
+
+test('group overlay: unstitched page maps to its own image', () => {
+  const groups = overlay.groupOverlay({ index: 4, w: 800, h: 1200, regions: [region(10, 50)], spans: null }, 3);
+  assert.deepEqual(groups.map((g) => [g.image, g.w, g.regions.length]), [[3, 800, 1]]);
+});
+
+test('group overlay: stitched strip maps back to source images', () => {
+  // Strip of 700 rows: last 100 rows of image 2, all 300 of image 3, first 300 of image 4
+  const spans = [
+    [2, 200, 0, 100],
+    [3, 0, 100, 300],
+    [4, 0, 400, 300],
+  ];
+  const regions = [region(20, 60, 'a'), region(150, 250, 'b'), region(380, 440, 'c'), region(600, 650, 'd')];
+  const groups = overlay.groupOverlay({ index: 1, w: 690, h: 700, regions, spans }, 0);
+  const flat = Object.fromEntries(groups.map((g) => [g.image, g.regions.map((r) => [r.text, r.box[1], r.box[3]])]));
+  assert.deepEqual(flat, {
+    2: [['a', 220, 260]],
+    3: [['b', 50, 150]],
+    4: [
+      ['c', -20, 40], // crosses the seam: placed from the image holding its center
+      ['d', 200, 250],
+    ],
+  });
+});

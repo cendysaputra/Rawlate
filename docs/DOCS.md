@@ -74,6 +74,7 @@ Semua endpoint kecuali `/health` wajib header `X-API-Key`.
 | `POST /jobs/from-url` | Body JSON `{url, source_lang?, honorifics?, translate_sfx?, title?, name?, stitch?, …}`. Server mengambil chapter sendiri (cadangan tanpa app/ekstensi). Balas 202 dengan `stage: "fetching"`; link yang sudah pernah diterjemahkan dipakai ulang (`reused: true`). |
 | `GET`/`DELETE /jobs/{id}` | Detail atau hapus job. |
 | `GET /jobs/{id}/pages/{n}` (+ `/original`, `/text`) | Hasil, gambar asli, teks balon. |
+| `GET /jobs/{id}/pages/{n}/overlay` | Kotak teks terjemahan (`w`, `h`, `regions[]` berisi `box`, `text`, `fg`, `bg`; `spans` untuk strip webtoon). 409 kalau belum siap. |
 | `PUT /jobs/{id}/pages/{n}/text` | Edit balon, render ulang tanpa LLM. |
 | `POST /jobs/{id}/pages/{n}/retry` | Ulangi halaman gagal. |
 | `POST /jobs/{id}/font` | Ganti font, render ulang. |
@@ -82,6 +83,7 @@ Semua endpoint kecuali `/health` wajib header `X-API-Key`.
 | `/titles`, `/titles/{id}/glossary` | Judul dan glosarium. |
 
 - **Antrean** (`app/services/worker.py`): satu worker membaca antrean dari SQLite, jadi antrean selamat saat restart. Satu halaman gagal tidak menghentikan halaman lain.
+- **Dua tahap** (`FAST_OVERLAY=true`, bawaan): worker lebih dulu menjalankan deteksi, OCR, dan LLM untuk semua halaman, lalu menyimpan kotak teks per halaman (`pages[].overlay: true`). Baru setelah itu halaman dirender (inpainting + typeset) memakai terjemahan yang sudah tersimpan, tanpa memanggil LLM lagi. Browser di app menempel kotak teks itu di atas gambar asli sambil menunggu hasil render, lalu menggantinya. Halaman tanpa teks langsung selesai di tahap pertama. Harganya: deteksi dan OCR jalan dua kali per halaman. `FAST_OVERLAY=false` kembali ke satu tahap.
 - **Unggahan** (`app/services/storage.py`): berkas tersembunyi dan `__MACOSX` dibuang, urutan natural (`1, 2, 10`), batas ukuran dan jumlah halaman.
 - **Cache**: kunci = hash gambar + opsi + glosarium + font + provider + model. Halaman yang sama dengan opsi sama tidak dikirim ke LLM lagi.
 - **Webtoon** (`app/services/webtoon.py`): potongan berlebar sama disambung lalu dipotong ulang di celah panel.

@@ -6,10 +6,11 @@ import {
   normalizeSourceUrl,
   type ScannedImage,
 } from '../../../shared/scan';
+import { groupOverlay, parseOverlay, type OverlayGroup } from '../../../shared/overlay';
 import { SCAN_RUNTIME } from './scanRuntime.generated';
 
 export type { ScannedImage };
-export { extFromMime, looksLikeSlicedWebtoon, normalizeSourceUrl };
+export { extFromMime, groupOverlay, looksLikeSlicedWebtoon, normalizeSourceUrl, parseOverlay };
 
 export type PageMessage =
   | { type: 'scan'; id: number; images: ScannedImage[]; pageUrl: string; title: string; userAgent: string; nextUrl?: string }
@@ -56,6 +57,9 @@ export const runFetch = (i: number, req: number) =>
 export const runRestore = () => ifReady('restore()');
 export const runReplace = (mode: 'swap' | 'insert', index: number, dataUrl: string, total: number) =>
   ifReady(`replace(${JSON.stringify(mode)}, ${index}, ${JSON.stringify(dataUrl)}, ${total})`);
+/** Draw translated text boxes over the page images. */
+export const runOverlay = (groups: OverlayGroup[], key: string) =>
+  ifReady(`overlay(${JSON.stringify(groups)}, ${JSON.stringify(key)})`);
 
 const MAX_SCAN_IMAGES = 500;
 const isHttpUrl = (v: unknown): v is string => typeof v === 'string' && /^https?:\/\//i.test(v);
