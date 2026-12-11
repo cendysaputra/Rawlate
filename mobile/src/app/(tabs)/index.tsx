@@ -10,6 +10,7 @@ import { Body, Button, ErrorText, BrandView, ProgressBar, Toggle, useColors } fr
 import { WebViewCompat, type WebView, type WebViewMessageEvent, type WebViewNavigation } from '@/components/WebViewCompat';
 import { api, authHeaders, createJob, pageImageUrl, resultType, wakeServer } from '@/lib/api';
 import { isAutoSite, siteKey, toggleAutoSite } from '@/lib/autoSites';
+import { clockTime } from '@/lib/format';
 import { hostOf, useBrowserData } from '@/lib/browserData';
 import {
   extFromMime,
@@ -630,6 +631,9 @@ function StatusPanel({
           Menerjemahkan {j.done_pages + j.failed_pages}/{j.total_pages}
           {phase.replaced ? ` · ${phase.replaced} sudah tampil` : ''}…
         </Body>
+        {j.quota_wait_until ? (
+          <Body muted>Kuota LLM harian habis; lanjut otomatis pukul {clockTime(j.quota_wait_until)}.</Body>
+        ) : null}
         <ProgressBar value={j.progress} />
       </>
     );

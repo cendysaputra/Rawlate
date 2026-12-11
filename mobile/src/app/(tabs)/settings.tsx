@@ -4,6 +4,7 @@ import { router, useFocusEffect } from 'expo-router';
 
 import { Body, Button, Card, Chips, ErrorText, Field, Label, Screen, Toggle, useColors } from '@/components/ui';
 import { api, LANG_LABELS } from '@/lib/api';
+import { clockTime, megabytes } from '@/lib/format';
 import { clearImageCache } from '@/lib/cleanup';
 import { normalizeServerUrl, useSettings } from '@/lib/settings';
 import type { Health, Honorifics, ReaderMode, SourceLang, TitleInfo } from '@/lib/types';
@@ -109,6 +110,24 @@ export default function SettingsScreen() {
                     GPU: {health.gpu.enabled ? (health.gpu.name ?? 'aktif') : 'tidak dipakai (CPU)'} · antrean{' '}
                     {health.queue.pending_pages} halaman
                   </Body>
+                  {health.quota?.daily_limit ? (
+                    <Body muted>
+                      Kuota LLM hari ini: {health.quota.used_today}/{health.quota.daily_limit} halaman
+                      {health.quota.exhausted ? ` · habis, lanjut pukul ${clockTime(health.quota.resets_at)}` : ''}
+                    </Body>
+                  ) : null}
+                  {health.storage ? (
+                    health.storage.low ? (
+                      <ErrorText>
+                        Ruang server hampir penuh: sisa {megabytes(health.storage.free_mb)} dari{' '}
+                        {megabytes(health.storage.total_mb)}. Hapus chapter lama atau atur JOB_RETENTION_DAYS.
+                      </ErrorText>
+                    ) : (
+                      <Body muted>
+                        Ruang server: sisa {megabytes(health.storage.free_mb)} dari {megabytes(health.storage.total_mb)}
+                      </Body>
+                    )
+                  ) : null}
                 </>
               ) : null}
             </View>

@@ -47,6 +47,8 @@ export interface Job {
   fetch_error?: string | null;
   /** from-url returned an earlier job */
   reused?: boolean;
+  /** Held by the daily LLM limit until */
+  quota_wait_until?: string;
   created_at: string;
   updated_at: string;
   pages?: PageInfo[];
@@ -75,6 +77,8 @@ export interface Health {
   gpu?: { available?: boolean; name?: string | null; enabled: boolean };
   llm?: { provider: string; model: string };
   queue?: { pending_pages: number; current: { job_id: string; page: number } | null };
+  quota?: { daily_limit: number; used_today: number; remaining: number | null; exhausted: boolean; resets_at: string };
+  storage?: { free_mb: number; total_mb: number; low: boolean; models_mb: number; models_on_volume: boolean };
 }
 
 export interface TitleInfo {

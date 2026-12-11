@@ -23,6 +23,12 @@ const MAX_IMAGE_BYTES = 30 * 1024 * 1024;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** Local HH:MM. */
+const clock = (iso: string): string => {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+};
+
 interface Run {
   token: number;
   port: chrome.runtime.Port;
@@ -307,7 +313,11 @@ async function monitor(run: Run, s: ExtSettings, initial: Job, slots: number[], 
       done: job.done_pages + job.failed_pages,
       total: job.total_pages,
       jobId: job.id,
-      message: shown.size ? `${shown.size} sudah tampil` : undefined,
+      message: job.quota_wait_until
+        ? `kuota LLM habis, lanjut ${clock(job.quota_wait_until)}`
+        : shown.size
+          ? `${shown.size} sudah tampil`
+          : undefined,
     });
     await sleep(POLL_MS);
     try {
@@ -473,7 +483,10 @@ async function handleRequest(req: RuntimeRequest, sender: chrome.runtime.Message
         const health = await wakeServer(s, () => undefined, 60000);
         if (!health.auth_configured) return { ok: false, message: 'API_KEY di server belum diatur.' };
         if (!health.llm) return { ok: false, message: 'API key ditolak server.' };
-        return { ok: true, message: `Terhubung · ${health.llm.provider} ${health.llm.model}` };
+        const notes = [`Terhubung · ${health.llm.provider} ${health.llm.model}`];
+        if (health.quota?.daily_limit) notes.push(`kuota hari ini ${health.quota.used_today}/${health.quota.daily_limit}`);
+        if (health.storage?.low) notes.push(`ruang server hampir penuh (sisa ${health.storage.free_mb} MB)`);
+        return { ok: true, message: notes.join(' · ') };
       } catch (e) {
         return { ok: false, message: (e as Error).message };
       }

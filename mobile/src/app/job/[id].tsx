@@ -6,6 +6,7 @@ import * as Sharing from 'expo-sharing';
 
 import { Badge, Body, Button, Card, Chips, ErrorText, Label, ProgressBar, Screen, statusColor, useColors } from '@/components/ui';
 import { api, authHeaders, LANG_LABELS, STATUS_LABELS, url } from '@/lib/api';
+import { clockTime } from '@/lib/format';
 import { usePolling } from '@/lib/hooks';
 import { deleteOffline, offlineSupported, readOffline, saveOffline, type OfflineMeta } from '@/lib/offline';
 import { useSettings } from '@/lib/settings';
@@ -150,6 +151,9 @@ export default function JobScreen() {
                 {job.title ? ` · ${job.title}` : ''}
               </Body>
               {job.source_url ? <Body muted>Sumber: {job.source_url}</Body> : null}
+              {job.quota_wait_until ? (
+                <Body muted>Kuota LLM harian habis; terjemahan lanjut otomatis pukul {clockTime(job.quota_wait_until)}.</Body>
+              ) : null}
               {job.stage === 'fetching' ? <Body muted>Server sedang membuka link…</Body> : null}
               {job.stage === 'downloading' ? <Body muted>Server sedang mengunduh gambar chapter…</Body> : null}
               {job.fetch_error ? (
