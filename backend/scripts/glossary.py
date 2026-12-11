@@ -1,7 +1,7 @@
-"""Kelola glosarium per judul (SQLite).
+"""Manage per-title glossaries.
 
-Contoh:
-    python scripts/glossary.py add "Solo Leveling" "성진우" "Sung Jin-woo" --note "tokoh utama"
+Examples:
+    python scripts/glossary.py add "Solo Leveling" "성진우" "Sung Jin-woo" --note "main character"
     python scripts/glossary.py list "Solo Leveling"
     python scripts/glossary.py remove "Solo Leveling" "성진우"
 """
@@ -23,14 +23,14 @@ from app.services.glossary import delete_entry, find_title, get_or_create_title,
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
-    add = sub.add_parser("add", help="Tambah/ubah istilah")
+    add = sub.add_parser("add", help="Add or update a term")
     add.add_argument("title")
     add.add_argument("source")
     add.add_argument("target")
     add.add_argument("--note", default=None)
-    ls = sub.add_parser("list", help="Tampilkan glosarium judul")
+    ls = sub.add_parser("list", help="Show a title's glossary")
     ls.add_argument("title")
-    rm = sub.add_parser("remove", help="Hapus istilah")
+    rm = sub.add_parser("remove", help="Remove a term")
     rm.add_argument("title")
     rm.add_argument("source")
     args = p.parse_args()
@@ -43,14 +43,14 @@ def main() -> None:
         elif args.cmd == "list":
             title = find_title(session, args.title)
             if title is None:
-                sys.exit(f"Judul belum ada: {args.title}")
+                sys.exit(f"Title not found: {args.title}")
             for e in list_entries(session, title):
                 print(f"{e.source}\t→ {e.target}" + (f"\t({e.note})" if e.note else ""))
         elif args.cmd == "remove":
             title = find_title(session, args.title)
             if title is None or not delete_entry(session, title, args.source):
-                sys.exit("Istilah tidak ditemukan")
-            print("Dihapus")
+                sys.exit("Term not found")
+            print("Removed")
 
 
 if __name__ == "__main__":

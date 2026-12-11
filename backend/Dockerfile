@@ -1,7 +1,6 @@
-# Backend Panelingo (FastAPI + manga-image-translator).
-# Build dari folder backend/ setelah submodule di-clone:  git submodule update --init
-#   CPU:  docker build --build-arg TORCH_VARIANT=cpu -t panelingo-backend .
-#   GPU:  docker build -t panelingo-backend .   (torch dari PyPI sudah versi CUDA)
+# Panelingo backend
+# CPU: docker build --build-arg TORCH_VARIANT=cpu -t panelingo-backend .
+# GPU: docker build -t panelingo-backend .
 FROM python:3.13-slim
 
 ARG TORCH_VARIANT=cuda
@@ -9,7 +8,7 @@ ENV PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     HF_HUB_DISABLE_XET=1
 
-# git + compiler: pydensecrf dibangun dari source. libgl/libglib: OpenCV.
+# Build and OpenCV deps
 RUN apt-get update \
     && apt-get install -y --no-install-recommends git build-essential libgl1 libglib2.0-0 curl \
     && rm -rf /var/lib/apt/lists/*

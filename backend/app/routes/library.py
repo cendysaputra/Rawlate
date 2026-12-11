@@ -17,12 +17,12 @@ router = APIRouter(tags=["library"])
 def library(
     session: Annotated[Session, Depends(get_db)],
     status: Annotated[str | None, Query(description="queued | processing | done | failed")] = None,
-    title: Annotated[str | None, Query(description="Filter judul")] = None,
-    source_url: Annotated[str | None, Query(description="Filter URL sumber (browser in-app: pakai ulang chapter)")] = None,
+    title: Annotated[str | None, Query(description="Filter by title")] = None,
+    source_url: Annotated[str | None, Query(description="Filter by source URL")] = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> dict[str, Any]:
-    """Daftar chapter, terbaru dulu. Sampul = halaman 1 (asli; hasil kalau sudah selesai)."""
+    """List chapters, newest first."""
     query = select(Job).order_by(col(Job.created_at).desc())
     if status:
         query = query.where(Job.status == status)
@@ -41,5 +41,5 @@ def library(
 
 @router.get("/fonts")
 def fonts() -> dict[str, list[str]]:
-    """Font yang bisa dipilih per job (font engine + file .ttf/.otf di backend/fonts/)."""
+    """Available fonts."""
     return {"fonts": sorted(available_fonts())}

@@ -8,7 +8,7 @@ from app.services.webtoon import find_cuts, stitch_webtoon
 
 
 def slice_png(height: int, width: int = 300, *, gap_at: int | None = None, seed: int = 0) -> PageFile:
-    """Potongan 'bergambar' (noise) dengan opsional celah putih 40px di posisi gap_at."""
+    """Noise slice with gap."""
     rng = np.random.default_rng(seed)
     arr = rng.integers(0, 255, size=(height, width, 3), dtype=np.uint8)
     if gap_at is not None:
@@ -39,7 +39,7 @@ def test_find_cuts_forced_when_no_gap() -> None:
 
 
 def test_stitch_merges_slices_and_cuts_at_gap() -> None:
-    # 6 potongan x 300px = 1800px, celah putih di potongan ke-3 (y=600+100..140).
+    # gap in slice 3
     pages = [slice_png(300, seed=i, gap_at=100 if i == 2 else None) for i in range(6)]
     out = stitch_webtoon(pages, target_height=1000)
     assert heights(out) == [720, 1080]

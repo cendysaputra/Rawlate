@@ -1,4 +1,4 @@
-"""CRUD glosarium per judul."""
+"""Glossary CRUD."""
 
 from __future__ import annotations
 
@@ -58,7 +58,7 @@ def list_entries(session: Session, title: Title) -> list[GlossaryEntry]:
 
 
 def terms_for_title(session: Session, title_name: str) -> list[GlossaryTerm]:
-    """Glosarium dalam bentuk siap disisipkan ke prompt. Judul yang belum ada → kosong."""
+    """Glossary for prompts."""
     title = find_title(session, title_name)
     if title is None:
         return []

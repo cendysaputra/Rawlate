@@ -1,6 +1,6 @@
-"""Backend FastAPI Panelingo.
+"""Panelingo FastAPI backend.
 
-Jalankan:  uvicorn app.main:app --host 0.0.0.0 --port 8000
+Run:  uvicorn app.main:app --host 0.0.0.0 --port 8000
 """
 
 from __future__ import annotations
@@ -43,9 +43,9 @@ def gpu_info() -> dict[str, Any]:
 def require_api_key(request: Request, x_api_key: str | None = Header(default=None)) -> None:
     settings: Settings = request.app.state.settings
     if not settings.api_key:
-        raise HTTPException(503, "API_KEY belum diset di backend/.env")
+        raise HTTPException(503, "API_KEY is not set in backend/.env")
     if not x_api_key or not secrets.compare_digest(x_api_key, settings.api_key):
-        raise HTTPException(401, "X-API-Key salah atau tidak ada")
+        raise HTTPException(401, "Missing or invalid X-API-Key")
 
 
 def create_app(
@@ -63,7 +63,7 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         if not settings.api_key:
-            logger.warning("API_KEY kosong: semua endpoint selain /health akan ditolak.")
+            logger.warning("API_KEY is empty: every endpoint except /health will be rejected.")
         if start_worker:
             worker.start()
         yield
@@ -100,7 +100,7 @@ def _default_app() -> FastAPI:
     return create_app()
 
 
-# `uvicorn app.main:app`; dibuat lazy supaya import modul ini di tes tidak memuat engine.
+# Lazy app instance
 def __getattr__(name: str) -> Any:
     if name == "app":
         global app

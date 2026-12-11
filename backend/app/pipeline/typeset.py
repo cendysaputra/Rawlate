@@ -1,14 +1,4 @@
-"""Typesetting teks terjemahan ke dalam balon.
-
-Renderer bawaan engine menaruh teks di kotak teks hasil deteksi. Untuk manga Jepang kotak itu
-sempit dan tinggi (teks asli vertikal), jadi teks Latin horizontal jadi kolom kecil penuh
-pemenggalan ("seko-lah"); untuk teks Korea, teks bisa keluar dari balon.
-
-Di sini bentuk balon dicari dulu (area seragam di sekitar kotak teks pada gambar yang sudah
-di-inpaint), sisa glyph yang lolos inpainting di dalam balon dibersihkan, lalu teks di-wrap per
-kata (tanpa memenggal kata) mengikuti lebar balon per baris, dengan ukuran font sebesar mungkin
-dan baris yang seimbang, rata tengah.
-"""
+"""Fit translated text into bubbles."""
 
 from __future__ import annotations
 
@@ -23,24 +13,24 @@ from PIL import Image, ImageDraw, ImageFont
 
 from app.config import BACKEND_DIR
 
-DEFAULT_FONT = BACKEND_DIR / "fonts" / "ComicNeue-Bold.ttf"  # OFL, ikut di repo
+DEFAULT_FONT = BACKEND_DIR / "fonts" / "ComicNeue-Bold.ttf"  # bundled, OFL
 FALLBACK_FONT = BACKEND_DIR / "engine" / "fonts" / "Arial-Unicode-Regular.ttf"
 
-COLOR_TOLERANCE = 40  # selisih maksimum per kanal dari warna latar balon
-CLEAN_TOLERANCE = 10  # piksel balon yang lebih beda dari ini dianggap sisa glyph
-MIN_FILL_RATIO = 0.8  # area seragam / area balon terisi; lebih kecil → kemungkinan gambar, bukan balon
-MAX_BUBBLE_FRACTION = 0.35  # balon tidak mungkin lebih dari ini terhadap luas halaman
+COLOR_TOLERANCE = 40  # bubble color tolerance
+CLEAN_TOLERANCE = 10  # leftover glyph threshold
+MIN_FILL_RATIO = 0.8  # min fill ratio
+MAX_BUBBLE_FRACTION = 0.35  # max bubble area
 LINE_HEIGHT = 1.18
-SIZE_GROWTH = 1.15  # ukuran font maksimum relatif terhadap ukuran glyph teks asli
-TARGET_CAP_RATIO = 0.8  # tinggi huruf kapital / ukuran font yang dijadikan acuan
-CONDENSE = 0.9  # pemadatan horizontal maksimum untuk balon sempit
-CONDENSE_GAIN = 1.2  # dipakai hanya kalau ukuran font naik minimal segini
+SIZE_GROWTH = 1.15  # max size growth
+TARGET_CAP_RATIO = 0.8  # target cap height
+CONDENSE = 0.9  # max horizontal squeeze
+CONDENSE_GAIN = 1.2  # min squeeze gain
 
 
 @dataclass
 class Bubble:
-    mask: np.ndarray  # bool, ukuran halaman, balon terisi penuh (termasuk lubang teks)
-    uniform: np.ndarray  # bool, piksel yang memang berwarna latar balon
+    mask: np.ndarray  # filled bubble mask
+    uniform: np.ndarray  # background pixel mask
     color: tuple[int, int, int]
     label: int
 
@@ -60,7 +50,7 @@ class Layout:
     size: int
     lines: list[str]
     centers: list[tuple[float, float]]
-    condense: float = 1.0  # skala horizontal glyph (<1 = dipadatkan)
+    condense: float = 1.0  # horizontal scale
 
 
 @lru_cache(maxsize=256)
@@ -76,7 +66,7 @@ def _clip_box(box: Any, w: int, h: int) -> tuple[int, int, int, int]:
 
 
 def find_bubble(img: np.ndarray, box: tuple[int, int, int, int]) -> Bubble | None:
-    """Cari balon yang memuat kotak teks: komponen warna seragam tertutup di sekitar kotak."""
+    """Find the enclosing bubble."""
     h, w = img.shape[:2]
     x1, y1, x2, y2 = box
     bw, bh = x2 - x1, y2 - y1
@@ -97,14 +87,14 @@ def find_bubble(img: np.ndarray, box: tuple[int, int, int, int]) -> Bubble | Non
     label = int(ids[np.argmax(counts)])
     sx, sy, sw, sh, area = (int(v) for v in stats[label])
 
-    # Komponen yang menyentuh tepi jendela (dan jendela bukan tepi halaman) berarti bocor ke latar.
+    # Leaks into background
     if (sx == 0 and wx1 > 0) or (sy == 0 and wy1 > 0):
         return None
     if (sx + sw >= wx2 - wx1 and wx2 < w) or (sy + sh >= wy2 - wy1 and wy2 < h):
         return None
     if sw * sh > MAX_BUBBLE_FRACTION * w * h:
         return None
-    # Balon harus memuat sebagian besar kotak teks.
+    # Must cover text
     ix = max(0, min(x2, wx1 + sx + sw) - max(x1, wx1 + sx))
     iy = max(0, min(y2, wy1 + sy + sh) - max(y1, wy1 + sy))
     if ix * iy < 0.7 * bw * bh:
@@ -126,7 +116,7 @@ def find_bubble(img: np.ndarray, box: tuple[int, int, int, int]) -> Bubble | Non
 
 
 def _row_spans(mask: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Kolom kiri & kanan area teks per baris (-1/-2 untuk baris kosong)."""
+    """Row spans."""
     has = mask.any(axis=1)
     left = np.where(has, mask.argmax(axis=1), -1)
     right = np.where(has, mask.shape[1] - 1 - mask[:, ::-1].argmax(axis=1), -2)
@@ -134,7 +124,7 @@ def _row_spans(mask: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
 
 def _wrap(words: list[str], widths: list[float], measure: Any, space: float) -> list[str] | None:
-    """Wrap greedy per kata dengan lebar per baris berbeda; None kalau tidak muat."""
+    """Word wrap per row."""
     lines: list[str] = []
     current: list[str] = []
     cur_w = 0.0
@@ -148,7 +138,7 @@ def _wrap(words: list[str], widths: list[float], measure: Any, space: float) -> 
             if not current:
                 if ww > limit:
                     if limit <= 0:
-                        # Baris ini tidak punya ruang (mis. ujung balon); biarkan kosong.
+                        # No room here
                         lines.append("")
                         continue
                     return None
@@ -187,7 +177,7 @@ def _line_geometry(
 def fit_text(
     text: str, area: np.ndarray, font_path: str, max_size: int, min_size: int, condense: float = 1.0
 ) -> Layout:
-    """Ukuran font terbesar (dan baris paling seimbang) yang membuat teks muat di `area`."""
+    """Largest fitting size."""
     words = text.split()
     left, right = _row_spans(area)
     ys = np.nonzero(area.any(axis=1))[0]
@@ -214,7 +204,7 @@ def fit_text(
             lines = _wrap(words, widths, measure, space)
             if lines is None:
                 continue
-            # Seimbangkan: batas lebar terkecil yang masih muat dalam n baris.
+            # Balance lines
             lo_cap = max(measure(w) for w in words)
             hi_cap = max(widths)
             best = lines
@@ -227,7 +217,7 @@ def fit_text(
                     lo_cap = cap
             return _place(best, centers, top, lh, size, widths, condense)
 
-    # Tidak muat bahkan di ukuran minimum: wrap ke lebar kotak (kata panjang dipotong per huruf).
+    # Hard wrap fallback
     font = _font(font_path, min_size)
     width = float(xs[-1] - xs[0] + 1)
     lines = _hard_wrap(words, width, lambda s: float(font.getlength(s)) * condense)
@@ -245,7 +235,7 @@ def fit_text(
 def _place(
     lines: list[str], centers: list[float], top: float, lh: float, size: int, widths: list[float], condense: float
 ) -> Layout:
-    # Baris kosong di ujung (dari _wrap) dibuang, lalu blok dipusatkan ulang secara vertikal.
+    # Trim and recenter
     pairs = [(ln, cx) for ln, cx in zip(lines, centers, strict=False) if ln]
     shift = (len(widths) - len(pairs)) * lh / 2 if len(pairs) < len(widths) else 0.0
     out_centers = [(cx, top + shift + (i + 0.5) * lh) for i, (_, cx) in enumerate(pairs)]
@@ -274,7 +264,7 @@ def _hard_wrap(words: list[str], width: float, measure: Any) -> list[str]:
 
 
 def _text_area(block: Block, shape: tuple[int, int]) -> np.ndarray:
-    """Area untuk teks: balon (dikecilkan sedikit) atau kotak teks yang dilebarkan."""
+    """Text area mask."""
     h, w = shape
     if block.bubble is not None:
         mask = block.bubble.mask.astype(np.uint8)
@@ -286,7 +276,7 @@ def _text_area(block: Block, shape: tuple[int, int]) -> np.ndarray:
     y1 = min(b[1] for b in block.boxes)
     x2 = max(b[2] for b in block.boxes)
     y2 = max(b[3] for b in block.boxes)
-    # Teks asli vertikal (kotak tinggi-sempit): lebarkan supaya teks horizontal tidak jadi kolom.
+    # Widen vertical boxes
     bw, bh = x2 - x1, y2 - y1
     target_w = max(bw, int(bh * 0.75))
     cx = (x1 + x2) // 2
@@ -297,7 +287,7 @@ def _text_area(block: Block, shape: tuple[int, int]) -> np.ndarray:
 
 
 def _cap_scale(font_path: str) -> float:
-    """Koreksi ukuran untuk font yang huruf kapitalnya pendek (mis. Comic Neue), supaya tampak setara."""
+    """Cap height correction."""
     _, top, _, bottom = _font(font_path, 100).getbbox("H")
     ratio = max(1.0, float(bottom - top)) / 100
     return min(1.5, max(1.0, TARGET_CAP_RATIO / ratio))
@@ -312,7 +302,7 @@ def _glyph_bitmap(font_path: str, ch: str) -> bytes:
 
 
 def _font_has_glyphs(font_path: str, text: str) -> bool:
-    """False kalau ada karakter yang dirender sebagai glyph "tidak ada" (kotak .notdef)."""
+    """Check glyph coverage."""
     notdef = _glyph_bitmap(font_path, "\uffff")
     return all(ch.isspace() or _glyph_bitmap(font_path, ch) != notdef for ch in set(text))
 
@@ -322,7 +312,7 @@ def typeset(
     regions: list[Any],
     font_path: str | None = None,
 ) -> np.ndarray:
-    """Render terjemahan `regions` (TextBlock engine) ke `inpainted` (RGB uint8)."""
+    """Render translations."""
     out = inpainted.copy()
     h, w = out.shape[:2]
     min_size = max(12, round((h + w) / 170)) if max(h, w) < 6000 else 16
@@ -340,7 +330,7 @@ def typeset(
             ys, xs = np.nonzero(bubble.mask)
             key = (int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max()))
             if key in by_bubble:
-                # Beberapa kotak teks dalam satu balon → satu blok, urutan baca dipertahankan.
+                # Merge per bubble
                 existing = by_bubble[key]
                 existing.text = f"{existing.text} {text}"
                 existing.boxes.append(box)
@@ -358,13 +348,13 @@ def typeset(
             by_bubble[key] = block
         blocks.append(block)
 
-    # Bersihkan sisa glyph (mis. "…" yang tidak terbaca OCR) di dalam balon.
+    # Clean leftovers
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
     for block in blocks:
         if block.bubble is None:
             continue
         inner = cv2.erode(block.bubble.mask.astype(np.uint8), kernel).astype(bool)
-        # Ambang ketat: sisa inpainting yang samar (abu-abu muda) juga ikut dibersihkan.
+        # Strict threshold
         stray = np.abs(out.astype(np.int16) - np.array(block.bubble.color)).max(axis=2) > CLEAN_TOLERANCE
         out[inner & (stray | ~block.bubble.uniform)] = block.bubble.color
 
@@ -415,12 +405,12 @@ def _draw_condensed(
     stroke_fill: tuple[int, int, int] | None,
     condense: float,
 ) -> None:
-    """Gambar satu baris lalu padatkan secara horizontal sebelum ditempel."""
-    # bbox relatif terhadap titik jangkar; tidak simetris (kaki huruf g/y/p menjorok ke bawah).
+    """Draw squeezed line."""
+    # Asymmetric bbox
     x0, y0, x1, y1 = font.getbbox(line, anchor="mm", stroke_width=stroke)
     pad = 2
     w, h = int(x1 - x0) + 2 * pad, int(y1 - y0) + 2 * pad
-    ax, ay = pad - x0, pad - y0  # posisi jangkar di dalam layer
+    ax, ay = pad - x0, pad - y0  # anchor offset
     layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     ImageDraw.Draw(layer).text(
         (ax, ay), line, font=font, fill=(*fill, 255), anchor="mm", stroke_width=stroke, stroke_fill=stroke_fill

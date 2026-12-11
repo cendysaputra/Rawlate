@@ -13,7 +13,7 @@ def _now() -> datetime:
 
 
 class Title(SQLModel, table=True):
-    """Satu judul manga/manhwa/manhua. Glosarium menempel ke sini."""
+    """Comic title."""
 
     id: int | None = Field(default=None, primary_key=True)
     name: str = Field(index=True, unique=True)
@@ -22,26 +22,26 @@ class Title(SQLModel, table=True):
 
 
 class GlossaryEntry(SQLModel, table=True):
-    """Istilah/nama yang harus diterjemahkan konsisten untuk satu judul."""
+    """Glossary term."""
 
     __table_args__ = (UniqueConstraint("title_id", "source"),)
 
     id: int | None = Field(default=None, primary_key=True)
     title_id: int = Field(foreign_key="title.id", index=True)
-    source: str = Field(description="Teks di bahasa sumber, mis. 先輩 atau 김민수")
-    target: str = Field(description="Terjemahan baku, mis. Senpai atau Kim Min-su")
-    note: str | None = Field(default=None, description="Konteks opsional, mis. 'tokoh utama, laki-laki'")
+    source: str = Field(description="Source text, e.g. 先輩")
+    target: str = Field(description="Fixed translation, e.g. Senpai")
+    note: str | None = Field(default=None, description="Optional context note")
     created_at: datetime = Field(default_factory=_now)
 
 
 class Job(SQLModel, table=True):
-    """Satu chapter / kumpulan halaman yang diterjemahkan."""
+    """Translation job (chapter)."""
 
     id: str = Field(primary_key=True, description="uuid hex")
-    name: str = Field(description="Nama chapter (dari nama file atau isian pengguna)")
+    name: str = Field(description="Chapter name")
     title_id: int | None = Field(default=None, foreign_key="title.id", index=True)
     source: str = Field(default="upload", description="upload | browser | share")
-    source_url: str | None = Field(default=None, description="URL halaman web asal (mode browser)")
+    source_url: str | None = Field(default=None, description="Source page URL")
     options_json: str = Field(description="TranslationOptions + font, JSON")
     status: str = Field(default="queued", index=True, description="queued | processing | done | failed")
     total_pages: int = 0
@@ -57,23 +57,23 @@ class Page(SQLModel, table=True):
 
     id: int | None = Field(default=None, primary_key=True)
     job_id: str = Field(foreign_key="job.id", index=True)
-    index: int = Field(description="Nomor halaman, mulai 1")
+    index: int = Field(description="1-based page number")
     original_name: str
-    original_path: str = Field(description="Relatif terhadap folder storage")
-    result_path: str | None = Field(default=None, description="Relatif terhadap folder storage")
+    original_path: str = Field(description="Relative to storage")
+    result_path: str | None = Field(default=None, description="Relative to storage")
     image_hash: str = Field(index=True)
     status: str = Field(default="queued", description="queued | processing | done | failed")
     error: str | None = None
-    regions_json: str | None = Field(default=None, description="[{id, text, translation}] urutan baca")
+    regions_json: str | None = Field(default=None, description="Regions in reading order")
     seconds: float | None = None
     from_cache: bool = False
     edited: bool = False
-    rerender: bool = Field(default=False, description="Antre render ulang dengan terjemahan tersimpan (tanpa LLM)")
+    rerender: bool = Field(default=False, description="Re-render queued (no LLM)")
     edit_count: int = 0
 
 
 class PageCache(SQLModel, table=True):
-    """Hasil per (hash gambar + opsi terjemahan), supaya halaman sama tidak diterjemahkan dua kali."""
+    """Cached page result."""
 
     key: str = Field(primary_key=True)
     result_path: str

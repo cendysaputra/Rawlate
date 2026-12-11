@@ -1,10 +1,4 @@
-"""Gabung ulang webtoon yang dipotong-potong situs (Fase 5).
-
-Banyak situs memecah satu chapter webtoon jadi puluhan potongan pendek, dan balon teks sering
-terbelah di batas potongan. Potongan berurutan dengan lebar sama disambung jadi satu strip,
-lalu strip dipotong ulang di baris yang "kosong" (warna seragam, biasanya celah antar panel)
-supaya balon tetap utuh dan tiap halaman tidak terlalu tinggi untuk detektor.
-"""
+"""Restitch sliced webtoons."""
 
 from __future__ import annotations
 
@@ -16,9 +10,9 @@ from PIL import Image
 from app.services.storage import PageFile
 
 TARGET_HEIGHT = 4000
-# Cari baris potong antara 60% dan 100% target; kalau tidak ada baris kosong, potong paksa di target.
+# Cut window
 SEARCH_FROM = 0.6
-# Simpangan baku kecerahan per baris di bawah ini dianggap baris kosong.
+# Blank row threshold
 BLANK_STD = 3.0
 WIDTH_TOLERANCE = 2
 
@@ -39,7 +33,7 @@ def _group_by_width(pages: list[PageFile], widths: list[int]) -> list[list[int]]
 
 
 def find_cuts(gray: np.ndarray, target: int = TARGET_HEIGHT) -> list[int]:
-    """Posisi baris potong (eksklusif) untuk strip `gray` (H x W). Selalu diakhiri tinggi strip."""
+    """Find cut rows."""
     height = gray.shape[0]
     row_std = gray.std(axis=1)
     cuts: list[int] = []
@@ -48,7 +42,7 @@ def find_cuts(gray: np.ndarray, target: int = TARGET_HEIGHT) -> list[int]:
         lo, hi = pos + int(target * SEARCH_FROM), pos + target
         blank = np.flatnonzero(row_std[lo:hi] < BLANK_STD)
         if blank.size:
-            # Ambil baris kosong paling bawah, lalu geser ke tengah deretan baris kosong itu.
+            # Center in gap
             end = lo + int(blank[-1])
             start = end
             while start - 1 >= lo and row_std[start - 1] < BLANK_STD:
@@ -63,7 +57,7 @@ def find_cuts(gray: np.ndarray, target: int = TARGET_HEIGHT) -> list[int]:
 
 
 def stitch_webtoon(pages: list[PageFile], *, target_height: int = TARGET_HEIGHT) -> list[PageFile]:
-    """Sambung potongan berlebar sama, potong ulang di celah panel. Halaman lain tidak diubah."""
+    """Restitch strips."""
     if len(pages) < 2:
         return pages
     widths: list[int] = []
@@ -92,7 +86,7 @@ def stitch_webtoon(pages: list[PageFile], *, target_height: int = TARGET_HEIGHT)
 
 
 def _pad(arr: np.ndarray, width: int) -> np.ndarray:
-    """Lebarkan potongan yang 1-2 px lebih sempit dengan warna piksel tepi kanan."""
+    """Pad narrow slices."""
     missing = width - arr.shape[1]
     edge = np.repeat(arr[:, -1:, :], missing, axis=1)
     return np.concatenate([arr, edge], axis=1)

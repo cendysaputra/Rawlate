@@ -10,9 +10,9 @@ services:
     ports:
       - "8000:8000"
     volumes:
-      - ./storage:/app/storage          # hasil, cache, database
-      - models:/app/engine/models       # model engine (beberapa GB, diunduh sekali)
-      - ./fonts:/app/fonts              # font tambahan (.ttf/.otf)
+      - ./storage:/app/storage          # results, cache, db
+      - models:/app/engine/models       # engine models
+      - ./fonts:/app/fonts              # extra fonts
     restart: unless-stopped
 
 volumes:

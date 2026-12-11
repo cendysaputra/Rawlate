@@ -1,4 +1,4 @@
-"""Tes typesetter: balon terdeteksi, sisa glyph dibersihkan, teks muat tanpa memenggal kata."""
+"""Typesetter tests."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ class FakeRegion:
 
 
 def make_page() -> np.ndarray:
-    page = np.full((600, 500, 3), 200, dtype=np.uint8)  # latar abu-abu (bukan balon)
+    page = np.full((600, 500, 3), 200, dtype=np.uint8)  # gray background
     cv2.ellipse(page, (250, 300), (80, 180), 0, 0, 360, (255, 255, 255), -1)
     cv2.ellipse(page, (250, 300), (80, 180), 0, 0, 360, (0, 0, 0), 3)
     return page
@@ -50,12 +50,12 @@ def test_fit_text_never_breaks_words() -> None:
 
 def test_typeset_cleans_leftover_and_draws_inside_bubble() -> None:
     page = make_page()
-    page[150:156, 240:260] = 120  # sisa glyph yang lolos inpainting
+    page[150:156, 240:260] = 120  # leftover glyph
     out = typeset(page, [FakeRegion((235, 180, 265, 420), "Selamat pagi!")])
     assert (out[150:156, 240:260] == 255).all()
     dark = np.nonzero(out[130:470, 180:320].max(axis=2) < 100)
-    assert len(dark[0]) > 50  # teks tergambar di dalam balon
-    assert (out[:, :150] == 200).all()  # di luar balon tidak berubah
+    assert len(dark[0]) > 50  # text drawn
+    assert (out[:, :150] == 200).all()  # outside untouched
 
 
 def test_condensed_text_keeps_descenders() -> None:
@@ -76,7 +76,7 @@ def test_condensed_text_keeps_descenders() -> None:
     top_n, bottom_n = ink_rows(normal)
     top_d, bottom_d = ink_rows(dense)
     assert abs(top_n - top_d) <= 1
-    assert abs(bottom_n - bottom_d) <= 1  # kaki huruf g/p tidak terpotong
+    assert abs(bottom_n - bottom_d) <= 1  # descenders intact
 
 
 def test_glyph_check_accepts_latin_and_rejects_cjk() -> None:

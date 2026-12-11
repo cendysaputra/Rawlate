@@ -19,7 +19,7 @@ from app.services.glossary import get_or_create_title, terms_for_title, upsert_e
 
 
 class FakeTranslator(LLMTranslator):
-    """Mengembalikan respons yang sudah disiapkan, berurutan."""
+    """Canned responses."""
 
     def __init__(self, responses: list[str]) -> None:
         super().__init__(Settings(llm_max_retries=2, _env_file=None))
@@ -47,23 +47,23 @@ def test_parse_code_fence() -> None:
 @pytest.mark.parametrize(
     ("raw", "msg"),
     [
-        ("bukan json", "JSON tidak valid"),
-        ('{"foo": 1}', "struktur JSON salah"),
+        ("not json", "Invalid JSON"),
+        ('{"foo": 1}', "Wrong JSON shape"),
         (_resp({0: "a"}), "id hilang"),
-        (_resp({0: "a", 1: "b", 5: "c"}), "id tidak dikenal"),
-        (json.dumps({"translations": [{"id": 0, "translation": "a"}, {"id": 0, "translation": "b"}]}), "lebih dari sekali"),
+        (_resp({0: "a", 1: "b", 5: "c"}), "unknown id"),
+        (json.dumps({"translations": [{"id": 0, "translation": "a"}, {"id": 0, "translation": "b"}]}), "more than once"),
     ],
 )
 def test_parse_invalid(raw: str, msg: str) -> None:
     with pytest.raises(InvalidOutputError, match=msg):
-        parse_translations(raw, [0, 1] if "tidak dikenal" in msg or "hilang" in msg else [0])
+        parse_translations(raw, [0, 1] if "unknown" in msg or "hilang" in msg else [0])
 
 
 async def test_translate_page_skips_empty_and_keeps_order() -> None:
     fake = FakeTranslator([_resp({0: "Selamat pagi!", 2: "Ayo pulang"})])
     out = await fake.translate_page(["おはよう！", "  ", "帰ろう"], TranslationOptions(source_lang="ja"))
     assert out == ["Selamat pagi!", "", "Ayo pulang"]
-    assert '"id": 1' not in fake.prompts[0]  # teks kosong tidak dikirim
+    assert '"id": 1' not in fake.prompts[0]  # empty skipped
 
 
 async def test_translate_page_retries_with_feedback() -> None:
@@ -75,12 +75,12 @@ async def test_translate_page_retries_with_feedback() -> None:
 
 
 class TruncatingTranslator(FakeTranslator):
-    """Percobaan pertama gagal di level provider (mis. output terpotong)."""
+    """First attempt fails."""
 
     async def _complete(self, system: str, user: str) -> str:
         if not self.prompts:
             self.prompts.append(user)
-            raise InvalidOutputError("output terpotong (max_tokens)")
+            raise InvalidOutputError("output truncated (max_tokens)")
         return await super()._complete(system, user)
 
 
@@ -88,7 +88,7 @@ async def test_translate_page_retries_provider_level_invalid_output() -> None:
     fake = TruncatingTranslator([_resp({0: "Halo"})])
     assert await fake.translate_page(["안녕"], TranslationOptions()) == ["Halo"]
     assert fake.usage.retries == 1
-    assert "terpotong" in fake.prompts[1]
+    assert "truncated" in fake.prompts[1]
 
 
 async def test_translate_page_gives_up() -> None:
@@ -128,7 +128,7 @@ def test_glossary_roundtrip(tmp_path) -> None:
         assert terms_for_title(s, "Belum Ada") == []
 
 
-# --- Provider dengan client palsu (tanpa jaringan) ---------------------------------
+# --- Fake clients ---
 
 from types import SimpleNamespace  # noqa: E402
 

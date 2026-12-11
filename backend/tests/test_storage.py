@@ -53,24 +53,24 @@ def test_extract_cbz_orders_and_skips_junk() -> None:
 
 
 def test_extract_rejects_bad_inputs() -> None:
-    with pytest.raises(UploadError, match="rusak"):
-        extract_archive(b"bukan zip", **LIMITS)
-    with pytest.raises(UploadError, match="tidak berisi gambar"):
+    with pytest.raises(UploadError, match="Corrupt"):
+        extract_archive(b"not zip", **LIMITS)
+    with pytest.raises(UploadError, match="contains no images"):
         extract_archive(make_zip({"a.txt": b"x"}), **LIMITS)
-    with pytest.raises(UploadError, match="Bukan gambar"):
+    with pytest.raises(UploadError, match="Not a valid image"):
         extract_archive(make_zip({"a.png": b"palsu"}), **LIMITS)
-    with pytest.raises(UploadError, match="terlalu besar"):
+    with pytest.raises(UploadError, match="too large"):
         extract_archive(make_zip({"a.png": png_bytes(size=(500, 500))}), max_total_bytes=100, max_pages=10)
-    with pytest.raises(UploadError, match="Terlalu banyak"):
+    with pytest.raises(UploadError, match="Too many"):
         extract_archive(make_zip({f"{i}.png": png_bytes() for i in range(3)}), max_total_bytes=10**7, max_pages=2)
 
 
 def test_collect_pages_mixed() -> None:
     files = [("b10.png", png_bytes()), ("b2.png", png_bytes()), ("a.cbz", make_zip({"2.png": png_bytes(), "1.png": png_bytes()}))]
     assert [p.name for p in collect_pages(files, **LIMITS)] == ["1.png", "2.png", "b2.png", "b10.png"]
-    with pytest.raises(UploadError, match="tidak didukung"):
+    with pytest.raises(UploadError, match="Unsupported"):
         collect_pages([("x.pdf", b"%PDF")], **LIMITS)
-    with pytest.raises(UploadError, match="Tidak ada"):
+    with pytest.raises(UploadError, match="No files"):
         collect_pages([], **LIMITS)
 
 

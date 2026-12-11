@@ -1,4 +1,4 @@
-# Override untuk GPU NVIDIA (butuh NVIDIA Container Toolkit).
+# NVIDIA GPU override
 services:
   backend:
     build:

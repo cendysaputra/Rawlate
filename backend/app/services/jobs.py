@@ -1,4 +1,4 @@
-"""Pembuatan job, kunci cache, dan bentuk data untuk API."""
+"""Jobs, cache keys, API shapes."""
 
 from __future__ import annotations
 
@@ -15,18 +15,18 @@ from app.pipeline.schemas import HonorificMode, SourceLang, TranslationOptions
 from app.services.glossary import get_or_create_title, terms_for_title
 from app.services.storage import PageFile, Storage, sha256
 
-CACHE_VERSION = "4"  # naikkan kalau prompt/pipeline berubah dan cache lama harus diabaikan
+CACHE_VERSION = "4"  # bump to invalidate
 
 
 class JobOptions(BaseModel):
-    """Opsi yang dipilih saat membuat job. Disimpan di Job.options_json."""
+    """Job options."""
 
     source_lang: SourceLang = "auto"
     honorifics: HonorificMode = "keep"
     translate_sfx: bool = False
     instructions: str | None = Field(default=None, max_length=2000)
     font: str | None = None
-    model: str | None = Field(default=None, description="Override LLM_MODEL untuk job ini")
+    model: str | None = Field(default=None, description="Per-job LLM_MODEL")
 
 
 def now() -> datetime:
@@ -47,7 +47,7 @@ def create_job(
     title_row = get_or_create_title(session, title.strip()) if title and title.strip() else None
     job = Job(
         id=uuid.uuid4().hex,
-        name=name.strip() or "Tanpa nama",
+        name=name.strip() or "Untitled",
         title_id=title_row.id if title_row else None,
         source=source,
         source_url=source_url,
@@ -82,7 +82,7 @@ def job_title(session: Session, job: Job) -> str | None:
 
 
 def translation_options(session: Session, job: Job) -> TranslationOptions:
-    """Opsi terjemahan lengkap, dengan glosarium TERBARU dari judulnya."""
+    """Options with latest glossary."""
     opts = job_options(job)
     title = job_title(session, job)
     return TranslationOptions(
@@ -96,7 +96,7 @@ def translation_options(session: Session, job: Job) -> TranslationOptions:
 
 
 def cache_key(image_hash: str, options: TranslationOptions, *, font: str | None, provider: str, model: str) -> str:
-    """Halaman sama + opsi sama (termasuk glosarium, font, model) → hasil sama."""
+    """Page cache key."""
     fingerprint = {
         "v": CACHE_VERSION,
         "image": image_hash,
@@ -109,7 +109,7 @@ def cache_key(image_hash: str, options: TranslationOptions, *, font: str | None,
 
 
 def refresh_job_status(session: Session, job: Job) -> None:
-    """Hitung ulang progres job dari status halamannya."""
+    """Recompute job progress."""
     pages = list(session.exec(select(Page).where(Page.job_id == job.id)))
     job.total_pages = len(pages)
     job.done_pages = sum(p.status == "done" for p in pages)
@@ -141,7 +141,7 @@ def page_to_dict(page: Page) -> dict[str, Any]:
         "seconds": page.seconds,
         "from_cache": page.from_cache,
         "edited": page.edited,
-        # Berubah setiap gambar hasil berubah (render ulang setelah edit) → dipakai app untuk cache-busting.
+        # Cache-busting version
         "version": page.result_path.rsplit("/", 1)[-1] if page.result_path else None,
         "rerender_pending": page.rerender,
     }

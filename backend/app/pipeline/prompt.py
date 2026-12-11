@@ -1,4 +1,4 @@
-"""Prompt untuk translator LLM."""
+"""LLM translator prompts."""
 
 from __future__ import annotations
 

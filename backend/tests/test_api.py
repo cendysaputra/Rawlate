@@ -21,7 +21,7 @@ KEY = {"X-API-Key": "rahasia"}
 
 
 class FakeProcessor:
-    """Membalik warna gambar; teks palsu. Mencatat setiap panggilan."""
+    """Fake processor."""
 
     def __init__(self) -> None:
         self.calls: list[dict] = []
@@ -39,7 +39,7 @@ class FakeProcessor:
         self.calls.append({"options": options, "font": font, "model": model, "fixed": fixed_translations})
         if self.fail_next:
             self.fail_next = False
-            raise RuntimeError("model menolak")
+            raise RuntimeError("model refused")
         buf = io.BytesIO()
         ImageOps.invert(image.convert("RGB")).save(buf, format="PNG")
         regions = fixed_translations or [Region("おはよう", "Selamat pagi"), Region("ドン", "")]
@@ -100,7 +100,7 @@ def test_full_flow(env: tuple[TestClient, FakeProcessor]) -> None:
     assert proc.calls[0]["options"].honorifics == "adapt"
 
     result = Image.open(io.BytesIO(client.get(f"/jobs/{jid}/pages/1", headers=KEY).content))
-    assert result.getpixel((0, 0)) == (255, 255, 255)  # halaman 1 = 2.png (hitam) dibalik
+    assert result.getpixel((0, 0)) == (255, 255, 255)  # page 1 inverted
     original = client.get(f"/jobs/{jid}/pages/1/original", headers=KEY)
     assert original.status_code == 200 and Image.open(io.BytesIO(original.content)).getpixel((0, 0)) == (0, 0, 0)
 
@@ -129,13 +129,13 @@ def test_cache_reuses_result(env: tuple[TestClient, FakeProcessor]) -> None:
     a = upload(client, [("1.png", img)], source_lang="ko")
     drain(client)
     b = upload(client, [("lain.png", img)], source_lang="ko")
-    c = upload(client, [("1.png", img)], source_lang="ja")  # opsi beda → tidak pakai cache
+    c = upload(client, [("1.png", img)], source_lang="ja")  # new options, no cache
     drain(client)
     assert len(proc.calls) == 2
     pages_b = client.get(f"/jobs/{b['id']}", headers=KEY).json()["pages"]
     assert pages_b[0]["from_cache"] is True
     assert client.get(f"/jobs/{c['id']}", headers=KEY).json()["pages"][0]["from_cache"] is False
-    # Menghapus job pertama tidak merusak job lain yang memakai cache yang sama.
+    # Shared cache survives
     client.delete(f"/jobs/{a['id']}", headers=KEY)
     assert client.get(f"/jobs/{b['id']}/pages/1", headers=KEY).status_code == 200
 
@@ -162,7 +162,7 @@ def test_edit_and_rerender(env: tuple[TestClient, FakeProcessor]) -> None:
     r = client.put(f"/jobs/{jid}/pages/1/text", headers=KEY, json={"regions": [{"id": 0, "translation": " Pagi! "}]})
     assert r.status_code == 202 and r.json()["rerender_pending"] is True
     assert client.get(f"/jobs/{jid}/download", headers=KEY).status_code == 409
-    # Hasil lama tetap bisa dibaca selama menunggu render ulang.
+    # Old result served
     assert client.get(f"/jobs/{jid}/pages/1", headers=KEY).status_code == 200
     drain(client)
 
@@ -181,7 +181,7 @@ def test_change_font_rerenders_chapter(env: tuple[TestClient, FakeProcessor]) ->
     font = client.get("/fonts", headers=KEY).json()["fonts"][0]
     jid = upload(client, [("1.png", png_bytes()), ("2.png", png_bytes("red"))])["id"]
     drain(client)
-    assert client.post(f"/jobs/{jid}/font", headers=KEY, json={"font": "tidak-ada.ttf"}).status_code == 422
+    assert client.post(f"/jobs/{jid}/font", headers=KEY, json={"font": "missing.ttf"}).status_code == 422
 
     r = client.post(f"/jobs/{jid}/font", headers=KEY, json={"font": font})
     assert r.status_code == 202 and r.json()["rerender_pages"] == 2
@@ -200,8 +200,8 @@ def test_failed_page_and_retry(env: tuple[TestClient, FakeProcessor]) -> None:
     drain(client)
     job = client.get(f"/jobs/{jid}", headers=KEY).json()
     assert job["status"] == "done" and job["failed_pages"] == 1
-    assert "model menolak" in job["pages"][0]["error"]
-    # Halaman gagal ikut di CBZ memakai gambar asli.
+    assert "model refused" in job["pages"][0]["error"]
+    # Failed page fallback
     assert len(zipfile.ZipFile(io.BytesIO(client.get(f"/jobs/{jid}/download", headers=KEY).content)).namelist()) == 2
 
     assert client.post(f"/jobs/{jid}/pages/2/retry", headers=KEY).status_code == 409
@@ -216,16 +216,16 @@ def test_all_failed_marks_job_failed(env: tuple[TestClient, FakeProcessor]) -> N
     jid = upload(client, [("1.png", png_bytes())])["id"]
     drain(client)
     job = client.get(f"/jobs/{jid}", headers=KEY).json()
-    assert job["status"] == "failed" and "model menolak" in job["error"]
+    assert job["status"] == "failed" and "model refused" in job["error"]
 
 
 def test_upload_validation(env: tuple[TestClient, FakeProcessor]) -> None:
     client, _ = env
     r = client.post("/jobs", headers=KEY, files=[("files", ("a.pdf", b"%PDF"))])
-    assert r.status_code == 422 and "tidak didukung" in r.json()["detail"]
+    assert r.status_code == 422 and "Unsupported" in r.json()["detail"]
     r = client.post("/jobs", headers=KEY, files=[("files", ("a.png", png_bytes()))], data={"source_lang": "fr"})
     assert r.status_code == 422
-    r = client.post("/jobs", headers=KEY, files=[("files", ("a.png", png_bytes()))], data={"font": "tidak-ada"})
+    r = client.post("/jobs", headers=KEY, files=[("files", ("a.png", png_bytes()))], data={"font": "missing"})
     assert r.status_code == 422
 
 
@@ -242,7 +242,7 @@ def test_recover_requeues_processing(env: tuple[TestClient, FakeProcessor]) -> N
     client, _ = env
     jid = upload(client, [("1.png", png_bytes())])["id"]
     worker = client.app_state.worker  # type: ignore[attr-defined]
-    assert worker._claim_next() == (jid, 1)  # disimulasikan: server mati di tengah proses
+    assert worker._claim_next() == (jid, 1)  # simulate crash
     assert client.get(f"/jobs/{jid}", headers=KEY).json()["pages"][0]["status"] == "processing"
     worker.recover()
     assert client.get(f"/jobs/{jid}", headers=KEY).json()["pages"][0]["status"] == "queued"

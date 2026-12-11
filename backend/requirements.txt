@@ -1,5 +1,4 @@
-# Dependency backend di luar engine. Engine: pip install -r engine/requirements.txt
-# (fastapi, uvicorn, python-multipart, httpx sudah ikut dari engine; dipin minimum di sini juga)
+# Backend dependencies
 anthropic>=2.14,<3
 openai>=3.28,<4
 fastapi>=0.143

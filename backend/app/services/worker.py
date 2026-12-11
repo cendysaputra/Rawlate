@@ -1,9 +1,4 @@
-"""Worker antrean: satu thread, satu halaman pada satu waktu.
-
-Engine sangat berat (CPU/GPU) dan memblokir, jadi dijalankan di thread terpisah dengan event
-loop sendiri. API hanya menulis job/halaman ke SQLite lalu membangunkan worker; status dibaca
-dari database. Antrean bertahan saat server restart (halaman `processing` dikembalikan ke `queued`).
-"""
+"""Single-thread page worker."""
 
 from __future__ import annotations
 
@@ -45,9 +40,9 @@ class Worker:
         self._wake = threading.Event()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
-        self.current: tuple[str, int] | None = None  # (job_id, page index) yang sedang diproses
+        self.current: tuple[str, int] | None = None  # current page
 
-    # --- siklus hidup -----------------------------------------------------------------
+    # --- lifecycle ---
 
     def start(self) -> None:
         self.recover()
@@ -64,7 +59,7 @@ class Worker:
         self._wake.set()
 
     def recover(self) -> None:
-        """Halaman yang terputus di tengah proses (server mati) diantrekan ulang."""
+        """Requeue interrupted pages."""
         with Session(self.db) as s:
             for page in s.exec(select(Page).where(Page.status == "processing")):
                 page.status = "queued"
@@ -82,7 +77,7 @@ class Worker:
         finally:
             loop.close()
 
-    # --- satu langkah -----------------------------------------------------------------
+    # --- one step ---
 
     def _claim_next(self) -> tuple[str, int] | None:
         with Session(self.db) as s:
@@ -104,7 +99,7 @@ class Worker:
             return job.id, page.index
 
     async def run_once(self) -> bool:
-        """Proses satu halaman. Return False kalau antrean kosong."""
+        """Process one page."""
         claimed = self._claim_next()
         if claimed is None:
             return False
@@ -154,15 +149,15 @@ class Worker:
                 else:
                     result_rel = self.storage.save_cache(key, out.png)
                     self._store_cache(key, result_rel, regions)
-        except Exception as e:  # noqa: BLE001 - simpan error per halaman, lanjut ke halaman lain
-            logger.exception("Gagal memproses %s halaman %d", job_id, index)
+        except Exception as e:  # noqa: BLE001
+            logger.exception("Failed to process %s page %d", job_id, index)
             error = f"{type(e).__name__}: {e}"
 
         seconds = round(time.perf_counter() - start, 2)
         with Session(self.db) as s:
             page = s.exec(select(Page).where(Page.job_id == job_id, Page.index == index)).first()
             job = s.get(Job, job_id)
-            if page is None or job is None:  # job dihapus saat sedang diproses
+            if page is None or job is None:  # job deleted
                 return
             if error is None:
                 page.status = "done"
@@ -173,14 +168,14 @@ class Worker:
                 if rerender:
                     page.edit_count += 1
                     page.edited = True
-                    # Pertahankan terjemahan editan pengguna; engine hanya mengisi ulang teks sumber.
+                    # Keep user edits
                     page.regions_json = regions_to_json(regions)
                 else:
                     page.regions_json = regions_to_json(regions)
             elif rerender:
-                # Render ulang gagal: hasil lama tetap dipakai.
+                # Keep old result
                 page.status = "done" if page.result_path else "failed"
-                page.error = f"Render ulang gagal: {error}"
+                page.error = f"Re-render failed: {error}"
             else:
                 page.status = "failed"
                 page.error = error

@@ -14,7 +14,7 @@ _engine: Engine | None = None
 
 
 def get_engine(database_url: str | None = None) -> Engine:
-    """Engine global; `database_url` hanya dipakai saat pertama dibuat (atau untuk tes)."""
+    """Shared database engine."""
     global _engine
     if database_url is not None:
         return _make_engine(database_url)

@@ -1,4 +1,4 @@
-"""Dependency bersama untuk route."""
+"""Shared route dependencies."""
 
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ def get_app_settings(request: Request) -> Settings:
 def load_job(session: Session, job_id: str) -> Job:
     job = session.get(Job, job_id)
     if job is None:
-        raise HTTPException(404, "Job tidak ditemukan")
+        raise HTTPException(404, "Job not found")
     return job
 
 
@@ -41,5 +41,5 @@ def load_page(session: Session, job_id: str, index: int) -> Page:
     load_job(session, job_id)
     page = session.exec(select(Page).where(Page.job_id == job_id, Page.index == index)).first()
     if page is None:
-        raise HTTPException(404, "Halaman tidak ditemukan")
+        raise HTTPException(404, "Page not found")
     return page

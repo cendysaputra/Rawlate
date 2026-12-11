@@ -29,7 +29,7 @@ class EntryIn(BaseModel):
 def _load_title(session: Session, title_id: int) -> Title:
     title = session.get(Title, title_id)
     if title is None:
-        raise HTTPException(404, "Judul tidak ditemukan")
+        raise HTTPException(404, "Title not found")
     return title
 
 
@@ -58,7 +58,7 @@ def get_glossary(title_id: int, session: DB) -> dict[str, Any]:
 
 @router.put("/{title_id}/glossary")
 def put_entry(title_id: int, body: EntryIn, session: DB) -> dict[str, Any]:
-    """Tambah atau ubah satu istilah (kunci: teks sumber). Berlaku untuk halaman yang diproses setelahnya."""
+    """Upsert glossary term."""
     title = _load_title(session, title_id)
     entry = upsert_entry(session, title, body.source.strip(), body.target.strip(), body.note)
     return glossary_entry_to_dict(entry)
@@ -68,5 +68,5 @@ def put_entry(title_id: int, body: EntryIn, session: DB) -> dict[str, Any]:
 def remove_entry(title_id: int, source: str, session: DB) -> Response:
     title = _load_title(session, title_id)
     if not delete_entry(session, title, source):
-        raise HTTPException(404, "Istilah tidak ditemukan")
+        raise HTTPException(404, "Term not found")
     return Response(status_code=204)

@@ -1,9 +1,9 @@
-"""Fase 0: uji engine manga-image-translator memakai translator bawaan.
+"""Phase 0: test the engine with its built-in translator.
 
-Menerjemahkan semua gambar di backend/storage/samples/ ke backend/storage/samples_out/,
-lalu mencatat waktu proses per halaman ke samples_out/report.json dan report.md.
+Translates backend/storage/samples/ into backend/storage/samples_out/
+and writes timings to report.json and report.md.
 
-Contoh:
+Examples:
     python scripts/test_engine.py
     python scripts/test_engine.py --translator sugoi --target-lang ENG
     python scripts/test_engine.py --use-gpu
@@ -28,11 +28,10 @@ DEFAULT_INPUT = BACKEND_DIR / "storage" / "samples"
 DEFAULT_OUTPUT = BACKEND_DIR / "storage" / "samples_out"
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
 
-# Engine bukan package terinstal; jalankan dari folder engine supaya model
-# tersimpan di backend/engine/models dan import `manga_translator` berhasil.
+# Run from engine dir
 sys.path.insert(0, str(ENGINE_DIR))
 
-# Download model HuggingFace lewat HTTPS biasa (protokol Xet sering diblokir proxy/firewall).
+# Disable Xet downloads
 os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
 
 
@@ -55,27 +54,27 @@ class PageResult:
 
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("-i", "--input", type=Path, default=DEFAULT_INPUT, help="Folder gambar sampel")
-    p.add_argument("-o", "--output", type=Path, default=DEFAULT_OUTPUT, help="Folder hasil")
+    p.add_argument("-i", "--input", type=Path, default=DEFAULT_INPUT, help="Sample image folder")
+    p.add_argument("-o", "--output", type=Path, default=DEFAULT_OUTPUT, help="Output folder")
     p.add_argument(
         "--translator",
         default="nllb",
-        help="Translator bawaan engine (default: nllb, offline dan mendukung Bahasa Indonesia). "
-        "Contoh lain: sugoi (JPN->ENG), m2m100, nllb_big.",
+        help="Built-in engine translator (default: nllb, offline, supports Indonesian). "
+        "Others: sugoi (JPN->ENG), m2m100, nllb_big.",
     )
-    p.add_argument("--target-lang", default="IND", help="Kode bahasa target engine (default: IND)")
+    p.add_argument("--target-lang", default="IND", help="Engine target language code (default: IND)")
     p.add_argument("--detector", default=None, help="Override detector (default engine: default)")
-    p.add_argument("--ocr", default=None, help="Override OCR (mis. 48px, mocr)")
-    p.add_argument("--ocr-prob", type=float, default=None, help="Ambang minimum probabilitas OCR (mis. 0.1)")
-    p.add_argument("--inpainter", default=None, help="Override inpainter (mis. lama_large, none)")
+    p.add_argument("--ocr", default=None, help="Override OCR (e.g. 48px, mocr)")
+    p.add_argument("--ocr-prob", type=float, default=None, help="Minimum OCR probability (e.g. 0.1)")
+    p.add_argument("--inpainter", default=None, help="Override inpainter (e.g. lama_large, none)")
     p.add_argument(
         "--direction",
         default="horizontal",
         choices=["auto", "horizontal", "vertical"],
-        help="Arah teks hasil render (default: horizontal, cocok untuk Bahasa Indonesia)",
+        help="Rendered text direction (default: horizontal)",
     )
-    p.add_argument("--use-gpu", action="store_true", help="Pakai GPU (CUDA/MPS) kalau tersedia")
-    p.add_argument("-v", "--verbose", action="store_true", help="Simpan gambar debug engine")
+    p.add_argument("--use-gpu", action="store_true", help="Use GPU (CUDA/MPS) if available")
+    p.add_argument("-v", "--verbose", action="store_true", help="Save engine debug images")
     return p.parse_args()
 
 
@@ -100,10 +99,10 @@ def build_config(args: argparse.Namespace) -> Any:
 
 
 def build_engine_params(args: argparse.Namespace) -> dict[str, Any]:
-    """Ambil default parameter resmi engine lewat parser CLI-nya, lalu timpa seperlunya."""
+    """Engine config from CLI defaults."""
     from manga_translator.args import parser as engine_parser
 
-    # Opsi global engine (-v, --use-gpu) harus berada sebelum subcommand `local`.
+    # Globals before subcommand
     argv: list[str] = []
     if args.use_gpu:
         argv.append("--use-gpu")
@@ -128,7 +127,7 @@ async def run(args: argparse.Namespace) -> list[PageResult]:
 
     images = list_images(args.input)
     if not images:
-        print(f"Tidak ada gambar di {args.input}. Taruh 5–10 halaman (JPG/PNG/WEBP) di sana dulu.")
+        print(f"No images in {args.input}. Add 5–10 pages (JPG/PNG/WEBP) first.")
         return []
 
     args.output.mkdir(parents=True, exist_ok=True)
@@ -158,14 +157,14 @@ async def run(args: argparse.Namespace) -> list[PageResult]:
             results.append(
                 PageResult(path.name, output, round(elapsed, 2), status, regions, includes_model_load=idx == 0)
             )
-            print(f"    {status} dalam {elapsed:.1f} dtk, {len(regions)} region teks", flush=True)
-        except Exception as e:  # noqa: BLE001 - catat dan lanjut ke halaman berikutnya
+            print(f"    {status} in {elapsed:.1f}s, {len(regions)} text regions", flush=True)
+        except Exception as e:  # noqa: BLE001
             elapsed = time.perf_counter() - start
             results.append(
                 PageResult(path.name, None, round(elapsed, 2), "failed", error=f"{type(e).__name__}: {e}",
                            includes_model_load=idx == 0)
             )
-            print(f"    GAGAL dalam {elapsed:.1f} dtk: {e}", flush=True)
+            print(f"    FAILED in {elapsed:.1f}s: {e}", flush=True)
     return results
 
 
@@ -198,19 +197,19 @@ def write_report(args: argparse.Namespace, results: list[PageResult]) -> None:
     )
 
     lines = [
-        "# Laporan Fase 0",
+        "# Phase 0 report",
         "",
         *(f"- **{k}**: {v}" for k, v in summary.items()),
         "",
-        "Halaman pertama termasuk waktu load model (dan download model saat run pertama).",
+        "The first page includes model loading (and download on the first run).",
         "",
-        "| Halaman | Status | Detik | Region | Catatan |",
+        "| Page | Status | Seconds | Regions | Notes |",
         "|---|---|---|---|---|",
     ]
     for r in results:
-        note = r.error or ("termasuk load model" if r.includes_model_load else "")
+        note = r.error or ("includes model load" if r.includes_model_load else "")
         lines.append(f"| {r.file} | {r.status} | {r.seconds} | {len(r.regions)} | {note} |")
-    lines += ["", "## Teks per halaman", ""]
+    lines += ["", "## Text per page", ""]
     for r in results:
         lines.append(f"### {r.file}")
         for i, reg in enumerate(r.regions, 1):
@@ -219,7 +218,7 @@ def write_report(args: argparse.Namespace, results: list[PageResult]) -> None:
     (args.output / "report.md").write_text("\n".join(lines), encoding="utf-8")
 
     print("\n" + json.dumps(summary, ensure_ascii=False, indent=2))
-    print(f"Laporan: {args.output / 'report.md'}")
+    print(f"Report: {args.output / 'report.md'}")
 
 
 def main() -> None:
@@ -227,7 +226,7 @@ def main() -> None:
     args.input = args.input.resolve()
     args.output = args.output.resolve()
     if not args.input.is_dir():
-        sys.exit(f"Folder input tidak ada: {args.input}")
+        sys.exit(f"Input folder not found: {args.input}")
     os.chdir(ENGINE_DIR)
     results = asyncio.run(run(args))
     if results:

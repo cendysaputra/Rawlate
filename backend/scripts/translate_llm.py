@@ -1,8 +1,8 @@
-"""Fase 1: terjemahkan halaman dengan engine + translator LLM (Claude / OpenAI-compatible).
+"""Phase 1: translate pages with the engine and an LLM.
 
-Contoh:
+Examples:
     python scripts/translate_llm.py --source-lang ja
-    python scripts/translate_llm.py -i storage/samples -o storage/llm_out --source-lang ko --title "Judul X"
+    python scripts/translate_llm.py -i storage/samples -o storage/llm_out --source-lang ko --title "Title X"
     python scripts/translate_llm.py --honorifics adapt --translate-sfx
 """
 
@@ -54,10 +54,10 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("-i", "--input", type=Path, default=BACKEND_DIR / "storage" / "samples")
     p.add_argument("-o", "--output", type=Path, default=BACKEND_DIR / "storage" / "llm_out")
     p.add_argument("--source-lang", default="auto", choices=["auto", "ja", "ko", "zh", "en"])
-    p.add_argument("--title", default=None, help="Judul (dipakai untuk glosarium dan konteks)")
+    p.add_argument("--title", default=None, help="Title for glossary and context")
     p.add_argument("--honorifics", default="keep", choices=["keep", "adapt"])
-    p.add_argument("--translate-sfx", action="store_true", help="Terjemahkan juga SFX")
-    p.add_argument("--instructions", default=None, help="Instruksi tambahan untuk LLM")
+    p.add_argument("--translate-sfx", action="store_true", help="Also translate SFX")
+    p.add_argument("--instructions", default=None, help="Extra LLM instructions")
     p.add_argument("--ocr", default=None, help="Override OCR engine (default 48px)")
     p.add_argument("--use-gpu", action="store_true")
     p.add_argument("-v", "--verbose", action="store_true")
@@ -94,9 +94,9 @@ async def run(args: argparse.Namespace) -> None:
 
     images = list_images(args.input)
     if not images:
-        sys.exit(f"Tidak ada gambar di {args.input}")
+        sys.exit(f"No images in {args.input}")
     args.output.mkdir(parents=True, exist_ok=True)
-    print(f"Provider: {settings.llm_provider} / {settings.llm_model} | glosarium: {len(glossary)} istilah")
+    print(f"Provider: {settings.llm_provider} / {settings.llm_model} | glossary: {len(glossary)} terms")
 
     reports: list[PageReport] = []
     for idx, path in enumerate(images, 1):
@@ -110,11 +110,11 @@ async def run(args: argparse.Namespace) -> None:
             save_page(out, dest)
             secs = time.perf_counter() - start
             reports.append(PageReport(path.name, "done", round(secs, 2), dest.name, out.regions))
-            print(f"    done dalam {secs:.1f} dtk, {len(out.regions)} region", flush=True)
-        except Exception as e:  # noqa: BLE001 - catat lalu lanjut halaman berikutnya
+            print(f"    done in {secs:.1f}s, {len(out.regions)} regions", flush=True)
+        except Exception as e:  # noqa: BLE001
             secs = time.perf_counter() - start
             reports.append(PageReport(path.name, "failed", round(secs, 2), error=f"{type(e).__name__}: {e}"))
-            print(f"    GAGAL: {e}", flush=True)
+            print(f"    FAILED: {e}", flush=True)
 
     usage = {
         "provider": settings.llm_provider,
@@ -128,16 +128,16 @@ async def run(args: argparse.Namespace) -> None:
         json.dumps({"usage": usage, "pages": [asdict(r) for r in reports]}, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
-    lines = ["# Laporan terjemahan LLM", "", *(f"- **{k}**: {v}" for k, v in usage.items()), ""]
+    lines = ["# LLM translation report", "", *(f"- **{k}**: {v}" for k, v in usage.items()), ""]
     for r in reports:
-        lines.append(f"## {r.file} — {r.status} ({r.seconds} dtk)")
+        lines.append(f"## {r.file} — {r.status} ({r.seconds}s)")
         if r.error:
             lines.append(f"Error: {r.error}")
         lines += [f"{i}. `{reg.text}` → {reg.translation}" for i, reg in enumerate(r.regions, 1)]
         lines.append("")
     (args.output / "report.md").write_text("\n".join(lines), encoding="utf-8")
     print("\n" + json.dumps(usage, ensure_ascii=False, indent=2))
-    print(f"Laporan: {args.output / 'report.md'}")
+    print(f"Report: {args.output / 'report.md'}")
 
 
 def main() -> None:

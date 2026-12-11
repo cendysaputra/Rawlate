@@ -1,4 +1,4 @@
-"""Tipe data untuk translator LLM."""
+"""LLM translator types."""
 
 from __future__ import annotations
 
@@ -28,10 +28,10 @@ class TranslationOptions(BaseModel):
     source_lang: SourceLang = "auto"
     honorifics: HonorificMode = Field(
         default="keep",
-        description="keep: pertahankan -san/-kun/senpai/oppa; adapt: ganti padanan Indonesia (Kak, Pak, dll.)",
+        description="keep or adapt honorifics",
     )
-    translate_sfx: bool = Field(default=False, description="Terjemahkan efek suara (SFX) atau biarkan asli")
-    title: str | None = Field(default=None, description="Judul, untuk konteks dan glosarium")
+    translate_sfx: bool = Field(default=False, description="Translate sound effects")
+    title: str | None = Field(default=None, description="Title for glossary")
     glossary: list[GlossaryTerm] = Field(default_factory=list)
     extra_instructions: str | None = None
 
@@ -47,12 +47,12 @@ class TranslationItem(BaseModel):
 
 
 class TranslationResponse(BaseModel):
-    """Bentuk JSON yang wajib dikembalikan LLM."""
+    """Expected LLM output."""
 
     translations: list[TranslationItem]
 
 
-# JSON Schema untuk structured output (Claude) — harus additionalProperties: false.
+# Structured output schema
 TRANSLATION_JSON_SCHEMA: dict = {
     "type": "object",
     "properties": {

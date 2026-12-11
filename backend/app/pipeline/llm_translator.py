@@ -1,9 +1,4 @@
-"""Translator LLM: satu request per halaman, output JSON tervalidasi + retry.
-
-Provider:
-- `ClaudeTranslator` (default): Anthropic SDK, structured output JSON schema.
-- `OpenAICompatTranslator`: server apa pun yang kompatibel dengan OpenAI Chat Completions.
-"""
+"""Per-page LLM translators."""
 
 from __future__ import annotations
 
@@ -31,11 +26,11 @@ logger = logging.getLogger(__name__)
 
 
 class TranslationError(RuntimeError):
-    """Terjemahan gagal setelah semua retry."""
+    """Translation failed."""
 
 
 class InvalidOutputError(ValueError):
-    """Output LLM tidak sesuai format/isi yang diminta. Bisa di-retry."""
+    """Invalid LLM output."""
 
 
 @dataclass
@@ -48,25 +43,25 @@ class UsageStats:
 
 
 def parse_translations(raw: str, expected_ids: list[int]) -> dict[int, str]:
-    """Parse dan validasi output LLM. Raise InvalidOutputError kalau rusak atau tidak lengkap."""
+    """Validate LLM output."""
     text = raw.strip()
-    # Toleransi untuk provider tanpa structured output yang membungkus JSON dengan ```json ... ```
+    # Strip code fences
     if text.startswith("```"):
         text = text.strip("`")
         text = text.removeprefix("json").strip()
     try:
         data = json.loads(text)
     except json.JSONDecodeError as e:
-        raise InvalidOutputError(f"JSON tidak valid: {e.msg}") from e
+        raise InvalidOutputError(f"Invalid JSON: {e.msg}") from e
     try:
         parsed = TranslationResponse.model_validate(data)
     except ValidationError as e:
-        raise InvalidOutputError(f"struktur JSON salah: {e.errors()[0]['msg']}") from e
+        raise InvalidOutputError(f"Wrong JSON shape: {e.errors()[0]['msg']}") from e
 
     result: dict[int, str] = {}
     for item in parsed.translations:
         if item.id in result:
-            raise InvalidOutputError(f"id {item.id} muncul lebih dari sekali")
+            raise InvalidOutputError(f"id {item.id} appears more than once")
         result[item.id] = item.translation.strip()
 
     expected = set(expected_ids)
@@ -77,7 +72,7 @@ def parse_translations(raw: str, expected_ids: list[int]) -> dict[int, str]:
         if missing:
             detail.append(f"id hilang: {missing}")
         if extra:
-            detail.append(f"id tidak dikenal: {extra}")
+            detail.append(f"unknown id: {extra}")
         raise InvalidOutputError(", ".join(detail))
     return result
 
@@ -89,10 +84,10 @@ class LLMTranslator(ABC):
 
     @abstractmethod
     async def _complete(self, system: str, user: str) -> str:
-        """Kirim satu request, kembalikan teks JSON mentah."""
+        """Return raw JSON."""
 
     async def translate_page(self, texts: list[str], options: TranslationOptions) -> list[str]:
-        """Terjemahkan semua teks satu halaman sekaligus. Urutan output = urutan input."""
+        """Translate one page."""
         items = [TextItem(id=i, text=t.strip()) for i, t in enumerate(texts) if t and t.strip()]
         if not items:
             return ["" for _ in texts]
@@ -106,7 +101,7 @@ class LLMTranslator(ABC):
             prompt = user if last_error is None else user + build_retry_note(last_error)
             if attempt:
                 self.usage.retries += 1
-                logger.warning("Retry terjemahan %d: %s", attempt, last_error)
+                logger.warning("Translation retry %d: %s", attempt, last_error)
             try:
                 raw = await self._complete_with_backoff(system, prompt)
                 translated = parse_translations(raw, expected_ids)
@@ -116,11 +111,11 @@ class LLMTranslator(ABC):
             return [translated.get(i, "") for i in range(len(texts))]
 
         raise TranslationError(
-            f"Output LLM tetap tidak valid setelah {self.settings.llm_max_retries + 1} percobaan: {last_error}"
+            f"LLM output still invalid after {self.settings.llm_max_retries + 1} attempts: {last_error}"
         )
 
     async def _complete_with_backoff(self, system: str, user: str) -> str:
-        """SDK sudah retry 429/5xx; ini lapisan tambahan untuk rate limit yang berkepanjangan."""
+        """Extra rate-limit retries."""
         delay = 5.0
         for attempt in range(4):
             try:
@@ -129,7 +124,7 @@ class LLMTranslator(ABC):
                 if attempt == 3:
                     raise
                 wait = delay * (2**attempt) + random.uniform(0, 1)
-                logger.warning("Kena rate limit, tunggu %.0f dtk", wait)
+                logger.warning("Rate limited, waiting %.0fs", wait)
                 await asyncio.sleep(wait)
         raise AssertionError("unreachable")
 
@@ -138,7 +133,7 @@ class ClaudeTranslator(LLMTranslator):
     def __init__(self, settings: Settings | None = None, client: anthropic.AsyncAnthropic | None = None) -> None:
         super().__init__(settings)
         self.client = client or anthropic.AsyncAnthropic(
-            api_key=self.settings.anthropic_api_key or None,  # None → kredensial default SDK
+            api_key=self.settings.anthropic_api_key or None,  # SDK default credentials
             timeout=self.settings.llm_timeout_seconds,
         )
 
@@ -153,7 +148,7 @@ class ClaudeTranslator(LLMTranslator):
                 "effort": self.settings.llm_effort,
                 "format": {"type": "json_schema", "schema": TRANSLATION_JSON_SCHEMA},
             },
-            # Kalau model utama menolak (refusal), API otomatis mencoba model cadangan.
+            # Refusal fallback
             betas=["server-side-fallback-2026-07-01"],
             fallbacks="default",
         )
@@ -164,12 +159,12 @@ class ClaudeTranslator(LLMTranslator):
 
         if response.stop_reason == "refusal":
             category = response.stop_details.category if response.stop_details else None
-            raise TranslationError(f"Model menolak menerjemahkan halaman ini (kategori: {category})")
+            raise TranslationError(f"The model declined to translate this page (category: {category})")
         if response.stop_reason == "max_tokens":
-            raise InvalidOutputError("output terpotong (max_tokens)")
+            raise InvalidOutputError("output truncated (max_tokens)")
         text = next((b.text for b in response.content if b.type == "text"), None)
         if text is None:
-            raise InvalidOutputError("tidak ada blok teks di respons")
+            raise InvalidOutputError("no text block in response")
         return text
 
 
@@ -195,9 +190,9 @@ class OpenAICompatTranslator(LLMTranslator):
         self.usage.models.add(response.model)
         choice = response.choices[0]
         if choice.finish_reason == "length":
-            raise InvalidOutputError("output terpotong (length)")
+            raise InvalidOutputError("output truncated (length)")
         if not choice.message.content:
-            raise InvalidOutputError("respons kosong")
+            raise InvalidOutputError("empty response")
         return choice.message.content
 
 

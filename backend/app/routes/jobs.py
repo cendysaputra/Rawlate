@@ -42,18 +42,18 @@ async def create(
     storage: ST,
     worker: WK,
     settings: CFG,
-    files: Annotated[list[UploadFile], File(description="Gambar (JPG/PNG/WEBP) dan/atau CBZ/ZIP")],
+    files: Annotated[list[UploadFile], File(description="Images or CBZ/ZIP")],
     source_lang: Annotated[str, Form()] = "auto",
     honorifics: Annotated[str, Form()] = "keep",
     translate_sfx: Annotated[bool, Form()] = False,
     instructions: Annotated[str | None, Form()] = None,
     font: Annotated[str | None, Form()] = None,
     model: Annotated[str | None, Form()] = None,
-    title: Annotated[str | None, Form(description="Judul, untuk glosarium")] = None,
+    title: Annotated[str | None, Form(description="Title for glossary")] = None,
     name: Annotated[str | None, Form(description="Nama chapter")] = None,
     source: Annotated[str, Form()] = "upload",
     source_url: Annotated[str | None, Form()] = None,
-    stitch: Annotated[bool, Form(description="Gabung potongan webtoon berlebar sama, potong ulang di celah panel")] = False,
+    stitch: Annotated[bool, Form(description="Restitch webtoon strips")] = False,
 ) -> dict[str, Any]:
     try:
         options = JobOptions(
@@ -65,11 +65,11 @@ async def create(
             model=model or None,
         )
     except ValidationError as e:
-        raise HTTPException(422, f"Opsi tidak valid: {e.errors()[0]['loc'][0]}") from e
+        raise HTTPException(422, f"Invalid option: {e.errors()[0]['loc'][0]}") from e
     if options.font and options.font not in available_fonts():
-        raise HTTPException(422, f"Font tidak dikenal: {options.font}")
+        raise HTTPException(422, f"Unknown font: {options.font}")
     if source not in ("upload", "browser", "share"):
-        raise HTTPException(422, "source harus upload, browser, atau share")
+        raise HTTPException(422, "source must be upload, browser, or share")
 
     limit = settings.max_upload_mb * 1024 * 1024
     raw: list[tuple[str, bytes]] = []
@@ -78,8 +78,8 @@ async def create(
         data = await f.read(limit + 1 - total)
         total += len(data)
         if total > limit:
-            raise HTTPException(413, f"Upload melebihi {settings.max_upload_mb} MB")
-        raw.append((f.filename or "halaman.png", data))
+            raise HTTPException(413, f"Upload exceeds {settings.max_upload_mb} MB")
+        raw.append((f.filename or "page.png", data))
     try:
         pages = collect_pages(raw, max_total_bytes=limit, max_pages=settings.max_pages_per_job)
     except UploadError as e:
@@ -113,7 +113,7 @@ def delete_job(job_id: str, session: DB, storage: ST) -> Response:
         session.delete(page)
     session.delete(job)
     session.commit()
-    storage.delete_job(job_id)  # hasil di cache/ tetap disimpan untuk dipakai ulang
+    storage.delete_job(job_id)  # keep cache
     return Response(status_code=204)
 
 
@@ -124,9 +124,9 @@ def _image_response(storage: Storage, rel: str) -> FileResponse:
 @router.get("/{job_id}/pages/{index}")
 def page_result(job_id: str, index: int, session: DB, storage: ST) -> FileResponse:
     page = load_page(session, job_id, index)
-    # Selama render ulang (status processing) hasil versi sebelumnya tetap disajikan.
+    # Serve previous result
     if not page.result_path or not storage.exists(page.result_path):
-        raise HTTPException(409, f"Halaman belum selesai (status: {page.status})")
+        raise HTTPException(409, f"Page not ready (status: {page.status})")
     return _image_response(storage, page.result_path)
 
 
@@ -159,17 +159,17 @@ class TextUpdate(BaseModel):
 
 @router.put("/{job_id}/pages/{index}/text", status_code=202)
 def update_page_text(job_id: str, index: int, body: TextUpdate, session: DB, worker: WK) -> dict[str, Any]:
-    """Fase 4: edit terjemahan per balon, lalu render ulang (tanpa memanggil LLM)."""
+    """Edit bubbles, re-render."""
     page = load_page(session, job_id, index)
     regions = page_regions(page)
     if not regions:
-        raise HTTPException(409, "Halaman ini belum punya teks untuk diedit")
+        raise HTTPException(409, "This page has no text to edit yet")
     if page.status == "processing":
-        raise HTTPException(409, "Halaman sedang diproses, coba lagi sebentar")
+        raise HTTPException(409, "Page is still processing, try again shortly")
     by_id = {r["id"]: r for r in regions}
     unknown = [e.id for e in body.regions if e.id not in by_id]
     if unknown:
-        raise HTTPException(422, f"id balon tidak dikenal: {unknown}")
+        raise HTTPException(422, f"Unknown bubble id: {unknown}")
     for edit in body.regions:
         by_id[edit.id]["translation"] = edit.translation.strip()
     page.regions_json = json.dumps(regions, ensure_ascii=False)
@@ -187,11 +187,11 @@ class FontUpdate(BaseModel):
 
 @router.post("/{job_id}/font", status_code=202)
 def change_font(job_id: str, body: FontUpdate, session: DB, worker: WK) -> dict[str, Any]:
-    """Fase 4: ganti font satu chapter, lalu render ulang semua halaman yang sudah punya teks."""
+    """Change font, re-render."""
     job = load_job(session, job_id)
     font = body.font or None
     if font and font not in available_fonts():
-        raise HTTPException(422, f"Font tidak dikenal: {font}")
+        raise HTTPException(422, f"Unknown font: {font}")
     options = job_options(job)
     options.font = font
     job.options_json = options.model_dump_json()
@@ -213,7 +213,7 @@ def change_font(job_id: str, body: FontUpdate, session: DB, worker: WK) -> dict[
 def retry_page(job_id: str, index: int, session: DB, worker: WK) -> dict[str, Any]:
     page = load_page(session, job_id, index)
     if page.status != "failed":
-        raise HTTPException(409, "Hanya halaman yang gagal yang bisa diulang")
+        raise HTTPException(409, "Only failed pages can be retried")
     page.status = "queued"
     page.error = None
     session.add(page)
@@ -226,11 +226,11 @@ def retry_page(job_id: str, index: int, session: DB, worker: WK) -> dict[str, An
 
 @router.get("/{job_id}/download")
 def download(job_id: str, session: DB, storage: ST) -> Response:
-    """Fase 4: unduh semua halaman hasil sebagai CBZ (halaman gagal memakai gambar asli)."""
+    """Download as CBZ."""
     job = load_job(session, job_id)
     pages = list(session.exec(select(Page).where(Page.job_id == job_id).order_by(col(Page.index))))
     if any(p.status in ("queued", "processing") or p.rerender for p in pages):
-        raise HTTPException(409, "Job belum selesai")
+        raise HTTPException(409, "Job not finished")
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_STORED) as zf:
         for p in pages:

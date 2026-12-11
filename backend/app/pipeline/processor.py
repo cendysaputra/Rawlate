@@ -1,8 +1,4 @@
-"""Antarmuka pemroses halaman untuk worker.
-
-`EngineProcessor` memakai engine asli (berat: import torch + model). Tes memakai implementasi
-palsu dengan antarmuka yang sama, jadi API dan antrean bisa dites tanpa model.
-"""
+"""Page processor interface."""
 
 from __future__ import annotations
 
@@ -33,7 +29,7 @@ class Region:
 @dataclass
 class ProcessedPage:
     png: bytes
-    # Semua teks OCR halaman dalam urutan baca, termasuk yang terjemahannya kosong (SFX dilewati).
+    # All OCR regions
     regions: list[Region]
 
 
@@ -50,7 +46,7 @@ class PageProcessor(Protocol):
 
 
 def available_fonts() -> dict[str, Path]:
-    """Nama font → path. Font custom di backend/fonts/ menimpa font engine bernama sama."""
+    """Resolve font path."""
     fonts: dict[str, Path] = {}
     for folder in (ENGINE_FONTS_DIR, CUSTOM_FONTS_DIR):
         if folder.is_dir():
@@ -65,12 +61,12 @@ def resolve_font(name: str | None) -> str | None:
         return None
     path = available_fonts().get(name)
     if path is None:
-        raise ValueError(f"Font tidak dikenal: {name}")
+        raise ValueError(f"Unknown font: {name}")
     return str(path)
 
 
 class EngineProcessor:
-    """Satu instance engine dipakai ulang untuk semua halaman (model tetap di memori)."""
+    """Reusable engine processor."""
 
     def __init__(self, settings: Settings | None = None) -> None:
         self.settings = settings or get_settings()
@@ -81,7 +77,7 @@ class EngineProcessor:
     def _ensure_engine(self) -> None:
         if self._engine is not None:
             return
-        # Import di sini: berat (torch, model) dan hanya perlu di proses worker.
+        # Heavy import
         from app.pipeline.engine import LLMMangaTranslator, build_engine_config, build_engine_params
 
         params = build_engine_params(use_gpu=self.settings.use_gpu)
@@ -89,7 +85,7 @@ class EngineProcessor:
         self._config = build_engine_config()
 
     def _translator(self, model: str | None) -> LLMTranslator:
-        """Satu translator per model (client HTTP dipakai ulang)."""
+        """Cached translator per model."""
         from app.pipeline.llm_translator import make_translator
 
         name = model or self.settings.llm_model

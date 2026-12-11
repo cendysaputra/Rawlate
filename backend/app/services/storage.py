@@ -1,4 +1,4 @@
-"""File halaman: ekstraksi CBZ/ZIP, urutan natural, validasi gambar, path penyimpanan."""
+"""Page files and storage."""
 
 from __future__ import annotations
 
@@ -14,23 +14,23 @@ from PIL import Image, UnidentifiedImageError
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}
 ARCHIVE_EXTS = {".cbz", ".zip"}
-# Jaga-jaga terhadap gambar raksasa (decompression bomb); webtoon panjang tetap muat.
+# Decompression bomb guard
 Image.MAX_IMAGE_PIXELS = 200_000_000
 
 
 class UploadError(ValueError):
-    """Upload tidak valid; pesan ditampilkan ke pengguna."""
+    """Invalid upload."""
 
 
 @dataclass
 class PageFile:
     name: str
     data: bytes
-    ext: str  # termasuk titik, huruf kecil
+    ext: str  # lowercase, with dot
 
 
 def natural_key(name: str) -> list[int | str]:
-    """'page2' < 'page10'. Bandingkan per bagian folder, lalu angka sebagai angka."""
+    """Natural sort key."""
     parts: list[int | str] = []
     for chunk in re.split(r"(\d+)", name.lower()):
         if chunk.isdigit():
@@ -53,7 +53,7 @@ def validate_image(data: bytes, name: str) -> None:
         with Image.open(io.BytesIO(data)) as img:
             img.verify()
     except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as e:
-        raise UploadError(f"Bukan gambar yang valid: {name}") from e
+        raise UploadError(f"Not a valid image: {name}") from e
 
 
 def _is_junk(path: PurePosixPath) -> bool:
@@ -64,7 +64,7 @@ def extract_archive(data: bytes, *, max_total_bytes: int, max_pages: int) -> lis
     try:
         zf = zipfile.ZipFile(io.BytesIO(data))
     except zipfile.BadZipFile as e:
-        raise UploadError("File CBZ/ZIP rusak atau bukan arsip ZIP") from e
+        raise UploadError("Corrupt or non-ZIP CBZ/ZIP file") from e
 
     with zf:
         infos = [
@@ -75,11 +75,11 @@ def extract_archive(data: bytes, *, max_total_bytes: int, max_pages: int) -> lis
             and PurePosixPath(i.filename).suffix.lower() in IMAGE_EXTS
         ]
         if not infos:
-            raise UploadError("Arsip tidak berisi gambar")
+            raise UploadError("Archive contains no images")
         if len(infos) > max_pages:
-            raise UploadError(f"Terlalu banyak halaman ({len(infos)} > {max_pages})")
+            raise UploadError(f"Too many pages ({len(infos)} > {max_pages})")
         if sum(i.file_size for i in infos) > max_total_bytes:
-            raise UploadError("Isi arsip terlalu besar setelah diekstrak")
+            raise UploadError("Archive too large when extracted")
 
         by_name = {i.filename: i for i in infos}
         pages: list[PageFile] = []
@@ -94,15 +94,11 @@ def extract_archive(data: bytes, *, max_total_bytes: int, max_pages: int) -> lis
 def collect_pages(
     files: list[tuple[str, bytes]], *, max_total_bytes: int, max_pages: int
 ) -> list[PageFile]:
-    """Gabungkan upload (gambar lepas dan/atau arsip) jadi daftar halaman berurutan.
-
-    Gambar lepas diurutkan natural berdasarkan nama file. Arsip disisipkan di posisi namanya,
-    dan halaman di dalamnya diurutkan natural.
-    """
+    """Collect ordered pages."""
     if not files:
-        raise UploadError("Tidak ada file yang diupload")
+        raise UploadError("No files uploaded")
     if sum(len(d) for _, d in files) > max_total_bytes:
-        raise UploadError("Total upload terlalu besar")
+        raise UploadError("Total upload too large")
 
     pages: list[PageFile] = []
     for name, data in sorted(files, key=lambda f: natural_key(f[0])):
@@ -113,9 +109,9 @@ def collect_pages(
             validate_image(data, name)
             pages.append(PageFile(name=PurePosixPath(name).name, data=data, ext=ext))
         else:
-            raise UploadError(f"Format tidak didukung: {name} (pakai JPG/PNG/WEBP atau CBZ/ZIP)")
+            raise UploadError(f"Unsupported format: {name} (use JPG/PNG/WEBP or CBZ/ZIP)")
     if len(pages) > max_pages:
-        raise UploadError(f"Terlalu banyak halaman ({len(pages)} > {max_pages})")
+        raise UploadError(f"Too many pages ({len(pages)} > {max_pages})")
     return pages
 
 
@@ -130,7 +126,7 @@ class Storage:
     def abs(self, rel: str) -> Path:
         path = (self.root / rel).resolve()
         if not path.is_relative_to(self.root.resolve()):
-            raise ValueError("Path di luar folder storage")
+            raise ValueError("Path outside storage")
         return path
 
     def job_dir(self, job_id: str) -> Path:
