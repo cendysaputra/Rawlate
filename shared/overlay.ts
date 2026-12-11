@@ -116,15 +116,15 @@ const rgb = (c: number[] | undefined, fallback: string, alpha = 1): string =>
 
 export interface OverlayHost {
   /** Draw regions over an image; `key` groups them for removal. */
-  add: (img: HTMLImageElement, group: OverlayGroup, key: string) => void;
+  add: (img: Element, group: OverlayGroup, key: string) => void;
   /** Remove one key's regions, or everything on the image. */
-  remove: (img: HTMLImageElement, key?: string) => void;
+  remove: (img: Element, key?: string) => void;
   clear: () => void;
   count: () => number;
 }
 
 export function createOverlayHost(win: Window, doc: Document): OverlayHost {
-  const layers = new Map<HTMLImageElement, Layer>();
+  const layers = new Map<Element, Layer>();
   let root: HTMLDivElement | null = null;
   let frame = 0;
   let timer = 0;
@@ -199,7 +199,7 @@ export function createOverlayHost(win: Window, doc: Document): OverlayHost {
     root = null;
   };
 
-  const drop = (img: HTMLImageElement): void => {
+  const drop = (img: Element): void => {
     const layer = layers.get(img);
     if (!layer) return;
     layer.el.remove();

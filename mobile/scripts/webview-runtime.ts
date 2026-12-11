@@ -2,10 +2,10 @@
 // Built into src/lib/scanRuntime.generated.ts by scripts/build-scan.mjs.
 
 import { createOverlayHost, type OverlayGroup } from '../../shared/overlay';
-import { insertImage, readImageInPage, restoreImages, scanDocument, swapImage } from '../../shared/scan';
+import { insertImage, readImageInPage, restoreImages, scanDocument, swapImage, type PageImage } from '../../shared/scan';
 
 interface Runtime {
-  imgs: HTMLImageElement[];
+  imgs: PageImage[];
   inserted: HTMLImageElement[];
   /** Current scan; others stop */
   scanId: number;

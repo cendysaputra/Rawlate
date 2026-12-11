@@ -389,8 +389,13 @@ export interface ScanOptions {
   noScroll?: boolean;
 }
 
+/** A chapter page on screen: an image, or a canvas the site's viewer draws into. */
+export type PageImage = HTMLImageElement | HTMLCanvasElement;
+
+export const isCanvas = (el: Element): el is HTMLCanvasElement => el.tagName === 'CANVAS';
+
 export interface ScanResult {
-  imgs: HTMLImageElement[];
+  imgs: PageImage[];
   images: ScannedImage[];
   pageUrl: string;
   title: string;
@@ -450,11 +455,41 @@ export async function scanDocument(win: Window, doc: Document, opts: ScanOptions
       hint: `${img.id} ${typeof img.className === 'string' ? img.className : ''} ${img.alt}`.slice(0, 200),
     };
   });
+  const picked = pickChapterImages(candidates);
+  let imgs: PageImage[] = picked.map((k) => all[k]);
+  // Viewers that draw pages into canvases (scrambled images)
+  const canvases = Array.from(doc.querySelectorAll('canvas'));
+  if (canvases.length) {
+    const rendered = (el: Element): number => {
+      const r = el.getBoundingClientRect();
+      return r.width * r.height;
+    };
+    const canvasCandidates: Candidate[] = canvases.map((c, k) => {
+      const style = win.getComputedStyle(c);
+      const rect = c.getBoundingClientRect();
+      return {
+        src: `canvas:${k}`,
+        w: c.width,
+        h: c.height,
+        width: rect.width,
+        top: rect.top + win.scrollY,
+        left: rect.left + win.scrollX,
+        hidden: style.display === 'none' || style.visibility === 'hidden' || rect.width === 0,
+        hint: `${c.id} ${typeof c.className === 'string' ? c.className : ''}`.slice(0, 200),
+      };
+    });
+    const pickedCanvases = pickChapterImages(canvasCandidates).map((k) => canvases[k]);
+    const area = (els: Element[]): number => els.reduce((sum, el) => sum + rendered(el), 0);
+    if (pickedCanvases.length && area(pickedCanvases) > area(imgs)) imgs = pickedCanvases;
+  }
   if (!opts.noScroll) win.scrollTo(0, startY);
-  const imgs = pickChapterImages(candidates).map((k) => all[k]);
   return {
     imgs,
-    images: imgs.map((img, i) => ({ i, src: img.currentSrc || img.src, w: img.naturalWidth, h: img.naturalHeight })),
+    images: imgs.map((el, i) =>
+      isCanvas(el)
+        ? { i, src: `canvas:${i}`, w: el.width, h: el.height }
+        : { i, src: el.currentSrc || el.src, w: el.naturalWidth, h: el.naturalHeight },
+    ),
     pageUrl: win.location.href,
     title: doc.title,
     nextUrl: findNextChapter(doc, win.location.href),
@@ -481,8 +516,33 @@ export function findNextChapter(doc: Document, pageUrl: string): string | null {
 const ORIGINAL = 'panelingoOriginal';
 const HIDDEN = 'panelingoHidden';
 
-/** Swap one image. */
-export function swapImage(img: HTMLImageElement, url: string): void {
+// Canvas pixels before we drew the translation
+const canvasOriginals = new WeakMap<HTMLCanvasElement, HTMLCanvasElement>();
+
+function drawUrl(canvas: HTMLCanvasElement, url: string): void {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const im = new Image();
+  im.onload = () => {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(im, 0, 0, canvas.width, canvas.height);
+  };
+  im.src = url;
+}
+
+/** Swap one image (a canvas gets the translation drawn over it). */
+export function swapImage(img: PageImage, url: string): void {
+  if (isCanvas(img)) {
+    if (!canvasOriginals.has(img)) {
+      const copy = img.ownerDocument.createElement('canvas');
+      copy.width = img.width;
+      copy.height = img.height;
+      copy.getContext('2d')?.drawImage(img, 0, 0);
+      canvasOriginals.set(img, copy);
+    }
+    drawUrl(img, url);
+    return;
+  }
   if (!img.dataset[ORIGINAL]) img.dataset[ORIGINAL] = img.currentSrc || img.src;
   img.removeAttribute('srcset');
   img.removeAttribute('loading');
@@ -499,7 +559,7 @@ export function swapImage(img: HTMLImageElement, url: string): void {
 }
 
 /** Insert stitched result. */
-export function insertImage(imgs: HTMLImageElement[], inserted: HTMLImageElement[], index: number, url: string): void {
+export function insertImage(imgs: PageImage[], inserted: HTMLImageElement[], index: number, url: string): void {
   const first = imgs[0];
   if (!first || !first.parentNode) return;
   const last = inserted[inserted.length - 1];
@@ -516,7 +576,7 @@ export function insertImage(imgs: HTMLImageElement[], inserted: HTMLImageElement
   const el = doc.createElement('img');
   el.dataset.panelingoIndex = String(index);
   el.src = url;
-  el.style.cssText = `display:block;width:100%;max-width:${first.naturalWidth || 900}px;height:auto;margin:0 auto;`;
+  el.style.cssText = `display:block;width:100%;max-width:${(isCanvas(first) ? first.width : first.naturalWidth) || 900}px;height:auto;margin:0 auto;`;
   const anchor = inserted.length ? inserted[inserted.length - 1].nextSibling : first;
   first.parentNode.insertBefore(el, anchor);
   inserted.push(el);
@@ -527,9 +587,23 @@ export function insertImage(imgs: HTMLImageElement[], inserted: HTMLImageElement
  * Undo swaps and inserts. With `ours`, only images still showing one of
  * those URLs get their source back (an SPA may have reused the element).
  */
-export function restoreImages(imgs: HTMLImageElement[], inserted: HTMLImageElement[], ours?: Set<string>): void {
+export function restoreImages(imgs: PageImage[], inserted: HTMLImageElement[], ours?: Set<string>): void {
   inserted.splice(0).forEach((el) => el.remove());
   imgs.forEach((img) => {
+    if (isCanvas(img)) {
+      const copy = canvasOriginals.get(img);
+      if (copy) {
+        const ctx = img.getContext('2d');
+        ctx?.clearRect(0, 0, img.width, img.height);
+        ctx?.drawImage(copy, 0, 0);
+        canvasOriginals.delete(img);
+      }
+      if (img.dataset[HIDDEN]) {
+        img.style.display = '';
+        delete img.dataset[HIDDEN];
+      }
+      return;
+    }
     const putBack = !ours || ours.has(img.getAttribute('src') ?? '');
     const orig = img.dataset[ORIGINAL];
     if (orig) {
@@ -553,8 +627,36 @@ export function restoreImages(imgs: HTMLImageElement[], inserted: HTMLImageEleme
   });
 }
 
+/** Pixels already drawn by the site's viewer (like a screenshot of that page). */
+export async function readCanvas(canvas: HTMLCanvasElement): Promise<Blob> {
+  if (!canvas.width || !canvas.height) throw new Error('halaman kosong');
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('canvas tidak bisa dibaca');
+  const blank = (): boolean => {
+    let data: Uint8ClampedArray;
+    try {
+      data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+    } catch {
+      throw new Error('situs mengunci gambar ini; screenshot lalu unggah');
+    }
+    const step = Math.max(4, Math.floor(data.length / 4 / 4000) * 4);
+    for (let k = 3; k < data.length; k += step) if (data[k] !== 0) return false;
+    return true;
+  };
+  if (blank()) {
+    // Viewers often draw only pages on screen
+    canvas.scrollIntoView({ block: 'center' });
+    for (let t = 0; t < 20 && blank(); t++) await sleep(250);
+    if (blank()) throw new Error('halaman belum tampil');
+  }
+  return await new Promise<Blob>((resolve, reject) =>
+    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('canvas tidak bisa dibaca'))), 'image/jpeg', 0.95),
+  );
+}
+
 /** Read bytes from page. */
-export async function readImageInPage(img: HTMLImageElement): Promise<Blob> {
+export async function readImageInPage(img: PageImage): Promise<Blob> {
+  if (isCanvas(img)) return readCanvas(img);
   const src = img.dataset[ORIGINAL] || img.currentSrc || img.src;
   try {
     const res = await fetch(src, { credentials: 'include' });

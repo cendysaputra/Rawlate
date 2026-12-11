@@ -9,6 +9,7 @@ import {
   restoreImages,
   scanDocument,
   swapImage,
+  type PageImage,
   type ScannedImage,
 } from '../../shared/scan';
 import { PORT_NAME, type BgToPage, type PageToBg, type TabCommand, type TabState, base64Bytes } from './protocol';
@@ -24,7 +25,7 @@ if (!g.__panelingoExt) {
 }
 
 function main(): void {
-  let imgs: HTMLImageElement[] = [];
+  let imgs: PageImage[] = [];
   const inserted: HTMLImageElement[] = [];
   /** Result blob URLs by slot */
   let results = new Map<number, string>();
