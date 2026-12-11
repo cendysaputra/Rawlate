@@ -1,3 +1,4 @@
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
@@ -22,8 +23,8 @@ import type { Job, PageInfo, ReaderMode } from '@/lib/types';
 
 const MODES: { value: ReaderMode; label: string }[] = [
   { value: 'vertical', label: 'Webtoon' },
-  { value: 'rtl', label: 'Manga ←' },
-  { value: 'ltr', label: 'Buku →' },
+  { value: 'rtl', label: 'Manga' },
+  { value: 'ltr', label: 'Buku' },
 ];
 
 export default function ReaderScreen() {
@@ -95,7 +96,7 @@ export default function ReaderScreen() {
     return (
       <View style={[styles.root, styles.center]}>
         <Text style={styles.text}>{error ? `Gagal memuat: ${error}` : 'Memuat…'}</Text>
-        <Pressable onPress={() => router.back()} style={styles.pill}>
+        <Pressable onPress={() => router.back()} style={styles.backBtn}>
           <Text style={styles.text}>Kembali</Text>
         </Pressable>
       </View>
@@ -161,45 +162,47 @@ export default function ReaderScreen() {
       {chrome ? (
         <>
           <View style={[styles.topBar, { paddingTop: insets.top + 6 }]}>
-            <Pressable onPress={() => router.back()} style={styles.pill} accessibilityLabel="Kembali">
-              <Text style={styles.text}>‹ Kembali</Text>
+            <Pressable onPress={() => router.back()} style={styles.iconBtn} accessibilityLabel="Kembali" hitSlop={6}>
+              <Ionicons name="chevron-back" size={20} color="#fff" />
             </Pressable>
-            <Text style={[styles.text, { flex: 1, textAlign: 'center' }]} numberOfLines={3}>
+            <Text style={[styles.text, { flex: 1 }]} numberOfLines={1}>
               {job.name}
             </Text>
             <Text style={styles.muted}>
+              {usingOffline ? 'offline · ' : ''}
               {current}/{total}
             </Text>
           </View>
-          <View style={[styles.bottomBar, { paddingBottom: insets.bottom + 8 }]}>
-            <View style={styles.row}>
+          <View style={[styles.bottomBar, { paddingBottom: insets.bottom + 10 }]}>
+            <View style={styles.segment}>
               {MODES.map((m) => (
                 <Pressable
                   key={m.value}
                   onPress={() => changeMode(m.value)}
-                  style={[styles.pill, mode === m.value && styles.pillActive]}
+                  style={[styles.segItem, mode === m.value && styles.segActive]}
                 >
-                  <Text style={[styles.text, mode === m.value && styles.pillActiveText]}>{m.label}</Text>
+                  <Text style={[styles.segText, mode === m.value && styles.segActiveText]} numberOfLines={1}>
+                    {m.label}
+                  </Text>
                 </Pressable>
               ))}
             </View>
-            <View style={styles.row}>
-              <Pressable
-                onPress={() => setShowOriginal((v) => !v)}
-                disabled={usingOffline}
-                style={[styles.pill, showOriginal && styles.pillActive, usingOffline && { opacity: 0.4 }]}
-              >
-                <Text style={[styles.text, showOriginal && styles.pillActiveText]}>{showOriginal ? 'Asli' : 'Terjemahan'}</Text>
-              </Pressable>
-              <Pressable
-                onPress={() => router.push({ pathname: '/edit/[id]/[index]', params: { id, index: String(current) } })}
-                disabled={usingOffline}
-                style={[styles.pill, usingOffline && { opacity: 0.4 }]}
-              >
-                <Text style={styles.text}>Edit hlm {current}</Text>
-              </Pressable>
-              {usingOffline ? <Text style={styles.muted}>offline</Text> : null}
-            </View>
+            <Pressable
+              onPress={() => setShowOriginal((v) => !v)}
+              disabled={usingOffline}
+              accessibilityLabel={showOriginal ? 'Tampilkan terjemahan' : 'Tampilkan asli'}
+              style={[styles.iconBtn, showOriginal && styles.segActive, usingOffline && { opacity: 0.4 }]}
+            >
+              <Ionicons name="language" size={18} color={showOriginal ? '#0b0b0f' : '#fff'} />
+            </Pressable>
+            <Pressable
+              onPress={() => router.push({ pathname: '/edit/[id]/[index]', params: { id, index: String(current) } })}
+              disabled={usingOffline}
+              accessibilityLabel={`Edit halaman ${current}`}
+              style={[styles.iconBtn, usingOffline && { opacity: 0.4 }]}
+            >
+              <Ionicons name="create-outline" size={18} color="#fff" />
+            </Pressable>
           </View>
         </>
       ) : null}
@@ -210,7 +213,7 @@ export default function ReaderScreen() {
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#000' },
   center: { alignItems: 'center', justifyContent: 'center', gap: 16 },
-  text: { color: '#fff', fontSize: 14, fontWeight: '600' },
+  text: { color: '#fff', fontSize: 14, fontWeight: '500' },
   muted: { color: '#aaa', fontSize: 13 },
   topBar: {
     position: 'absolute',
@@ -229,14 +232,26 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     right: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 8,
     paddingHorizontal: 12,
-    paddingTop: 8,
+    paddingTop: 10,
     backgroundColor: 'rgba(0,0,0,0.72)',
   },
-  row: { flexDirection: 'row', gap: 8, alignItems: 'center', flexWrap: 'wrap' },
-  pill: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.14)' },
-  pillActive: { backgroundColor: '#c6ff3d' },
-  pillActiveText: { color: '#0b0b0f', fontWeight: '500' },
+  segment: { flex: 1, flexDirection: 'row', padding: 3, borderRadius: 18, backgroundColor: 'rgba(255,255,255,0.12)' },
+  segItem: { flex: 1, alignItems: 'center', paddingVertical: 7, borderRadius: 15 },
+  segText: { color: '#fff', fontSize: 13, fontWeight: '500' },
+  segActive: { backgroundColor: '#c6ff3d' },
+  segActiveText: { color: '#0b0b0f' },
+  iconBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.12)',
+  },
+  backBtn: { paddingHorizontal: 16, paddingVertical: 8, borderRadius: 18, backgroundColor: 'rgba(255,255,255,0.12)' },
   footer: { alignItems: 'center', paddingTop: 24 },
 });

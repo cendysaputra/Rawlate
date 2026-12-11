@@ -710,7 +710,7 @@ function StatusPanel({
           style={{ flexGrow: 1 }}
         />
         {nextUrl ? (
-          <Button title="Berikutnya →" kind="secondary" small onPress={() => onNext(nextUrl)} style={{ flexGrow: 1 }} />
+          <Button title="Berikutnya" kind="secondary" small onPress={() => onNext(nextUrl)} style={{ flexGrow: 1 }} />
         ) : null}
       </View>
     );

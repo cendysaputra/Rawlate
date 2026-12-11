@@ -1,6 +1,9 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import {
   ActivityIndicator,
+  Modal,
+  ScrollView,
   Pressable,
   StyleSheet,
   Switch,
@@ -161,6 +164,68 @@ export function Chips<T extends string>({
   );
 }
 
+/** Dropdown picker. */
+export function Select<T extends string>({
+  label,
+  options,
+  value,
+  onChange,
+}: {
+  label?: string;
+  options: { value: T; label: string }[];
+  value: T;
+  onChange: (v: T) => void;
+}) {
+  const c = useColors();
+  const [open, setOpen] = useState(false);
+  const current = options.find((o) => o.value === value)?.label ?? String(value);
+  return (
+    <View style={{ gap: 6 }}>
+      {label ? <Label>{label}</Label> : null}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={label ? `${label}: ${current}` : current}
+        onPress={() => setOpen(true)}
+        style={[styles.input, styles.select, { borderColor: c.surface, backgroundColor: c.surface }]}
+      >
+        <Text style={{ color: c.text, fontSize: 15, flex: 1 }} numberOfLines={1}>
+          {current}
+        </Text>
+        <Ionicons name="chevron-down" size={18} color={c.muted} />
+      </Pressable>
+      <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
+        <Pressable style={styles.backdrop} onPress={() => setOpen(false)}>
+          <Pressable style={[styles.sheet, { backgroundColor: c.surface }]} onPress={() => undefined}>
+            {label ? <Text style={[styles.sheetTitle, { color: c.muted }]}>{label}</Text> : null}
+            <ScrollView style={{ maxHeight: 420 }}>
+              {options.map((o) => {
+                const active = o.value === value;
+                return (
+                  <Pressable
+                    key={o.value}
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected: active }}
+                    onPress={() => {
+                      onChange(o.value);
+                      setOpen(false);
+                    }}
+                    style={({ pressed }) => [styles.option, { backgroundColor: active ? c.brand : pressed ? c.card : 'transparent' }]}
+                  >
+                    <Text style={{ color: c.text, fontSize: 15, flex: 1 }} numberOfLines={1}>
+                      {o.label}
+                    </Text>
+                    {active ? <Ionicons name="checkmark" size={18} color={c.text} /> : null}
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </Pressable>
+        </Pressable>
+      </Modal>
+    </View>
+  );
+}
+
 export function Toggle({ label, value, onChange, hint }: { label: string; value: boolean; onChange: (v: boolean) => void; hint?: string }) {
   const c = useColors();
   return (
@@ -229,6 +294,11 @@ const styles = StyleSheet.create({
   buttonText: { fontSize: 15, fontWeight: '500', textAlign: 'center' },
   input: { borderWidth: 1, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  select: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.35)', justifyContent: 'center', padding: 24 },
+  sheet: { borderRadius: 22, padding: 8, width: '100%', maxWidth: 420, alignSelf: 'center' },
+  sheetTitle: { fontSize: 12, fontWeight: '500', paddingHorizontal: 12, paddingTop: 8, paddingBottom: 6 },
+  option: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 12, borderRadius: 14 },
   chip: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 18, maxWidth: '100%' },
   sectionHead: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 4 },
   sectionMark: { width: 4, height: 16, borderRadius: 2 },

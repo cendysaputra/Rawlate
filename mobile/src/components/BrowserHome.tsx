@@ -63,9 +63,12 @@ export function BrowserHome({
       keyboardShouldPersistTaps="handled"
     >
       <View style={[styles.pad, styles.topRow]}>
-        <Text style={[styles.hello, { color: c.text }]}>
-          Panelingo<Text style={{ color: c.brand }}>.</Text>
-        </Text>
+        <Image
+          source={require('../../assets/images/logo.png')}
+          style={styles.logo}
+          contentFit="contain"
+          accessibilityLabel="Panelingo"
+        />
         <Pressable
           onPress={() => router.navigate('/settings')}
           hitSlop={10}
@@ -292,7 +295,7 @@ function RowCard({
 const styles = StyleSheet.create({
   pad: { marginHorizontal: 20 },
   topRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  hello: { fontSize: 22, fontWeight: '500', letterSpacing: -0.4 },
+  logo: { width: 103, height: 40, marginLeft: -6 },
   sectionLeft: { flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 },
   sectionMark: { width: 5, height: 20, borderRadius: 3 },
   roundBtn: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center' },
