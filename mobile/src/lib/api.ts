@@ -74,6 +74,36 @@ async function request<T>(conn: Conn, path: string, init: RequestInit = {}, time
   return (await res.json()) as T;
 }
 
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Wait for a sleeping server (Railway). */
+export async function wakeServer(conn: Conn, onWaking: () => void, maxMs = 90000): Promise<Health> {
+  const start = Date.now();
+  let notified = false;
+  const slow = setTimeout(() => {
+    notified = true;
+    onWaking();
+  }, 2500);
+  try {
+    for (;;) {
+      try {
+        return await request<Health>(conn, '/health', {}, 15000);
+      } catch (e) {
+        const status = (e as ApiError).status;
+        const booting = status === 0 || status === 502 || status === 503 || status === 504;
+        if (!booting || !conn.serverUrl || Date.now() - start > maxMs) throw e;
+        if (!notified) {
+          notified = true;
+          onWaking();
+        }
+        await wait(3000);
+      }
+    }
+  } finally {
+    clearTimeout(slow);
+  }
+}
+
 function json(body: unknown): RequestInit {
   return { body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } };
 }

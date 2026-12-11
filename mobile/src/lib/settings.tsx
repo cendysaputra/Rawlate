@@ -13,8 +13,10 @@ export interface Settings {
   model: string;
   font: string;
   readerMode: ReaderMode;
-  /** Auto-translate chapters. */
+  /** Master switch for auto translate. */
   autoTranslate: boolean;
+  /** Sites with auto translate (host, no www). */
+  autoSites: string[];
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -27,6 +29,7 @@ export const DEFAULT_SETTINGS: Settings = {
   font: '',
   readerMode: 'vertical',
   autoTranslate: true,
+  autoSites: [],
 };
 
 const STORAGE_KEY = 'panelingo.settings';

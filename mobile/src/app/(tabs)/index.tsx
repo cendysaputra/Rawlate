@@ -8,7 +8,8 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { BrowserHome } from '@/components/BrowserHome';
 import { Body, Button, ErrorText, BrandView, ProgressBar, Toggle, useColors } from '@/components/ui';
 import { WebViewCompat, type WebView, type WebViewMessageEvent, type WebViewNavigation } from '@/components/WebViewCompat';
-import { api, authHeaders, createJob, pageImageUrl, resultType } from '@/lib/api';
+import { api, authHeaders, createJob, pageImageUrl, resultType, wakeServer } from '@/lib/api';
+import { isAutoSite, siteKey, toggleAutoSite } from '@/lib/autoSites';
 import { hostOf, useBrowserData } from '@/lib/browserData';
 import {
   extFromMime,
@@ -26,11 +27,12 @@ import {
 import { isConfigured, useSettings } from '@/lib/settings';
 import type { Job, UploadFile } from '@/lib/types';
 
-type Scan = { images: ScannedImage[]; pageUrl: string; title: string; userAgent: string };
+type Scan = { images: ScannedImage[]; pageUrl: string; title: string; userAgent: string; nextUrl?: string };
 
 type Phase =
   | { kind: 'idle' }
   | { kind: 'scanning'; auto: boolean }
+  | { kind: 'waking' }
   | { kind: 'found'; scan: Scan }
   | { kind: 'downloading'; done: number; total: number }
   | { kind: 'uploading'; progress: number }
@@ -86,6 +88,7 @@ function NativeBrowser() {
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
   const [stitch, setStitch] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [nextUrl, setNextUrl] = useState<string | null>(null);
   const pendingFetch = useRef(new Map<number, (r: { dataUrl?: string; error?: string }) => void>());
   /** Run token. */
   const run = useRef(0);
@@ -227,6 +230,10 @@ function NativeBrowser() {
     const token = run.current;
     setError(null);
     try {
+      await wakeServer(settings, () => {
+        if (token === run.current) setPhase({ kind: 'waking' });
+      });
+      if (token !== run.current) return;
       const sourceUrl = normalizeSourceUrl(scan.pageUrl);
       const existing = (await api.jobsBySourceUrl(settings, sourceUrl)).find((j) => j.status !== 'failed');
       if (existing) {
@@ -301,7 +308,14 @@ function NativeBrowser() {
     if (msg.type !== 'scan') return;
     const current = phaseRef.current;
     if (current.kind !== 'scanning') return; // stale scan
-    const scan: Scan = { images: msg.images, pageUrl: msg.pageUrl, title: msg.title, userAgent: msg.userAgent };
+    const scan: Scan = {
+      images: msg.images,
+      pageUrl: msg.pageUrl,
+      title: msg.title,
+      userAgent: msg.userAgent,
+      nextUrl: msg.nextUrl,
+    };
+    setNextUrl(msg.nextUrl ?? null);
     if (msg.images.length < (current.auto ? AUTO_MIN_IMAGES : 1)) {
       if (!current.auto) setError('Tidak ada gambar chapter yang ditemukan di halaman ini.');
       setPhase({ kind: 'idle' });
@@ -322,6 +336,7 @@ function NativeBrowser() {
     if (n.loading && prev && n.url !== prev.url) {
       run.current += 1; // cancel old run
       setPhase({ kind: 'idle' });
+      setNextUrl(null);
     }
     setNav(n);
     if (!n.loading) {
@@ -331,15 +346,24 @@ function NativeBrowser() {
     }
   };
 
+  const currentUrl = nav?.url ?? url ?? '';
+  const autoHere = settings.autoTranslate && isAutoSite(settings.autoSites, currentUrl);
+  const toggleAuto = () => {
+    if (!siteKey(currentUrl)) return;
+    const sites = toggleAutoSite(settings.autoSites, currentUrl);
+    const on = sites.length > settings.autoSites.length;
+    void update({ autoSites: sites, ...(on ? { autoTranslate: true } : {}) });
+  };
+
   // Auto-detect chapter
   useEffect(() => {
-    if (!nav || nav.loading || !settings.autoTranslate || !configured) return;
+    if (!nav || nav.loading || !autoHere || !configured) return;
     if (lastAutoUrl.current === nav.url || phaseRef.current.kind !== 'idle') return;
     lastAutoUrl.current = nav.url;
     const t = setTimeout(() => startScan(true), 1500);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nav?.url, nav?.loading, settings.autoTranslate, configured]);
+  }, [nav?.url, nav?.loading, autoHere, configured]);
 
   const bookmarked = !!nav && data.isBookmarked(nav.url);
   // Current URL
@@ -423,6 +447,8 @@ function NativeBrowser() {
               const token = ++run.current;
               void monitor(job, job.total_pages, token);
             }}
+            nextUrl={nextUrl}
+            onNext={(u) => open(u)}
           />
         </>
       )}
@@ -431,11 +457,12 @@ function NativeBrowser() {
         <ToolButton icon="chevron-back" label="Kembali" disabled={!nav?.canGoBack || url === null} onPress={() => webRef.current?.goBack()} />
         <ToolButton icon="chevron-forward" label="Maju" disabled={!nav?.canGoForward || url === null} onPress={() => webRef.current?.goForward()} />
         <Pressable
-          onPress={() => update({ autoTranslate: !settings.autoTranslate })}
-          accessibilityLabel="Terjemah otomatis"
-          accessibilityState={{ checked: settings.autoTranslate }}
+          onPress={toggleAuto}
+          disabled={url === null}
+          accessibilityLabel="Terjemah otomatis di situs ini"
+          accessibilityState={{ checked: autoHere }}
         >
-          {settings.autoTranslate ? (
+          {autoHere ? (
             <BrandView style={styles.autoPill}>
               <Ionicons name="language" size={15} color={c.brandInk} />
               <Text style={styles.autoPillOn}>ID · Otomatis</Text>
@@ -489,6 +516,8 @@ function StatusPanel({
   onCancel,
   onRestore,
   onShow,
+  nextUrl,
+  onNext,
 }: {
   phase: Phase;
   error: string | null;
@@ -500,6 +529,8 @@ function StatusPanel({
   onCancel: () => void;
   onRestore: (job: Job) => void;
   onShow: (job: Job) => void;
+  nextUrl: string | null;
+  onNext: (url: string) => void;
 }) {
   const c = useColors();
   let body: ReactNode = null;
@@ -509,6 +540,13 @@ function StatusPanel({
     body = <Button title="Terjemahkan halaman ini" small onPress={onScan} />;
   } else if (phase.kind === 'scanning') {
     body = <Body muted>Mencari gambar chapter…</Body>;
+  } else if (phase.kind === 'waking') {
+    body = (
+      <View style={styles.row}>
+        <Body muted style={{ flex: 1 }}>Server sedang bangun… (bisa sampai 1 menit)</Body>
+        <Button title="Batal" kind="secondary" small onPress={onCancel} />
+      </View>
+    );
   } else if (phase.kind === 'found') {
     body = (
       <>
@@ -563,6 +601,9 @@ function StatusPanel({
           onPress={() => router.push({ pathname: '/reader/[id]', params: { id: j.id } })}
           style={{ flex: 1 }}
         />
+        {nextUrl ? (
+          <Button title="Berikutnya →" kind="secondary" small onPress={() => onNext(nextUrl)} style={{ flex: 1 }} />
+        ) : null}
       </View>
     );
   }

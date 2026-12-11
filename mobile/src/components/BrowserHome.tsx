@@ -67,7 +67,9 @@ export function BrowserHome({
             <Pressable onPress={() => update({ autoTranslate: !settings.autoTranslate })} style={styles.modeRow}>
               <View style={[styles.dot, { backgroundColor: settings.autoTranslate ? c.ok : c.muted }]} />
               <Text style={{ color: c.muted, fontSize: 12 }}>
-                {settings.autoTranslate ? 'Terjemah otomatis aktif' : 'Terjemah manual'}
+                {settings.autoTranslate
+                  ? `Otomatis di ${settings.autoSites.length} situs`
+                  : 'Terjemah manual'}
               </Text>
             </Pressable>
           </View>
@@ -184,7 +186,7 @@ export function BrowserHome({
         <View style={{ flex: 1 }}>
           <Text style={{ color: c.text, fontWeight: '700', fontSize: 15 }}>Terjemah otomatis</Text>
           <Text style={{ color: c.muted, fontSize: 12, marginTop: 2 }}>
-            Halaman chapter langsung diterjemahkan begitu terbuka
+            Di situs yang dipilih (tombol ID di bilah bawah browser), chapter langsung diterjemahkan begitu terbuka
           </Text>
         </View>
         <Switch
