@@ -43,8 +43,8 @@ cd Panelingo/backend && cp .env.example .env && docker compose up --build
 ```
 
 Set these in `.env`:
-- `API_KEY`: any random string you choose.
-- `ANTHROPIC_API_KEY`, or `LLM_PROVIDER=openai` together with `OPENAI_API_KEY`.
+- `API_KEY`: a long random string (e.g. `openssl rand -hex 32`). The example value is rejected.
+- `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY`: the model that translates. Providers: `claude` (default), `openai`, `openrouter`, `gemini`, `deepseek`, `groq`, `mistral`, `xai`, `ollama`. For any other OpenAI-compatible server use `LLM_PROVIDER=openai` with `LLM_BASE_URL`.
 
 **GPU:** if you have an NVIDIA GPU, add `-f docker-compose.gpu.yml`.
 
@@ -62,11 +62,12 @@ Then open **Settings** in the app and enter your backend URL and `API_KEY`.
 
 ## Security
 
-- **Authentication.** Every endpoint except `/health` requires the `X-API-Key` header, checked in constant time with `secrets.compare_digest`. If `API_KEY` is unset, all requests are rejected.
+- **Authentication.** Every endpoint except `/health` requires the `X-API-Key` header, checked in constant time with `secrets.compare_digest`, before the request body is read. If `API_KEY` is unset or still the example value, all requests are rejected. A client that sends too many wrong keys is blocked for a few minutes (`AUTH_MAX_FAILURES`). Without a key, `/health` only reports that the server is up, and the API docs are off unless `ENABLE_DOCS=true`.
 - **Secrets.** Keys live only in `.env`, which is never committed. On the phone, the server URL and API key are stored encrypted in SecureStore.
 - **WebView isolation.** The API key is never injected into third-party pages. The injected script only passes URLs and images to the app, and the app calls the backend itself.
-- **Uploads.** Size and page count are capped (`MAX_UPLOAD_MB`, `MAX_PAGES_PER_JOB`). The server renames every file and rejects any path that escapes the storage folder.
-- **Network.** Don't expose the backend to the internet without HTTPS. Use a VPN such as Tailscale, or a reverse proxy with TLS (see [`docs/RENCANA-LANJUTAN.md`](docs/RENCANA-LANJUTAN.md)). Narrow `CORS_ORIGINS` if you don't use the web build.
+- **LLM access.** Provider keys and base URLs come only from `.env`; the app can pick a model, never an endpoint. `LLM_ALLOWED_MODELS` limits which models a job may request.
+- **Uploads.** Size and page count are capped (`MAX_UPLOAD_MB`, `MAX_PAGES_PER_JOB`), oversized requests are cut off while streaming, and only JPEG/PNG/WEBP/BMP/GIF are decoded. The server renames every file and rejects any path that escapes the storage folder.
+- **Network.** Don't expose the backend to the internet without HTTPS. Use a VPN such as Tailscale, or a reverse proxy with TLS (see [`docs/DOCS.md`](docs/DOCS.md)). Narrow `CORS_ORIGINS` if you don't use the web build.
 - **Data.** Images go only to your own backend and to the LLM provider you choose.
 
 Found a vulnerability? Please report it privately; see [`SECURITY.md`](SECURITY.md).
@@ -76,9 +77,7 @@ Found a vulnerability? Please report it privately; see [`SECURITY.md`](SECURITY.
 | Document | Contents |
 |---|---|
 | [`PLAN.md`](PLAN.md) | Phase-by-phase plan |
-| [`docs/FASE0.md`](docs/FASE0.md) – [`docs/FASE3-5.md`](docs/FASE3-5.md) | Engine, LLM translator, API, app |
-| [`docs/RENCANA-LANJUTAN.md`](docs/RENCANA-LANJUTAN.md) | Google sign-in, hosting |
-| [`docs/PROMPT-ILUSTRASI-GEMINI.md`](docs/PROMPT-ILUSTRASI-GEMINI.md) | Illustration prompts |
+| [`docs/DOCS.md`](docs/DOCS.md) | Setup, LLM providers, API, security, app, roadmap |
 
 ## Status
 

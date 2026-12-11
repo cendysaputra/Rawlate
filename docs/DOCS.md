@@ -1,0 +1,148 @@
+# Dokumentasi Panelingo
+
+Satu berkas untuk semua catatan teknis: backend, penerjemah LLM, app, keamanan, hasil uji, dan rencana lanjutan. Rencana per fase ada di [`PLAN.md`](../PLAN.md).
+
+## 1. Menjalankan
+
+Backend:
+```bash
+cd backend && source .venv/bin/activate
+pip install -r engine/requirements.txt -r requirements.txt
+cp .env.example .env          # isi API_KEY dan kunci LLM
+uvicorn app.main:app --host 0.0.0.0 --port 8000
+```
+Dengan Docker:
+```bash
+cd backend
+docker compose up --build                                                   # CPU
+docker compose -f docker-compose.yml -f docker-compose.gpu.yml up --build   # GPU NVIDIA
+```
+App (butuh development build, bukan Expo Go):
+```bash
+cd mobile && npm install
+npx expo run:android
+```
+HP dan PC harus satu jaringan. Isi Pengaturan → alamat backend `http://<IP-PC>:8000` dan `API_KEY`.
+
+Model engine (deteksi, OCR, inpainting) diunduh otomatis ke `backend/engine/models` saat pertama jalan (beberapa GB). `HF_HUB_DISABLE_XET=1` disetel supaya unduhan HuggingFace lewat HTTPS biasa.
+
+## 2. Penerjemah LLM
+
+Kode: `app/pipeline/llm_translator.py`, `app/pipeline/prompt.py`, pemilihan provider di `app/config.py`.
+
+- Semua teks satu halaman dikirim dalam satu request sebagai JSON `[{id, text}]`, sesuai urutan baca dari engine.
+- Prompt mengatur gaya santai, honorifik (`keep`/`adapt`), dan SFX. SFX yang dilewati dikembalikan sebagai string kosong sehingga teks aslinya dibiarkan di gambar.
+- Output divalidasi: JSON valid, tidak ada id hilang, dobel, atau asing. Kalau gagal, request diulang dengan catatan error (`LLM_MAX_RETRIES`).
+- Glosarium per judul (SQLite) disisipkan ke prompt.
+
+### Provider dan model
+
+| `LLM_PROVIDER` | Protokol | Base URL bawaan |
+|---|---|---|
+| `claude` (bawaan) | Anthropic Messages | bawaan SDK |
+| `openai` | Chat Completions | bawaan SDK, atau `LLM_BASE_URL` untuk server lain |
+| `openrouter` | Chat Completions | `https://openrouter.ai/api/v1` |
+| `gemini` | Chat Completions | `https://generativelanguage.googleapis.com/v1beta/openai/` |
+| `deepseek` | Chat Completions | `https://api.deepseek.com` |
+| `groq` | Chat Completions | `https://api.groq.com/openai/v1` |
+| `mistral` | Chat Completions | `https://api.mistral.ai/v1` |
+| `xai` | Chat Completions | `https://api.x.ai/v1` |
+| `ollama` | Chat Completions | `http://localhost:11434/v1` (tanpa kunci) |
+
+Variabel `.env`:
+- `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY`: provider bawaan, nama model menurut provider itu, dan kuncinya.
+- `LLM_BASE_URL`: untuk server OpenAI-compatible lain (`LLM_PROVIDER=openai`), atau menimpa URL bawaan.
+- `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENAI_API_BASE`: kunci khusus provider. Kalau diisi, sebuah job boleh memilih provider itu walau bukan bawaan.
+- `LLM_ALLOWED_MODELS`: daftar model yang boleh diminta per job (dipisah koma). Kosong berarti bebas.
+- `LLM_EFFORT`: hanya untuk Claude.
+
+Model per job diisi di Pengaturan app: `nama-model` (provider bawaan) atau `provider:nama-model`, misalnya `claude:claude-haiku-5-5`. Awalan hanya dianggap provider kalau namanya dikenal, jadi id seperti `llama3:8b` tetap utuh. Kunci dan base URL selalu dari `.env`; app tidak bisa mengirim URL.
+
+Penyesuaian otomatis:
+- Claude: request memakai adaptive thinking, effort, structured output, dan server-side fallback. Kalau model menolak parameter itu (400), request diulang dalam bentuk polos dan seterusnya memakai bentuk polos.
+- OpenAI-compatible: memakai `response_format=json_object`. Kalau server menolaknya, request diulang tanpa itu.
+- Parser menerima output yang dibungkus code fence, tag `<think>`, atau kalimat pembuka.
+
+## 3. Backend API
+
+Semua endpoint kecuali `/health` wajib header `X-API-Key`.
+
+| Endpoint | Fungsi |
+|---|---|
+| `GET /health` | Status server. Detail (LLM, GPU, antrean) hanya dengan kunci yang benar. |
+| `POST /jobs` | Unggah gambar atau CBZ/ZIP, buat job. |
+| `GET`/`DELETE /jobs/{id}` | Detail atau hapus job. |
+| `GET /jobs/{id}/pages/{n}` (+ `/original`, `/text`) | Hasil, gambar asli, teks balon. |
+| `PUT /jobs/{id}/pages/{n}/text` | Edit balon, render ulang tanpa LLM. |
+| `POST /jobs/{id}/pages/{n}/retry` | Ulangi halaman gagal. |
+| `POST /jobs/{id}/font` | Ganti font, render ulang. |
+| `GET /jobs/{id}/download` | Unduh CBZ. |
+| `GET /library`, `GET /fonts` | Daftar chapter, daftar font. |
+| `/titles`, `/titles/{id}/glossary` | Judul dan glosarium. |
+
+- **Antrean** (`app/services/worker.py`): satu worker membaca antrean dari SQLite, jadi antrean selamat saat restart. Satu halaman gagal tidak menghentikan halaman lain.
+- **Unggahan** (`app/services/storage.py`): berkas tersembunyi dan `__MACOSX` dibuang, urutan natural (`1, 2, 10`), batas ukuran dan jumlah halaman.
+- **Cache**: kunci = hash gambar + opsi + glosarium + font + provider + model. Halaman yang sama dengan opsi sama tidak dikirim ke LLM lagi.
+- **Webtoon** (`app/services/webtoon.py`): potongan berlebar sama disambung lalu dipotong ulang di celah panel.
+
+## 4. Keamanan
+
+- `app/security.py` (`ApiGuard`) memeriksa kunci sebelum body dibaca, jadi unggahan tanpa kunci tidak pernah ditulis ke disk.
+- Kunci dibandingkan dalam waktu konstan. Kunci kosong atau masih nilai contoh ditolak (503).
+- Terlalu banyak kunci salah dari satu klien (`AUTH_MAX_FAILURES` per 5 menit) diblokir sementara (429).
+- Ukuran request dibatasi saat streaming: `MAX_UPLOAD_MB` untuk unggahan, 1 MB untuk endpoint lain.
+- Hanya JPEG/PNG/WEBP/BMP/GIF yang didekode; batas piksel dan batas ekstraksi arsip berlaku untuk seluruh unggahan.
+- `/docs` dan `/openapi.json` mati kecuali `ENABLE_DOCS=true`.
+- API key backend tidak pernah masuk ke halaman situs di WebView; pesan dari halaman divalidasi sebelum dipakai.
+- Jangan buka backend ke internet tanpa HTTPS. Pakai VPN (mis. Tailscale) atau reverse proxy dengan TLS.
+
+## 5. App (`mobile/`)
+
+Expo SDK 58, expo-router, TypeScript.
+
+| Layar | Isi |
+|---|---|
+| Browser (awal) | Bilah URL, riwayat, bookmark, situs populer; WebView dengan tombol terjemah otomatis/manual. |
+| Pustaka | Semua chapter, filter Diproses/Selesai/Offline. |
+| Unggah | Galeri atau berkas, bahasa, honorifik, SFX, sambung webtoon, judul, instruksi, font. |
+| Pengaturan | URL server, API key, model LLM, default terjemahan, mode reader, glosarium. |
+| Chapter | Progres per halaman, ulangi, baca, unduh CBZ, simpan offline, ganti font, hapus. |
+| Reader | Webtoon, manga (kanan→kiri), buku (kiri→kanan), zoom, toggle asli/terjemahan. |
+| Edit balon | Teks asli dan terjemahan per balon; simpan lalu render ulang. |
+
+Cara kerja browser:
+1. Skrip (`src/lib/browserScript.ts`) menggulir halaman supaya gambar lazy-load termuat, lalu mengumpulkan gambar chapter.
+2. Kalau URL sudah pernah diterjemahkan, hasil lama dipakai.
+3. Kalau belum, gambar diunduh oleh app dengan header `Referer` halaman. Kalau ditolak, byte diambil dari dalam halaman. Gambar dikirim ke backend sebagai job `source=browser`.
+4. Tiap halaman yang selesai langsung menggantikan gambar di situs. **Lihat asli** mengembalikannya.
+5. Untuk webtoon terpotong, hasil disisipkan setelah semua halaman selesai.
+
+Gambar atau CBZ yang di-share dari app lain masuk ke layar Unggah; link dibuka di Browser.
+
+## 6. Catatan uji
+
+- Engine di CPU 4 core: sekitar 17 detik per halaman Jepang (sampel sintetis). OCR 48px akurat untuk Jepang dan Korea; `mocr` tidak cocok untuk Korea.
+- Translator bawaan engine (NLLB) kualitasnya rendah dan melewati teks Korea; karena itu dipakai LLM.
+- Render bawaan engine membuat teks Latin vertikal; dipakai arah horizontal dan typesetter sendiri (`app/pipeline/typeset.py`).
+
+Belum teruji:
+- app di HP sungguhan (WebView native, share, offline, gestur);
+- API LLM asli (uji memakai klien tiruan);
+- build Docker;
+- halaman manga asli dan GPU.
+
+## 7. Rencana lanjutan
+
+Belum dikerjakan.
+
+### Login Google
+Tujuan: akses per akun saat backend dibuka ke internet.
+- Backend: verifikasi ID token Google (`google-auth`), `ALLOWED_EMAILS` di `.env`, token sesi sendiri yang bisa dicabut; `X-API-Key` tetap sebagai opsi lokal.
+- App: tombol masuk (`@react-native-google-signin/google-signin`), token di `expo-secure-store`, tidak pernah masuk ke WebView.
+- Disiapkan pemilik: project Google Cloud, OAuth consent screen (External, Testing), Client ID Android/iOS/Web.
+
+### Hosting: Oracle Cloud Always Free
+- VM ARM Ampere A1 (sampai 4 OCPU / 24 GB), tidak tidur. Kebutuhan backend sekitar 3–6 GB RAM.
+- Dockerfile disesuaikan untuk aarch64; HTTPS lewat Caddy + domain gratis; firewall hanya 80/443 + SSH.
+- Login Google dipasang sebelum backend dibuka ke internet.
+- Cadangan: Hugging Face Spaces (tidur saat tidak dipakai). Railway dan Render gratis tidak cukup.

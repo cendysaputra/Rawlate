@@ -76,7 +76,7 @@ Autentikasi: satu API key statis di header (`X-API-Key`), cukup untuk pemakaian 
 
 ### Fase 0 — Setup & uji engine (1–2 hari)
 - [x] Clone `manga-image-translator` sebagai submodule, jalankan sesuai README-nya.
-- [x] Tes 5–10 halaman (Jepang & Korea) dengan translator bawaan. _(5 halaman sintetis; lihat docs/FASE0.md)_
+- [x] Tes 5–10 halaman (Jepang & Korea) dengan translator bawaan. _(5 halaman sintetis; lihat docs/DOCS.md)_
 - [x] Catat kualitas deteksi, OCR, dan waktu proses per halaman (CPU vs GPU).
 
 ### Fase 1 — Translator LLM (1–2 hari)

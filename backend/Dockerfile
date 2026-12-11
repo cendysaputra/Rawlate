@@ -26,7 +26,6 @@ RUN pip install -r requirements.txt
 
 COPY engine/ engine/
 COPY app/ app/
-COPY scripts/ scripts/
 RUN mkdir -p storage fonts
 
 EXPOSE 8000

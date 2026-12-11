@@ -23,9 +23,6 @@ Rencana lengkap ada di `PLAN.md`. Kerjakan per fase. Pemilik repo sudah mengizin
 cd backend && source .venv/bin/activate
 pip install -r engine/requirements.txt -r requirements.txt
 python -m pytest                                   # tes unit
-python scripts/test_engine.py                      # uji engine dengan translator bawaan (Fase 0)
-python scripts/translate_llm.py --source-lang ja   # terjemahan LLM (Fase 1)
-python scripts/glossary.py add "Judul" "先輩" "Senpai"
 uvicorn app.main:app --host 0.0.0.0 --port 8000    # API (Fase 2)
 
 cd mobile && npm install
@@ -35,12 +32,13 @@ npx expo start                                     # app (browser in-app butuh d
 Pasang dependensi app dengan `npx expo install <paket>` (bukan npm add) supaya versinya cocok dengan SDK.
 
 ## Struktur pipeline
-- `app/pipeline/llm_translator.py`: translator LLM (Claude / OpenAI-compatible), satu request per halaman, validasi JSON + retry.
+- `app/pipeline/llm_translator.py`: translator LLM (Claude / OpenAI-compatible), satu request per halaman, validasi JSON + retry. Provider dan model dipilih lewat `Settings.resolve_model` (`app/config.py`); kredensial dan base URL hanya dari `.env`.
+- `app/security.py`: middleware `ApiGuard` (cek API key sebelum body dibaca, batas percobaan kunci salah, batas ukuran request).
 - `app/pipeline/prompt.py`: system prompt (gaya, honorifik, SFX) dan prompt per halaman (glosarium).
 - `app/pipeline/engine.py`: subclass engine yang mengganti tahap terjemahan dengan LLM.
 - `app/services/glossary.py` + `app/models.py`: glosarium per judul di SQLite.
 - `app/services/worker.py`: antrean job (SQLite) + cache hash gambar; `app/services/webtoon.py`: sambung/potong ulang webtoon.
-- `app/routes/`: endpoint FastAPI (lihat docs/FASE2.md).
+- `app/routes/`: endpoint FastAPI (lihat docs/DOCS.md).
 
 ## Struktur app (`mobile/src`)
 - `app/(tabs)/index.tsx`: browser in-app (layar awal); skrip injeksi di `lib/browserScript.ts`.
