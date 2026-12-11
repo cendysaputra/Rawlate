@@ -207,3 +207,84 @@ async def test_openai_compat_length_then_ok() -> None:
     tr = OpenAICompatTranslator(Settings(_env_file=None, llm_provider="openai"), client=client)  # type: ignore[arg-type]
     assert await tr.translate_page(["你好"], TranslationOptions(source_lang="zh")) == ["Halo"]
     assert tr.usage.requests == 2 and tr.usage.retries == 1
+
+
+# --- Providers ---
+
+import anthropic  # noqa: E402
+import httpx  # noqa: E402
+import openai  # noqa: E402
+
+from app.pipeline.llm_translator import make_translator  # noqa: E402
+
+
+def test_parse_tolerates_reasoning_and_prose() -> None:
+    raw = "<think>hmm {x}</think>\nHere you go:\n" + _resp({0: "Halo"}) + "\nDone."
+    assert parse_translations(raw, [0]) == {0: "Halo"}
+    assert parse_translations(json.dumps([{"id": 0, "translation": "Halo"}]), [0]) == {0: "Halo"}
+
+
+def test_provider_resolution() -> None:
+    s = Settings(_env_file=None, llm_provider="gemini", llm_api_key="g-key", llm_model="gemini-x", anthropic_api_key="a-key")
+    assert s.resolve_model(None) == ("gemini", "gemini-x")
+    assert s.resolve_model("llama3:8b") == ("gemini", "llama3:8b")  # model colon
+    assert s.resolve_model("anthropic:claude-opus-5-5") == ("claude", "claude-opus-5-5")
+    assert s.provider_credentials("gemini") == ("g-key", "https://generativelanguage.googleapis.com/v1beta/openai/")
+    assert s.provider_credentials("claude") == ("a-key", None)
+    with pytest.raises(ValueError, match="no API key"):
+        s.resolve_model("openai:gpt-x")
+    with pytest.raises(ValueError):
+        Settings(_env_file=None, llm_provider="nope")
+
+
+def test_make_translator_picks_protocol() -> None:
+    s = Settings(_env_file=None, llm_provider="ollama", llm_model="qwen3", anthropic_api_key="a-key")
+    local = make_translator(s)
+    assert isinstance(local, OpenAICompatTranslator) and local.model == "qwen3"
+    assert str(local.client.base_url).startswith("http://localhost:11434/v1")
+    other = make_translator(s, "claude:claude-haiku-5-5")
+    assert isinstance(other, ClaudeTranslator) and other.model == "claude-haiku-5-5"
+
+
+def _bad_request(cls: type, message: str) -> Exception:
+    request = httpx.Request("POST", "https://example.invalid/v1")
+    return cls(message, response=httpx.Response(400, request=request), body={"error": {"message": message}})
+
+
+async def test_claude_falls_back_to_plain_request() -> None:
+    client = FakeAnthropic([])
+    plain_calls: list[dict] = []
+
+    async def rich(**kwargs: object) -> SimpleNamespace:
+        raise _bad_request(anthropic.BadRequestError, "thinking: adaptive is not supported")
+
+    async def plain(**kwargs: object) -> SimpleNamespace:
+        plain_calls.append(kwargs)
+        return _claude_response(_resp({0: "Halo"}))
+
+    client.beta = SimpleNamespace(messages=SimpleNamespace(create=rich))
+    client.messages = SimpleNamespace(create=plain)  # type: ignore[attr-defined]
+    tr = ClaudeTranslator(Settings(_env_file=None), client=client, model="claude-old")  # type: ignore[arg-type]
+    assert await tr.translate_page(["안녕"], TranslationOptions()) == ["Halo"]
+    assert await tr.translate_page(["안녕"], TranslationOptions()) == ["Halo"]
+    assert len(plain_calls) == 2 and "thinking" not in plain_calls[0] and plain_calls[0]["model"] == "claude-old"
+
+
+async def test_openai_compat_drops_json_mode_when_unsupported() -> None:
+    calls: list[dict] = []
+
+    async def create(**kwargs: object) -> SimpleNamespace:
+        calls.append(kwargs)
+        if "response_format" in kwargs:
+            raise _bad_request(openai.BadRequestError, "response_format is not supported")
+        return SimpleNamespace(
+            choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content="Sure!\n" + _resp({0: "Halo"})))],
+            usage=None,
+            model=None,
+        )
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    tr = OpenAICompatTranslator(Settings(_env_file=None, llm_provider="openai"), client=client, model="local")  # type: ignore[arg-type]
+    assert await tr.translate_page(["你好"], TranslationOptions()) == ["Halo"]
+    assert await tr.translate_page(["你好"], TranslationOptions()) == ["Halo"]
+    assert ["response_format" in c for c in calls] == [True, False, False]

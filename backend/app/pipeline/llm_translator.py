@@ -6,8 +6,10 @@ import asyncio
 import json
 import logging
 import random
+import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+from typing import Any
 
 import anthropic
 import openai
@@ -42,17 +44,29 @@ class UsageStats:
     models: set[str] = field(default_factory=set)
 
 
-def parse_translations(raw: str, expected_ids: list[int]) -> dict[int, str]:
-    """Validate LLM output."""
-    text = raw.strip()
-    # Strip code fences
+def _load_json(raw: str) -> object:
+    """Tolerant JSON parse."""
+    text = re.sub(r"<think(?:ing)?>.*?</think(?:ing)?>", "", raw, flags=re.DOTALL | re.IGNORECASE).strip()
     if text.startswith("```"):
         text = text.strip("`")
         text = text.removeprefix("json").strip()
     try:
-        data = json.loads(text)
+        return json.loads(text)
     except json.JSONDecodeError as e:
+        start, end = text.find("{"), text.rfind("}")
+        if 0 <= start < end:
+            try:
+                return json.loads(text[start : end + 1])
+            except json.JSONDecodeError:
+                pass
         raise InvalidOutputError(f"Invalid JSON: {e.msg}") from e
+
+
+def parse_translations(raw: str, expected_ids: list[int]) -> dict[int, str]:
+    """Validate LLM output."""
+    data = _load_json(raw)
+    if isinstance(data, list):  # bare array
+        data = {"translations": data}
     try:
         parsed = TranslationResponse.model_validate(data)
     except ValidationError as e:
@@ -130,19 +144,40 @@ class LLMTranslator(ABC):
 
 
 class ClaudeTranslator(LLMTranslator):
-    def __init__(self, settings: Settings | None = None, client: anthropic.AsyncAnthropic | None = None) -> None:
+    """Anthropic Messages API."""
+
+    BASIC_MAX_TOKENS = 8192
+
+    def __init__(
+        self,
+        settings: Settings | None = None,
+        client: anthropic.AsyncAnthropic | None = None,
+        *,
+        model: str | None = None,
+        api_key: str | None = None,
+        base_url: str | None = None,
+    ) -> None:
         super().__init__(settings)
+        self.model = model or self.settings.llm_model
         self.client = client or anthropic.AsyncAnthropic(
-            api_key=self.settings.anthropic_api_key or None,  # SDK default credentials
+            api_key=api_key or self.settings.anthropic_api_key or None,  # SDK default
+            base_url=base_url or None,
             timeout=self.settings.llm_timeout_seconds,
         )
+        # Extended request
+        self._rich = True
 
-    async def _complete(self, system: str, user: str) -> str:
-        response = await self.client.beta.messages.create(
-            model=self.settings.llm_model,
+    async def _create(self, system: str, user: str, *, rich: bool) -> Any:
+        messages = [{"role": "user", "content": user}]
+        if not rich:
+            return await self.client.messages.create(
+                model=self.model, max_tokens=self.BASIC_MAX_TOKENS, system=system, messages=messages
+            )
+        return await self.client.beta.messages.create(
+            model=self.model,
             max_tokens=16000,
             system=system,
-            messages=[{"role": "user", "content": user}],
+            messages=messages,
             thinking={"type": "adaptive"},
             output_config={
                 "effort": self.settings.llm_effort,
@@ -152,13 +187,25 @@ class ClaudeTranslator(LLMTranslator):
             betas=["server-side-fallback-2026-07-01"],
             fallbacks="default",
         )
+
+    async def _complete(self, system: str, user: str) -> str:
+        try:
+            response = await self._create(system, user, rich=self._rich)
+        except anthropic.BadRequestError as e:
+            if not self._rich:
+                raise
+            # Plain fallback
+            logger.warning("%s rejected the extended request (%s); using a plain request", self.model, e.message)
+            response = await self._create(system, user, rich=False)
+            self._rich = False
         self.usage.requests += 1
         self.usage.input_tokens += response.usage.input_tokens
         self.usage.output_tokens += response.usage.output_tokens
         self.usage.models.add(response.model)
 
         if response.stop_reason == "refusal":
-            category = response.stop_details.category if response.stop_details else None
+            details = getattr(response, "stop_details", None)
+            category = details.category if details else None
             raise TranslationError(f"The model declined to translate this page (category: {category})")
         if response.stop_reason == "max_tokens":
             raise InvalidOutputError("output truncated (max_tokens)")
@@ -169,35 +216,68 @@ class ClaudeTranslator(LLMTranslator):
 
 
 class OpenAICompatTranslator(LLMTranslator):
-    def __init__(self, settings: Settings | None = None, client: openai.AsyncOpenAI | None = None) -> None:
+    """Chat Completions API."""
+
+    def __init__(
+        self,
+        settings: Settings | None = None,
+        client: openai.AsyncOpenAI | None = None,
+        *,
+        model: str | None = None,
+        api_key: str | None = None,
+        base_url: str | None = None,
+    ) -> None:
         super().__init__(settings)
+        self.model = model or self.settings.llm_model
+        base_url = base_url or self.settings.openai_api_base or None
+        api_key = api_key or self.settings.openai_api_key
+        if not api_key and base_url:
+            api_key = "not-needed"  # local server
         self.client = client or openai.AsyncOpenAI(
-            api_key=self.settings.openai_api_key,
-            base_url=self.settings.openai_api_base,
-            timeout=self.settings.llm_timeout_seconds,
+            api_key=api_key, base_url=base_url, timeout=self.settings.llm_timeout_seconds
         )
+        self._json_mode = True
+
+    async def _create(self, system: str, user: str, *, json_mode: bool) -> Any:
+        kwargs: dict[str, Any] = {
+            "model": self.model,
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+        }
+        if json_mode:
+            kwargs["response_format"] = {"type": "json_object"}
+        return await self.client.chat.completions.create(**kwargs)
 
     async def _complete(self, system: str, user: str) -> str:
-        response = await self.client.chat.completions.create(
-            model=self.settings.llm_model,
-            messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
-            response_format={"type": "json_object"},
-        )
+        try:
+            response = await self._create(system, user, json_mode=self._json_mode)
+        except (openai.BadRequestError, openai.UnprocessableEntityError) as e:
+            if not self._json_mode:
+                raise
+            # No JSON mode
+            logger.warning("%s rejected JSON mode (%s); retrying without it", self.model, e.message)
+            response = await self._create(system, user, json_mode=False)
+            self._json_mode = False
         self.usage.requests += 1
         if response.usage:
-            self.usage.input_tokens += response.usage.prompt_tokens
-            self.usage.output_tokens += response.usage.completion_tokens
-        self.usage.models.add(response.model)
+            self.usage.input_tokens += response.usage.prompt_tokens or 0
+            self.usage.output_tokens += response.usage.completion_tokens or 0
+        self.usage.models.add(response.model or self.model)
+        if not response.choices:
+            raise InvalidOutputError("empty response")
         choice = response.choices[0]
         if choice.finish_reason == "length":
             raise InvalidOutputError("output truncated (length)")
+        if choice.finish_reason == "content_filter":
+            raise TranslationError("The provider's content filter blocked this page")
         if not choice.message.content:
             raise InvalidOutputError("empty response")
         return choice.message.content
 
 
-def make_translator(settings: Settings | None = None) -> LLMTranslator:
+def make_translator(settings: Settings | None = None, model: str | None = None) -> LLMTranslator:
+    """Build translator."""
     settings = settings or get_settings()
-    if settings.llm_provider == "claude":
-        return ClaudeTranslator(settings)
-    return OpenAICompatTranslator(settings)
+    provider, name = settings.resolve_model(model)
+    api_key, base_url = settings.provider_credentials(provider)
+    cls = ClaudeTranslator if settings.protocol(provider) == "claude" else OpenAICompatTranslator
+    return cls(settings, model=name, api_key=api_key, base_url=base_url)

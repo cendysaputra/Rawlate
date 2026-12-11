@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 import sys
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
 from PIL import Image
@@ -25,7 +24,6 @@ from manga_translator import Config  # noqa: E402
 from manga_translator.config import Renderer  # noqa: E402
 from manga_translator.args import parser as engine_parser  # noqa: E402
 from manga_translator.mode.local import MangaTranslatorLocal  # noqa: E402
-from manga_translator.save import save_result  # noqa: E402
 
 
 @dataclass
@@ -139,9 +137,3 @@ def match_fixed_translations(texts: list[str], fixed: list[RegionText]) -> list[
         by_text.setdefault(f.text, f.translation)
     return [by_text.get(t, "") for t in texts]
 
-
-def save_page(output: PageOutput, dest: Path) -> None:
-    if output.image is None:
-        raise ValueError("No result image to save")
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    save_result(output.image, str(dest), output.ctx)

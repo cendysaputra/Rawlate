@@ -88,10 +88,11 @@ class EngineProcessor:
         """Cached translator per model."""
         from app.pipeline.llm_translator import make_translator
 
-        name = model or self.settings.llm_model
-        if name not in self._translators:
-            self._translators[name] = make_translator(self.settings.model_copy(update={"llm_model": name}))
-        return self._translators[name]
+        provider, name = self.settings.resolve_model(model)
+        key = f"{provider}:{name}"
+        if key not in self._translators:
+            self._translators[key] = make_translator(self.settings, model)
+        return self._translators[key]
 
     async def process(
         self,

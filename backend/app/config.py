@@ -6,13 +6,28 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 
-LLMProvider = Literal["claude", "openai"]
 Effort = Literal["low", "medium", "high", "xhigh", "max"]
+Protocol = Literal["claude", "openai"]
+
+# Provider base URLs
+OPENAI_COMPATIBLE: dict[str, str | None] = {
+    "openai": None,
+    "openrouter": "https://openrouter.ai/api/v1",
+    "gemini": "https://generativelanguage.googleapis.com/v1beta/openai/",
+    "deepseek": "https://api.deepseek.com",
+    "groq": "https://api.groq.com/openai/v1",
+    "mistral": "https://api.mistral.ai/v1",
+    "xai": "https://api.x.ai/v1",
+    "ollama": "http://localhost:11434/v1",
+}
+PROVIDER_ALIASES = {"anthropic": "claude"}
+PROVIDERS = ("claude", *OPENAI_COMPATIBLE)
+PLACEHOLDER_API_KEYS = {"change-me-to-a-random-string", "changeme", "change-me"}
 
 
 class Settings(BaseSettings):
@@ -24,15 +39,20 @@ class Settings(BaseSettings):
 
     # API access
     api_key: str = Field(default="", description="Static X-API-Key value")
+    auth_max_failures: int = Field(default=10, ge=1, description="Wrong keys per client per 5 minutes before 429")
+    enable_docs: bool = Field(default=False, description="Expose /docs and /openapi.json")
 
     # LLM translator
-    llm_provider: LLMProvider = "claude"
+    llm_provider: str = Field(default="claude", description="claude or an OpenAI-compatible provider")
     llm_model: str = "claude-opus-5-5"
+    llm_api_key: str | None = Field(default=None, description="Key for LLM_PROVIDER")
+    llm_base_url: str | None = Field(default=None, description="Base URL for LLM_PROVIDER")
+    llm_allowed_models: str = Field(default="", description="Comma-separated per-job models; empty: any")
     llm_effort: Effort = Field(default="medium", description="Claude thinking effort")
     llm_max_retries: int = Field(default=2, ge=0, description="Retries on invalid JSON")
     llm_timeout_seconds: float = 120.0
 
-    # Credentials (optional)
+    # Provider credentials
     anthropic_api_key: str | None = None
     openai_api_key: str | None = None
     openai_api_base: str | None = Field(default=None, description="Base URL server OpenAI-compatible")
@@ -45,9 +65,18 @@ class Settings(BaseSettings):
     database_url: str = Field(default="", description="Empty: <storage_dir>/panelingo.db")
 
     # Server
-    max_upload_mb: int = Field(default=200, description="Max upload per job")
-    max_pages_per_job: int = 500
+    max_upload_mb: int = Field(default=200, ge=1, description="Max upload per job")
+    max_pages_per_job: int = Field(default=500, ge=1)
     cors_origins: str = Field(default="*", description="Comma-separated web origins")
+
+    @field_validator("llm_provider")
+    @classmethod
+    def _known_provider(cls, value: str) -> str:
+        name = value.strip().lower()
+        name = PROVIDER_ALIASES.get(name, name)
+        if name not in PROVIDERS:
+            raise ValueError(f"LLM_PROVIDER must be one of: {', '.join(PROVIDERS)}")
+        return name
 
     @model_validator(mode="after")
     def _derive_paths(self) -> Settings:
@@ -56,6 +85,58 @@ class Settings(BaseSettings):
         if not self.database_url:
             self.database_url = f"sqlite:///{self.storage_dir / 'panelingo.db'}"
         return self
+
+    # API key
+
+    @property
+    def api_key_usable(self) -> bool:
+        """Key is set."""
+        return bool(self.api_key) and self.api_key.strip().lower() not in PLACEHOLDER_API_KEYS
+
+    # LLM providers
+
+    @staticmethod
+    def protocol(provider: str) -> Protocol:
+        return "claude" if provider == "claude" else "openai"
+
+    def provider_credentials(self, provider: str) -> tuple[str | None, str | None]:
+        """Key and URL."""
+        default = provider == self.llm_provider
+        key = self.llm_api_key if default else None
+        base = self.llm_base_url if default else None
+        if provider == "claude":
+            key = key or self.anthropic_api_key
+        elif provider == "openai":
+            key = key or self.openai_api_key
+            base = base or self.openai_api_base
+        if provider != "claude":
+            base = base or OPENAI_COMPATIBLE[provider]
+        return key or None, base or None
+
+    def provider_configured(self, provider: str) -> bool:
+        if provider == self.llm_provider:
+            return True
+        key, _ = self.provider_credentials(provider)
+        return key is not None
+
+    def resolve_model(self, spec: str | None) -> tuple[str, str]:
+        """Provider and model."""
+        spec = (spec or "").strip()
+        if not spec:
+            return self.llm_provider, self.llm_model
+        provider, model = self.llm_provider, spec
+        head, sep, tail = spec.partition(":")
+        head = PROVIDER_ALIASES.get(head.lower(), head.lower())
+        if sep and head in PROVIDERS:  # provider prefix
+            provider, model = head, tail.strip()
+        if not model:
+            raise ValueError("Model name is empty")
+        if not self.provider_configured(provider):
+            raise ValueError(f"Provider '{provider}' has no API key configured on the server")
+        allowed = {m.strip() for m in self.llm_allowed_models.split(",") if m.strip()}
+        if allowed and spec not in allowed and model not in allowed:
+            raise ValueError(f"Model '{spec}' is not in LLM_ALLOWED_MODELS")
+        return provider, model
 
 
 @lru_cache
