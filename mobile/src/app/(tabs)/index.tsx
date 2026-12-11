@@ -23,7 +23,6 @@ import {
   runReplace,
   runRestore,
   runScan,
-  type PageMessage,
   type ScannedImage,
 } from '@/lib/browserScript';
 import { isConfigured, useSettings } from '@/lib/settings';

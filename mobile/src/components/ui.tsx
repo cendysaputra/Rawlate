@@ -57,11 +57,6 @@ export function Card({ children, style }: { children: ReactNode; style?: StylePr
   );
 }
 
-export function Title({ children }: { children: ReactNode }) {
-  const c = useColors();
-  return <Text style={[styles.title, { color: c.text }]}>{children}</Text>;
-}
-
 export function Label({ children }: { children: ReactNode }) {
   const c = useColors();
   return <Text style={[styles.label, { color: c.muted }]}>{children}</Text>;
@@ -199,11 +194,6 @@ export function Section({ title, children, style }: { title: string; children: R
   );
 }
 
-export function Divider() {
-  const c = useColors();
-  return <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: c.border }} />;
-}
-
 export function ProgressBar({ value }: { value: number }) {
   const c = useColors();
   const pct = Math.max(0, Math.min(1, value)) * 100;
@@ -232,7 +222,6 @@ export function statusColor(c: Palette, status: string): string {
 
 const styles = StyleSheet.create({
   card: { borderRadius: 22, padding: 16, gap: 10 },
-  title: { fontSize: 22, fontWeight: '500', letterSpacing: -0.5 },
   label: { fontSize: 12, fontWeight: '600', letterSpacing: 0.2 },
   body: { fontSize: 15, lineHeight: 21 },
   button: { minHeight: 50, borderRadius: 999, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 20 },
