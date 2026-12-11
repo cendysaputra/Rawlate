@@ -1,0 +1,9 @@
+{
+  "pageUrl": "https://mreader.test/manga/x/chapter-12/",
+  "expect": [
+    "https://cdn.mreader.test/manga/x/ch-12/01.jpg",
+    "https://cdn.mreader.test/manga/x/ch-12/02.jpg",
+    "https://cdn.mreader.test/manga/x/ch-12/03.jpg",
+    "https://cdn.mreader.test/manga/x/ch-12/04.jpg?v=2&q=90"
+  ]
+}

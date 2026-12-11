@@ -128,6 +128,104 @@ export function extFromMime(mime: string | undefined, url: string): string {
   return m ? m[1].toLowerCase().replace('jpeg', 'jpg') : 'jpg';
 }
 
+// ---------- static HTML ----------
+// Mirrored in backend/app/services/fetcher/extract.py
+
+const IMG_TAG_RE = /<img\b[^>]*>/gi;
+const ATTR_RE = /([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g;
+const SCRIPT_RE = /<script\b[^>]*>([\s\S]*?)<\/script>/gi;
+const SCRIPT_IMG_RE = /https?:\\?\/\\?\/(?:[^"'\s<>\\]|\\\/)+?\.(?:jpe?g|png|webp|avif)(?:\?[^"'\s<>\\]*)?/gi;
+const PLACEHOLDER_RE = /(^data:|\.svg(\?|$)|\.gif(\?|$)|(^|\/)(blank|loading|lazy|placeholder|spacer|pixel)[\w-]*\.\w+(\?|$))/i;
+
+function decodeEntities(v: string): string {
+  return v
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#0*39;|&apos;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>');
+}
+
+function tagAttrs(tag: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const m of tag.slice(4).matchAll(ATTR_RE)) {
+    const key = m[1].toLowerCase();
+    if (!(key in out)) out[key] = decodeEntities(m[2] ?? m[3] ?? m[4] ?? '').trim();
+  }
+  return out;
+}
+
+/** Largest srcset entry. */
+export function bestFromSrcset(srcset: string): string | null {
+  let best: string | null = null;
+  let size = -1;
+  for (const part of srcset.split(/,\s+/)) {
+    const [url, desc = '1x'] = part.trim().split(/\s+/);
+    if (!url) continue;
+    const n = parseFloat(desc) * (desc.endsWith('w') ? 1 : 1000);
+    if (n > size) {
+      size = n;
+      best = url;
+    }
+  }
+  return best;
+}
+
+function absolute(url: string, base: string): string | null {
+  try {
+    const u = new URL(url, base);
+    return u.protocol === 'http:' || u.protocol === 'https:' ? u.href : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Image URLs in raw HTML, in order. */
+export function extractImageUrlsFromHtml(html: string, baseUrl: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const add = (raw: string | null | undefined) => {
+    if (!raw || PLACEHOLDER_RE.test(raw)) return false;
+    const abs = absolute(raw, baseUrl);
+    if (!abs || PLACEHOLDER_RE.test(abs)) return false;
+    if (!seen.has(abs)) {
+      seen.add(abs);
+      out.push(abs);
+    }
+    return true;
+  };
+  for (const tag of html.match(IMG_TAG_RE) ?? []) {
+    const a = tagAttrs(tag);
+    const options = [
+      ...LAZY_ATTRS.map((k) => a[k]),
+      a['data-srcset'] ? bestFromSrcset(a['data-srcset']) : null,
+      a.srcset ? bestFromSrcset(a.srcset) : null,
+      a.src,
+    ];
+    for (const o of options) if (add(o)) break;
+  }
+  for (const block of html.matchAll(SCRIPT_RE)) {
+    for (const m of block[1].matchAll(SCRIPT_IMG_RE)) add(m[0].replace(/\\\//g, '/'));
+  }
+  return out;
+}
+
+/** Chapter images without layout. */
+export function pickStaticImages(urls: string[]): string[] {
+  const groups = new Map<string, string[]>();
+  for (const u of urls) {
+    if (isJunkImage(u)) continue;
+    const path = u.split(/[?#]/)[0];
+    const dir = path.slice(0, path.lastIndexOf('/') + 1);
+    const list = groups.get(dir);
+    if (list) list.push(u);
+    else groups.set(dir, [u]);
+  }
+  let best: string[] = [];
+  for (const list of groups.values()) if (list.length > best.length) best = list;
+  return best.length >= 2 ? best : [];
+}
+
 // ---------- next chapter ----------
 
 const NEXT_TEXT_RE =

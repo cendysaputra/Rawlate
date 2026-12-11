@@ -34,7 +34,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     } catch {
       // missing
     }
-    if (current !== text) {
+    if (current.replace(/\r\n/g, '\n') !== text) {
       console.error('scanRuntime.generated.ts is stale: run `npm run build:scan`');
       process.exit(1);
     }

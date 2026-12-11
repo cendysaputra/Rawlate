@@ -44,3 +44,18 @@ test('next chapter ignores other hosts and self', () => {
   ];
   assert.equal(scan.pickNextChapter(links, 'https://s.test/ch/1'), null);
 });
+
+const htmlDir = new URL('../../shared/fixtures/html/', import.meta.url);
+for (const f of readdirSync(htmlDir).filter((n) => n.endsWith('.html'))) {
+  test(`html fixture ${f}`, () => {
+    const html = readFileSync(new URL(f, htmlDir), 'utf8');
+    const spec = JSON.parse(readFileSync(new URL(f.replace(/\.html$/, '.json'), htmlDir), 'utf8'));
+    const urls = scan.extractImageUrlsFromHtml(html, spec.pageUrl);
+    assert.deepEqual(scan.pickStaticImages(urls), spec.expect);
+  });
+}
+
+test('srcset picks largest', () => {
+  assert.equal(scan.bestFromSrcset('a.jpg 480w, b.jpg 1080w, c.jpg 720w'), 'b.jpg');
+  assert.equal(scan.bestFromSrcset('a.jpg, b.jpg 2x'), 'b.jpg');
+});

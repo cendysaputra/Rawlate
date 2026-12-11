@@ -1,0 +1,8 @@
+{
+  "pageUrl": "https://themesite.test/x-chapter-5/",
+  "expect": [
+    "https://img.themesite.test/up/x/5/001.webp",
+    "https://img.themesite.test/up/x/5/002.webp",
+    "https://img.themesite.test/up/x/5/003.webp"
+  ]
+}

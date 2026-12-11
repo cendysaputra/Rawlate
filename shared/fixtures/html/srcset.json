@@ -1,0 +1,8 @@
+{
+  "pageUrl": "https://webcomic.test/series/ep9",
+  "expect": [
+    "https://webcomic.test/ep9/p1-1080.jpg",
+    "https://webcomic.test/ep9/p2-1080.jpg",
+    "https://webcomic.test/ep9/p3-1080.jpg"
+  ]
+}
