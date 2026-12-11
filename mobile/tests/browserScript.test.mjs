@@ -1,16 +1,9 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import ts from 'typescript';
 
-// Load TS module
-const source = readFileSync(new URL('../src/lib/browserScript.ts', import.meta.url), 'utf8');
-const js = ts.transpileModule(source, {
-  compilerOptions: { module: ts.ModuleKind.ES2020, target: ts.ScriptTarget.ES2020 },
-}).outputText;
-const { parsePageMessage, looksLikeSlicedWebtoon, extFromMime } = await import(
-  `data:text/javascript;base64,${Buffer.from(js).toString('base64')}`
-);
+import { loadTs } from './load.mjs';
+
+const { parsePageMessage, looksLikeSlicedWebtoon, extFromMime } = await loadTs('../src/lib/browserScript.ts');
 
 const parse = (value) => parsePageMessage(JSON.stringify(value));
 
@@ -42,6 +35,7 @@ test('scan caps the image count', () => {
 
 test('invalid scan becomes an error', () => {
   assert.equal(parse({ type: 'scan', pageUrl: 'https://s.test', images: 'nope' }).type, 'error');
+  assert.equal(parse({ type: 'scan', pageUrl: 'https://s.test', images: [], nextUrl: 'javascript:x' }).nextUrl, undefined);
   assert.equal(parse({ type: 'scan', pageUrl: 'javascript:alert(1)', images: [] }).type, 'error');
 });
 

@@ -1,0 +1,402 @@
+// Shared page scanner
+// Used by the app WebView script and the browser extension.
+// No imports: bundled into injected scripts.
+
+export interface ScannedImage {
+  i: number;
+  src: string;
+  w: number;
+  h: number;
+}
+
+/** Image facts for picking. */
+export interface Candidate {
+  src: string;
+  /** Natural size */
+  w: number;
+  h: number;
+  /** Rendered box */
+  width: number;
+  top: number;
+  left: number;
+  hidden?: boolean;
+  /** id/class/alt text */
+  hint?: string;
+}
+
+export const LAZY_ATTRS = [
+  'data-src',
+  'data-lazy-src',
+  'data-original',
+  'data-url',
+  'data-lazy',
+  'data-echo',
+  'data-cfsrc',
+  'data-pagespeed-lazy-src',
+  'data-wpfc-original-src',
+];
+
+const MIN_W = 200;
+const MIN_H = 150;
+/** Width vs chapter column. */
+const MIN_WIDTH_SHARE = 0.4;
+
+// Ads, logos, icons
+const JUNK_RE =
+  /(^|[\W_])(logo|icon|favicon|avatar|banner|ads?|advert\w*|sponsor\w*|promo|thumb(nail)?s?|emoji|badge|button|gravatar|discord|patreon|ko-?fi|paypal|facebook|twitter|social)([\W_]|$)/i;
+const JUNK_HOST_RE = /(doubleclick|googlesyndication|adservice|adnxs|exoclick|juicyads|popads|propellerads|mgid)\./i;
+
+/** Ad, logo or icon. */
+export function isJunkImage(src: string, hint = ''): boolean {
+  let path = src;
+  try {
+    const u = new URL(src);
+    if (JUNK_HOST_RE.test(u.host)) return true;
+    path = u.pathname;
+  } catch {
+    // relative or data URL
+  }
+  return JUNK_RE.test(path) || JUNK_RE.test(hint);
+}
+
+/** Chapter images, in reading order. */
+export function pickChapterImages(items: Candidate[]): number[] {
+  const ok = items
+    .map((c, idx) => ({ c, idx }))
+    .filter(({ c }) => !c.hidden && c.w >= MIN_W && c.h >= MIN_H && !isJunkImage(c.src, c.hint));
+  if (!ok.length) return [];
+  // Dominant column width
+  const buckets = new Map<number, number>();
+  for (const { c } of ok) {
+    const key = Math.round(c.width / 20);
+    buckets.set(key, (buckets.get(key) ?? 0) + 1);
+  }
+  let bestKey = 0;
+  let bestCount = 0;
+  for (const [key, count] of buckets) {
+    if (count > bestCount || (count === bestCount && key > bestKey)) {
+      bestKey = key;
+      bestCount = count;
+    }
+  }
+  const column = bestCount > 1 ? bestKey * 20 : Math.max(...ok.map(({ c }) => c.width));
+  return ok
+    .filter(({ c }) => c.width >= column * MIN_WIDTH_SHARE)
+    .sort((a, b) => a.c.top - b.c.top || a.c.left - b.c.left)
+    .map(({ idx }) => idx);
+}
+
+/** Detect webtoon slices. */
+export function looksLikeSlicedWebtoon(images: Pick<ScannedImage, 'w' | 'h'>[]): boolean {
+  if (images.length < 3) return false;
+  const widths = new Map<number, number>();
+  for (const img of images) widths.set(img.w, (widths.get(img.w) ?? 0) + 1);
+  const commonWidthShare = Math.max(...widths.values()) / images.length;
+  const ratios = images.map((i) => i.h / i.w).sort((a, b) => a - b);
+  const median = ratios[Math.floor(ratios.length / 2)];
+  return commonWidthShare >= 0.8 && (median < 1.1 || median > 2.2);
+}
+
+const TRACKING_PARAMS = /^(utm_\w+|fbclid|gclid|dclid|msclkid|yclid|igshid|mc_cid|mc_eid|_ga|ref_src)$/i;
+
+/** Same chapter, same key. */
+export function normalizeSourceUrl(raw: string): string {
+  let u: URL;
+  try {
+    u = new URL(raw.trim());
+  } catch {
+    return raw.trim();
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return raw.trim();
+  u.hash = '';
+  u.hostname = u.hostname.toLowerCase();
+  if ((u.protocol === 'https:' && u.port === '443') || (u.protocol === 'http:' && u.port === '80')) u.port = '';
+  const kept = [...u.searchParams.entries()].filter(([k]) => !TRACKING_PARAMS.test(k));
+  kept.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  u.search = kept.length ? '?' + new URLSearchParams(kept).toString() : '';
+  if (u.pathname.length > 1) u.pathname = u.pathname.replace(/\/+$/, '') || '/';
+  return u.toString();
+}
+
+export function extFromMime(mime: string | undefined, url: string): string {
+  if (mime?.includes('png')) return 'png';
+  if (mime?.includes('webp')) return 'webp';
+  if (mime?.includes('gif')) return 'gif';
+  if (mime?.includes('avif')) return 'avif';
+  if (mime?.includes('jpeg') || mime?.includes('jpg')) return 'jpg';
+  const m = url.split('?')[0].match(/\.(png|jpe?g|webp|gif|avif)$/i);
+  return m ? m[1].toLowerCase().replace('jpeg', 'jpg') : 'jpg';
+}
+
+// ---------- next chapter ----------
+
+const NEXT_TEXT_RE =
+  /^\s*(next(\s+(chapter|ch\.?|episode|ep\.?))?|chapter\s+berikut(nya)?|berikut(nya)?|selanjutnya|lanjut|siguiente|suivant|次(の話|話|へ)?|다음(\s*화)?|下一(话|章|話)|›|»|>>|→)\s*[›»>→]*\s*$/i;
+const NEXT_CLASS_RE = /(^|[\s_-])(next|nextchap|next-chap|next_chap|btn-next|nav-next)([\s_-]|$)/i;
+
+export interface LinkInfo {
+  href: string;
+  text: string;
+  rel?: string;
+  className?: string;
+  ariaLabel?: string;
+}
+
+/** Next chapter URL. */
+export function pickNextChapter(links: LinkInfo[], pageUrl: string): string | null {
+  let page: URL;
+  try {
+    page = new URL(pageUrl);
+  } catch {
+    return null;
+  }
+  const valid = (href: string): string | null => {
+    try {
+      const u = new URL(href, page);
+      if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+      if (u.host !== page.host) return null;
+      if (normalizeSourceUrl(u.href) === normalizeSourceUrl(page.href)) return null;
+      return u.href;
+    } catch {
+      return null;
+    }
+  };
+  for (const l of links) {
+    if (/(^|\s)next(\s|$)/i.test(l.rel ?? '')) {
+      const v = valid(l.href);
+      if (v) return v;
+    }
+  }
+  for (const l of links) {
+    const label = (l.text || l.ariaLabel || '').trim();
+    if (label.length <= 40 && NEXT_TEXT_RE.test(label)) {
+      const v = valid(l.href);
+      if (v) return v;
+    }
+  }
+  for (const l of links) {
+    if (NEXT_CLASS_RE.test(l.className ?? '')) {
+      const v = valid(l.href);
+      if (v) return v;
+    }
+  }
+  return null;
+}
+
+// ---------- DOM helpers ----------
+
+/** Resolve lazy src. */
+export function resolveLazy(img: HTMLImageElement, baseUrl: string): void {
+  for (const attr of LAZY_ATTRS) {
+    const v = img.getAttribute(attr);
+    if (v && !/^data:image\/(gif|svg)/.test(v) && img.src !== v && v.indexOf('{') < 0) {
+      try {
+        img.src = new URL(v.trim(), baseUrl).href;
+      } catch {
+        // bad URL
+      }
+      break;
+    }
+  }
+  const ss = img.getAttribute('data-srcset');
+  if (ss && !img.getAttribute('srcset')) img.setAttribute('srcset', ss);
+  if (img.loading === 'lazy') img.loading = 'eager';
+}
+
+function waitLoaded(img: HTMLImageElement, ms: number): Promise<void> {
+  if (img.complete && img.naturalWidth) return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => resolve();
+    img.addEventListener('load', done, { once: true });
+    img.addEventListener('error', done, { once: true });
+    setTimeout(done, ms);
+  });
+}
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+export interface ScanOptions {
+  onProgress?: (step: number) => void;
+  /** Images we inserted. */
+  skip?: HTMLImageElement[];
+  /** Stop early. */
+  cancelled?: () => boolean;
+  /** Skip auto scroll. */
+  noScroll?: boolean;
+}
+
+export interface ScanResult {
+  imgs: HTMLImageElement[];
+  images: ScannedImage[];
+  pageUrl: string;
+  title: string;
+  nextUrl: string | null;
+}
+
+/** Scroll, load, pick. */
+export async function scanDocument(win: Window, doc: Document, opts: ScanOptions = {}): Promise<ScanResult> {
+  const base = win.location.href;
+  const observer = new MutationObserver((list) => {
+    list.forEach((m) =>
+      m.addedNodes.forEach((n) => {
+        if ((n as Element).tagName === 'IMG') resolveLazy(n as HTMLImageElement, base);
+        else if ((n as Element).querySelectorAll) (n as Element).querySelectorAll('img').forEach((i) => resolveLazy(i, base));
+      }),
+    );
+  });
+  observer.observe(doc.body, { childList: true, subtree: true });
+  doc.querySelectorAll('img').forEach((i) => resolveLazy(i, base));
+  const startY = win.scrollY;
+  try {
+    if (!opts.noScroll) {
+      let lastHeight = -1;
+      let still = 0;
+      for (let step = 0; step < 400; step++) {
+        if (opts.cancelled?.()) break;
+        win.scrollBy(0, Math.max(400, win.innerHeight * 0.9));
+        await sleep(180);
+        if (step % 5 === 0) opts.onProgress?.(step);
+        const height = doc.body.scrollHeight;
+        if (win.innerHeight + win.scrollY >= height - 4) {
+          still = height === lastHeight ? still + 1 : 0;
+          lastHeight = height;
+          if (still >= 3) break;
+          await sleep(400);
+        }
+      }
+    }
+  } finally {
+    observer.disconnect();
+  }
+  const skip = opts.skip ?? [];
+  const all = Array.from(doc.querySelectorAll('img')).filter((i) => skip.indexOf(i) < 0);
+  all.forEach((i) => resolveLazy(i, base));
+  await Promise.all(all.map((i) => waitLoaded(i, 8000)));
+  const candidates: Candidate[] = all.map((img) => {
+    const style = win.getComputedStyle(img);
+    const rect = img.getBoundingClientRect();
+    return {
+      src: img.currentSrc || img.src,
+      w: img.naturalWidth,
+      h: img.naturalHeight,
+      width: rect.width,
+      top: rect.top + win.scrollY,
+      left: rect.left,
+      hidden: style.display === 'none' || style.visibility === 'hidden' || rect.width === 0,
+      hint: `${img.id} ${typeof img.className === 'string' ? img.className : ''} ${img.alt}`.slice(0, 200),
+    };
+  });
+  if (!opts.noScroll) win.scrollTo(0, startY);
+  const imgs = pickChapterImages(candidates).map((k) => all[k]);
+  return {
+    imgs,
+    images: imgs.map((img, i) => ({ i, src: img.currentSrc || img.src, w: img.naturalWidth, h: img.naturalHeight })),
+    pageUrl: win.location.href,
+    title: doc.title,
+    nextUrl: findNextChapter(doc, win.location.href),
+  };
+}
+
+/** Next chapter link in page. */
+export function findNextChapter(doc: Document, pageUrl: string): string | null {
+  const head = Array.from(doc.querySelectorAll('link[rel~="next"]')).map((l) => ({
+    href: l.getAttribute('href') ?? '',
+    text: '',
+    rel: 'next',
+  }));
+  const anchors = Array.from(doc.querySelectorAll('a[href]')).map((a) => ({
+    href: a.getAttribute('href') ?? '',
+    text: (a.textContent ?? '').trim().slice(0, 60),
+    rel: a.getAttribute('rel') ?? '',
+    className: `${a.id} ${a.getAttribute('class') ?? ''}`,
+    ariaLabel: a.getAttribute('aria-label') ?? a.getAttribute('title') ?? '',
+  }));
+  return pickNextChapter([...head, ...anchors], pageUrl);
+}
+
+const ORIGINAL = 'panelingoOriginal';
+const HIDDEN = 'panelingoHidden';
+
+/** Swap one image. */
+export function swapImage(img: HTMLImageElement, url: string): void {
+  if (!img.dataset[ORIGINAL]) img.dataset[ORIGINAL] = img.currentSrc || img.src;
+  img.removeAttribute('srcset');
+  img.removeAttribute('loading');
+  LAZY_ATTRS.forEach((a) => img.removeAttribute(a));
+  // Picture sources win
+  const pic = img.parentElement;
+  if (pic && pic.tagName === 'PICTURE') {
+    pic.querySelectorAll('source').forEach((s) => {
+      if (!s.dataset[ORIGINAL]) s.dataset[ORIGINAL] = s.getAttribute('srcset') ?? '';
+      s.removeAttribute('srcset');
+    });
+  }
+  img.src = url;
+}
+
+/** Insert stitched result. */
+export function insertImage(imgs: HTMLImageElement[], inserted: HTMLImageElement[], index: number, url: string): void {
+  const first = imgs[0];
+  if (!first || !first.parentNode) return;
+  if (index === 0) {
+    inserted.splice(0).forEach((el) => el.remove());
+    imgs.forEach((im) => {
+      im.dataset[HIDDEN] = '1';
+      im.style.display = 'none';
+    });
+  }
+  const doc = first.ownerDocument;
+  const el = doc.createElement('img');
+  el.src = url;
+  el.style.cssText = `display:block;width:100%;max-width:${first.naturalWidth || 900}px;height:auto;margin:0 auto;`;
+  const anchor = inserted.length ? inserted[inserted.length - 1].nextSibling : first;
+  first.parentNode.insertBefore(el, anchor);
+  inserted.push(el);
+}
+
+/** Back to original. */
+export function restoreImages(imgs: HTMLImageElement[], inserted: HTMLImageElement[]): void {
+  inserted.splice(0).forEach((el) => el.remove());
+  imgs.forEach((img) => {
+    const orig = img.dataset[ORIGINAL];
+    if (orig) {
+      img.src = orig;
+      delete img.dataset[ORIGINAL];
+    }
+    const pic = img.parentElement;
+    if (pic && pic.tagName === 'PICTURE') {
+      pic.querySelectorAll('source').forEach((s) => {
+        const ss = s.dataset[ORIGINAL];
+        if (ss !== undefined) {
+          if (ss) s.setAttribute('srcset', ss);
+          delete s.dataset[ORIGINAL];
+        }
+      });
+    }
+    if (img.dataset[HIDDEN]) {
+      img.style.display = '';
+      delete img.dataset[HIDDEN];
+    }
+  });
+}
+
+/** Read bytes from page. */
+export async function readImageInPage(img: HTMLImageElement): Promise<Blob> {
+  const src = img.dataset[ORIGINAL] || img.currentSrc || img.src;
+  try {
+    const res = await fetch(src, { credentials: 'include' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.blob();
+  } catch (e) {
+    // Canvas fallback
+    const c = img.ownerDocument.createElement('canvas');
+    c.width = img.naturalWidth;
+    c.height = img.naturalHeight;
+    const ctx = c.getContext('2d');
+    if (!ctx || !c.width) throw e;
+    ctx.drawImage(img, 0, 0);
+    return await new Promise<Blob>((resolve, reject) =>
+      c.toBlob((b) => (b ? resolve(b) : reject(e)), 'image/jpeg', 0.92),
+    );
+  }
+}

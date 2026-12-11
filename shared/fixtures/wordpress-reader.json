@@ -1,0 +1,127 @@
+{
+ "name": "wordpress-reader",
+ "pageUrl": "https://mreader.test/manga/x/chapter-12/",
+ "candidates": [
+  {
+   "src": "https://mreader.test/wp-content/uploads/logo.png",
+   "w": 300,
+   "h": 90,
+   "width": 240,
+   "top": 10,
+   "left": 20,
+   "hint": "site-logo"
+  },
+  {
+   "src": "https://ads.exoclick.com/b.jpg",
+   "w": 728,
+   "h": 250,
+   "width": 728,
+   "top": 120,
+   "left": 100
+  },
+  {
+   "src": "https://mreader.test/wp-content/uploads/series/cover-320x450.jpg",
+   "w": 320,
+   "h": 450,
+   "width": 160,
+   "top": 200,
+   "left": 40,
+   "hint": "img-responsive"
+  },
+  {
+   "src": "https://cdn.mreader.test/manga/x/ch-12/05.jpg",
+   "w": 800,
+   "h": 1200,
+   "width": 720,
+   "top": 6000,
+   "left": 140
+  },
+  {
+   "src": "https://cdn.mreader.test/manga/x/ch-12/06.jpg",
+   "w": 800,
+   "h": 1200,
+   "width": 720,
+   "top": 7080,
+   "left": 140
+  },
+  {
+   "src": "https://cdn.mreader.test/manga/x/ch-12/07.jpg",
+   "w": 800,
+   "h": 1200,
+   "width": 720,
+   "top": 8160,
+   "left": 140
+  },
+  {
+   "src": "https://cdn.mreader.test/manga/x/ch-12/08.jpg",
+   "w": 800,
+   "h": 1200,
+   "width": 720,
+   "top": 9240,
+   "left": 140
+  },
+  {
+   "src": "https://cdn.mreader.test/manga/x/ch-12/01.jpg",
+   "w": 800,
+   "h": 1200,
+   "width": 720,
+   "top": 1680,
+   "left": 140
+  },
+  {
+   "src": "https://cdn.mreader.test/manga/x/ch-12/02.jpg",
+   "w": 800,
+   "h": 1200,
+   "width": 720,
+   "top": 2760,
+   "left": 140
+  },
+  {
+   "src": "https://cdn.mreader.test/manga/x/ch-12/03.jpg",
+   "w": 800,
+   "h": 1200,
+   "width": 720,
+   "top": 3840,
+   "left": 140
+  },
+  {
+   "src": "https://cdn.mreader.test/manga/x/ch-12/04.jpg",
+   "w": 800,
+   "h": 1200,
+   "width": 720,
+   "top": 4920,
+   "left": 140
+  },
+  {
+   "src": "https://mreader.test/wp-content/uploads/banner-discord.png",
+   "w": 720,
+   "h": 200,
+   "width": 720,
+   "top": 9800,
+   "left": 140
+  }
+ ],
+ "expect": [
+  "https://cdn.mreader.test/manga/x/ch-12/01.jpg",
+  "https://cdn.mreader.test/manga/x/ch-12/02.jpg",
+  "https://cdn.mreader.test/manga/x/ch-12/03.jpg",
+  "https://cdn.mreader.test/manga/x/ch-12/04.jpg",
+  "https://cdn.mreader.test/manga/x/ch-12/05.jpg",
+  "https://cdn.mreader.test/manga/x/ch-12/06.jpg",
+  "https://cdn.mreader.test/manga/x/ch-12/07.jpg",
+  "https://cdn.mreader.test/manga/x/ch-12/08.jpg"
+ ],
+ "links": [
+  {
+   "href": "/manga/x/chapter-11/",
+   "text": "\u00ab Prev",
+   "className": "btn prev_page"
+  },
+  {
+   "href": "/manga/x/chapter-13/",
+   "text": "Next \u00bb",
+   "className": "btn next_page"
+  }
+ ],
+ "expectNext": "https://mreader.test/manga/x/chapter-13/"
+}

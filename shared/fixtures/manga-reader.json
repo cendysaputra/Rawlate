@@ -1,0 +1,82 @@
+{
+ "name": "manga-reader",
+ "pageUrl": "https://mangasite.test/read/abc/1#page-3",
+ "candidates": [
+  {
+   "src": "https://mangasite.test/img/v1/1.webp",
+   "w": 1000,
+   "h": 1500,
+   "width": 560,
+   "top": 1000,
+   "left": 200
+  },
+  {
+   "src": "https://mangasite.test/img/v1/2.webp",
+   "w": 1000,
+   "h": 1500,
+   "width": 560,
+   "top": 1900,
+   "left": 200
+  },
+  {
+   "src": "https://mangasite.test/img/v1/3.webp",
+   "w": 1000,
+   "h": 1500,
+   "width": 560,
+   "top": 2800,
+   "left": 200
+  },
+  {
+   "src": "https://mangasite.test/img/v1/4.webp",
+   "w": 1000,
+   "h": 1500,
+   "width": 560,
+   "top": 3700,
+   "left": 200
+  },
+  {
+   "src": "https://mangasite.test/img/v1/5.webp",
+   "w": 1000,
+   "h": 1500,
+   "width": 560,
+   "top": 4600,
+   "left": 200
+  },
+  {
+   "src": "https://mangasite.test/img/v1/6.webp",
+   "w": 1000,
+   "h": 1500,
+   "width": 560,
+   "top": 0,
+   "left": 0,
+   "hidden": true
+  },
+  {
+   "src": "https://mangasite.test/u/avatar_12.png",
+   "w": 200,
+   "h": 200,
+   "width": 48,
+   "top": 6000,
+   "left": 0
+  }
+ ],
+ "expect": [
+  "https://mangasite.test/img/v1/1.webp",
+  "https://mangasite.test/img/v1/2.webp",
+  "https://mangasite.test/img/v1/3.webp",
+  "https://mangasite.test/img/v1/4.webp",
+  "https://mangasite.test/img/v1/5.webp"
+ ],
+ "links": [
+  {
+   "href": "https://othersite.test/next",
+   "text": "Next"
+  },
+  {
+   "href": "/read/abc/2",
+   "text": "",
+   "rel": "next"
+  }
+ ],
+ "expectNext": "https://mangasite.test/read/abc/2"
+}

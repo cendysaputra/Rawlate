@@ -13,6 +13,7 @@ import { hostOf, useBrowserData } from '@/lib/browserData';
 import {
   extFromMime,
   looksLikeSlicedWebtoon,
+  normalizeSourceUrl,
   parsePageMessage,
   runFetch,
   runMeta,
@@ -226,7 +227,8 @@ function NativeBrowser() {
     const token = run.current;
     setError(null);
     try {
-      const existing = (await api.jobsBySourceUrl(settings, scan.pageUrl)).find((j) => j.status !== 'failed');
+      const sourceUrl = normalizeSourceUrl(scan.pageUrl);
+      const existing = (await api.jobsBySourceUrl(settings, sourceUrl)).find((j) => j.status !== 'failed');
       if (existing) {
         await monitor(await api.job(settings, existing.id), scan.images.length, token);
         return;
@@ -252,7 +254,7 @@ function NativeBrowser() {
             model: settings.model || undefined,
             name: scan.title.slice(0, 120) || undefined,
             source: 'browser',
-            source_url: scan.pageUrl,
+            source_url: sourceUrl,
             stitch: useStitch,
           },
           (p) => {

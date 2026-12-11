@@ -1,0 +1,55 @@
+{
+ "name": "korean-text-next",
+ "pageUrl": "https://kr.test/view/77",
+ "candidates": [
+  {
+   "src": "https://kr.test/data/0.jpg",
+   "w": 720,
+   "h": 3000,
+   "width": 720,
+   "top": 0,
+   "left": 0
+  },
+  {
+   "src": "https://kr.test/data/1.jpg",
+   "w": 720,
+   "h": 3000,
+   "width": 720,
+   "top": 3000,
+   "left": 0
+  },
+  {
+   "src": "https://kr.test/data/2.jpg",
+   "w": 720,
+   "h": 3000,
+   "width": 720,
+   "top": 6000,
+   "left": 0
+  },
+  {
+   "src": "https://kr.test/data/3.jpg",
+   "w": 720,
+   "h": 3000,
+   "width": 720,
+   "top": 9000,
+   "left": 0
+  }
+ ],
+ "expect": [
+  "https://kr.test/data/0.jpg",
+  "https://kr.test/data/1.jpg",
+  "https://kr.test/data/2.jpg",
+  "https://kr.test/data/3.jpg"
+ ],
+ "links": [
+  {
+   "href": "/view/76",
+   "text": "\uc774\uc804\ud654"
+  },
+  {
+   "href": "/view/78",
+   "text": "\ub2e4\uc74c\ud654"
+  }
+ ],
+ "expectNext": "https://kr.test/view/78"
+}

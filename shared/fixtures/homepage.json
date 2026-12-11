@@ -1,0 +1,17 @@
+{
+ "name": "homepage",
+ "pageUrl": "https://home.test/",
+ "candidates": [
+  {
+   "src": "https://home.test/logo.png",
+   "w": 400,
+   "h": 120,
+   "width": 400,
+   "top": 0,
+   "left": 0
+  }
+ ],
+ "expect": [],
+ "links": [],
+ "expectNext": null
+}

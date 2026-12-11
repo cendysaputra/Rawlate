@@ -1,0 +1,172 @@
+{
+ "name": "webtoon-slices",
+ "pageUrl": "https://webtoon.test/en/fantasy/x/ep-5/viewer?title_no=1&episode_no=5&utm_source=tw",
+ "candidates": [
+  {
+   "src": "https://webtoon-cdn.test/thumb_series_0.jpg",
+   "w": 240,
+   "h": 240,
+   "width": 120,
+   "top": 20000,
+   "left": 0
+  },
+  {
+   "src": "https://webtoon-cdn.test/thumb_series_1.jpg",
+   "w": 240,
+   "h": 240,
+   "width": 120,
+   "top": 20000,
+   "left": 130
+  },
+  {
+   "src": "https://webtoon-cdn.test/thumb_series_2.jpg",
+   "w": 240,
+   "h": 240,
+   "width": 120,
+   "top": 20000,
+   "left": 260
+  },
+  {
+   "src": "https://webtoon-cdn.test/thumb_series_3.jpg",
+   "w": 240,
+   "h": 240,
+   "width": 120,
+   "top": 20000,
+   "left": 390
+  },
+  {
+   "src": "https://webtoon-cdn.test/thumb_series_4.jpg",
+   "w": 240,
+   "h": 240,
+   "width": 120,
+   "top": 20000,
+   "left": 520
+  },
+  {
+   "src": "https://webtoon-cdn.test/thumb_series_5.jpg",
+   "w": 240,
+   "h": 240,
+   "width": 120,
+   "top": 20000,
+   "left": 650
+  },
+  {
+   "src": "https://webtoon-cdn.test/ep5/0.jpg",
+   "w": 690,
+   "h": 1600,
+   "width": 690,
+   "top": 300,
+   "left": 0
+  },
+  {
+   "src": "https://webtoon-cdn.test/ep5/1.jpg",
+   "w": 690,
+   "h": 1600,
+   "width": 690,
+   "top": 1900,
+   "left": 0
+  },
+  {
+   "src": "https://webtoon-cdn.test/ep5/2.jpg",
+   "w": 690,
+   "h": 1600,
+   "width": 690,
+   "top": 3500,
+   "left": 0
+  },
+  {
+   "src": "https://webtoon-cdn.test/ep5/3.jpg",
+   "w": 690,
+   "h": 1600,
+   "width": 690,
+   "top": 5100,
+   "left": 0
+  },
+  {
+   "src": "https://webtoon-cdn.test/ep5/4.jpg",
+   "w": 690,
+   "h": 1600,
+   "width": 690,
+   "top": 6700,
+   "left": 0
+  },
+  {
+   "src": "https://webtoon-cdn.test/ep5/5.jpg",
+   "w": 690,
+   "h": 1600,
+   "width": 690,
+   "top": 8300,
+   "left": 0
+  },
+  {
+   "src": "https://webtoon-cdn.test/ep5/6.jpg",
+   "w": 690,
+   "h": 1600,
+   "width": 690,
+   "top": 9900,
+   "left": 0
+  },
+  {
+   "src": "https://webtoon-cdn.test/ep5/7.jpg",
+   "w": 690,
+   "h": 1600,
+   "width": 690,
+   "top": 11500,
+   "left": 0
+  },
+  {
+   "src": "https://webtoon-cdn.test/ep5/8.jpg",
+   "w": 690,
+   "h": 1600,
+   "width": 690,
+   "top": 13100,
+   "left": 0
+  },
+  {
+   "src": "https://webtoon-cdn.test/ep5/9.jpg",
+   "w": 690,
+   "h": 1600,
+   "width": 690,
+   "top": 14700,
+   "left": 0
+  },
+  {
+   "src": "https://webtoon-cdn.test/ep5/10.jpg",
+   "w": 690,
+   "h": 1600,
+   "width": 690,
+   "top": 16300,
+   "left": 0
+  },
+  {
+   "src": "https://webtoon-cdn.test/ep5/11.jpg",
+   "w": 690,
+   "h": 1600,
+   "width": 690,
+   "top": 17900,
+   "left": 0
+  }
+ ],
+ "expect": [
+  "https://webtoon-cdn.test/ep5/0.jpg",
+  "https://webtoon-cdn.test/ep5/1.jpg",
+  "https://webtoon-cdn.test/ep5/2.jpg",
+  "https://webtoon-cdn.test/ep5/3.jpg",
+  "https://webtoon-cdn.test/ep5/4.jpg",
+  "https://webtoon-cdn.test/ep5/5.jpg",
+  "https://webtoon-cdn.test/ep5/6.jpg",
+  "https://webtoon-cdn.test/ep5/7.jpg",
+  "https://webtoon-cdn.test/ep5/8.jpg",
+  "https://webtoon-cdn.test/ep5/9.jpg",
+  "https://webtoon-cdn.test/ep5/10.jpg",
+  "https://webtoon-cdn.test/ep5/11.jpg"
+ ],
+ "links": [
+  {
+   "href": "https://webtoon.test/en/fantasy/x/ep-6/viewer?title_no=1&episode_no=6",
+   "text": "",
+   "className": "pg_next _nextEpisode"
+  }
+ ],
+ "expectNext": "https://webtoon.test/en/fantasy/x/ep-6/viewer?title_no=1&episode_no=6"
+}
