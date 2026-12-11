@@ -26,9 +26,13 @@ python -m pytest                                   # tes unit
 uvicorn app.main:app --host 0.0.0.0 --port 8000    # API (Fase 2)
 
 cd mobile && npm install
+npm run build:scan                                 # setelah mengubah shared/scan.ts
 npx tsc --noEmit                                   # typecheck app
 npm test                                           # tes unit app
 npx expo start                                     # app (browser in-app butuh development build)
+
+cd extension && npm install
+npm run build && npm test && npx tsc --noEmit      # dist/chrome, dist/firefox
 ```
 Pasang dependensi app dengan `npx expo install <paket>` (bukan npm add) supaya versinya cocok dengan SDK.
 

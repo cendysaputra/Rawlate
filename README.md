@@ -17,7 +17,8 @@ A mobile comic browser that translates manga, manhwa, and manhua into Indonesian
 
 ## Features
 
-- **In-place translation.** Open a chapter in the built-in browser and its images are swapped for translated ones automatically. Sliced webtoons are stitched back together first.
+- **In-place translation.** Open a chapter in the app's built-in browser, or in Chrome/Edge/Firefox with the Panelingo extension, and its images are swapped for translated ones. Sliced webtoons are stitched back together first. On the web app, paste a chapter link and the server fetches it.
+- **Easy on free LLM quotas.** Optional daily page limit (jobs wait instead of failing), automatic retry after rate limits, auto-translate only on the sites you pick.
 - **One LLM request per page.** Dialogue keeps its context across bubbles. Works with Claude or any OpenAI-compatible API, plus a per-title glossary for consistent names.
 - **Custom typesetter.** Detects bubble shapes and cleans leftover text. Wraps by whole words (no hyphenation) and uses Comic Neue by default.
 - **Library and reader.** Webtoon and manga modes. Edit a bubble and re-render, save chapters offline, export as CBZ.
@@ -32,7 +33,9 @@ A mobile comic browser that translates manga, manhwa, and manhua into Indonesian
 ## Architecture
 
 ```
-Expo app (WebView) ──images──▶ FastAPI: queue + cache
+Expo app (WebView)     ─┐
+Browser extension      ─┼─images──▶ FastAPI: queue + cache
+Web app (paste a link) ─┘ (server fetches, SSRF-guarded)
                                  ▼
                      manga-image-translator: detect → OCR → inpaint
                                  ▼
@@ -41,6 +44,8 @@ Expo app (WebView) ──images──▶ FastAPI: queue + cache
 
 - `backend/` runs on FastAPI and SQLite. It uses [manga-image-translator](https://github.com/zyddnys/manga-image-translator) as an unmodified submodule.
 - `mobile/` is built with Expo SDK 58 and TypeScript.
+- `extension/` is a Manifest V3 extension (Chrome/Edge, Firefox) built with esbuild. The API key stays in its background worker.
+- `shared/` holds the page scanner used by both the app and the extension.
 
 ## Quick start
 
@@ -86,13 +91,15 @@ Found a vulnerability? Please report it privately; see [`SECURITY.md`](SECURITY.
 
 | Document | Contents |
 |---|---|
-| [`PLAN.md`](PLAN.md) | Phase-by-phase plan |
+| [`PLAN.md`](PLAN.md) | Plan v2: translate straight from the browser |
+| [`docs/PLAN-v1.md`](docs/PLAN-v1.md) | Plan v1 (done) |
 | [`docs/DOCS.md`](docs/DOCS.md) | Setup, LLM providers, API, security, app, roadmap |
 
 ## Status
 
-Every phase is implemented. Not yet tested:
+Plan v1 and the code of plan v2 are implemented. Not yet tested:
 - the app on a physical device;
+- the extension on real manga sites and in Firefox;
 - the real LLM API;
 - the typesetter on real manga pages.
 

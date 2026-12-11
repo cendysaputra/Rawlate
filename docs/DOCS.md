@@ -223,8 +223,15 @@ Tes unit: `python -m pytest` di `backend/` (butuh submodule `engine` dan OpenCV 
 - Translator bawaan engine (NLLB) kualitasnya rendah dan melewati teks Korea; karena itu dipakai LLM.
 - Render bawaan engine membuat teks Latin vertikal; dipakai arah horizontal dan typesetter sendiri (`app/pipeline/typeset.py`).
 
+Sudah teruji otomatis (tanpa perangkat):
+- ekstensi Chrome end-to-end dengan backend tiruan dan situs uji ber-hotlink-protection (`extension/e2e/run_e2e.py`): pindai, unduh dengan Referer, konversi AVIF, ganti gambar, Lihat asli, API key tidak masuk halaman;
+- versi web: tempel link → server mengambil → chapter selesai; link internal ditolak;
+- bundle Android dan web (`npx expo export`).
+
 Belum teruji:
 - app di HP sungguhan (WebView native, share, offline, gestur);
+- ekstensi di situs manga sungguhan, di Firefox desktop/Android, dan tanda tangan AMO;
+- jalur tempel link terhadap situs sungguhan dari IP Railway;
 - API LLM asli (uji memakai klien tiruan);
 - build Docker;
 - halaman manga asli dan GPU.
