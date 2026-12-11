@@ -51,4 +51,4 @@ def test_stitch_keeps_different_widths_separate() -> None:
     pages = [slice_png(200, 300, seed=1), slice_png(200, 300, seed=2), slice_png(500, 600, seed=3)]
     out = stitch_webtoon(pages, target_height=1000)
     assert heights(out) == [400, 500]
-    assert out[1] is pages[2]
+    assert out[1].data is pages[2].data and out[1].spans == [(2, 0, 0, 500)]

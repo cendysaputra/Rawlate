@@ -28,6 +28,7 @@ from app.services.jobs import (
     job_options,
     job_to_dict,
     now,
+    page_overlay,
     page_regions,
     refresh_job_status,
 )
@@ -240,6 +241,15 @@ def page_result(job_id: str, index: int, session: DB, storage: ST, v: str | None
 def page_original(job_id: str, index: int, session: DB, storage: ST) -> FileResponse:
     page = load_page(session, job_id, index)
     return _image_response(storage, page.original_path, fixed=True)
+
+
+@router.get("/{job_id}/pages/{index}/overlay")
+def page_overlay_boxes(job_id: str, index: int, session: DB) -> dict[str, Any]:
+    """Translated text boxes."""
+    page = load_page(session, job_id, index)
+    if page.overlay_json is None:
+        raise HTTPException(409, f"Overlay not ready (status: {page.status})")
+    return page_overlay(page)
 
 
 @router.get("/{job_id}/pages/{index}/text")

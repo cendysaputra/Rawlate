@@ -63,18 +63,22 @@ def stitch_webtoon(pages: list[PageFile], *, target_height: int = TARGET_HEIGHT)
     if len(pages) < 2:
         return pages
     widths: list[int] = []
+    heights: list[int] = []
     for p in pages:
         with Image.open(io.BytesIO(p.data)) as img:
             widths.append(img.width)
+            heights.append(img.height)
 
     out: list[PageFile] = []
     strip_no = 0
     for group in _group_by_width(pages, widths):
         if len(group) == 1:
-            out.append(pages[group[0]])
+            i = group[0]
+            out.append(PageFile(name=pages[i].name, data=pages[i].data, ext=pages[i].ext, spans=[(i, 0, 0, heights[i])]))
             continue
         width = widths[group[0]]
         arrays = [_load(pages[i]) for i in group]
+        offsets = np.concatenate([[0], np.cumsum([a.shape[0] for a in arrays])])
         strip = np.concatenate([a[:, :width] if a.shape[1] >= width else _pad(a, width) for a in arrays], axis=0)
         gray = strip.mean(axis=2)
         lossy = all(pages[i].ext in LOSSY_EXTS for i in group)
@@ -88,9 +92,20 @@ def stitch_webtoon(pages: list[PageFile], *, target_height: int = TARGET_HEIGHT)
             else:
                 piece.save(buf, format="PNG", optimize=False, compress_level=3)
             ext = ".jpg" if lossy else ".png"
-            out.append(PageFile(name=f"strip-{strip_no:03d}{ext}", data=buf.getvalue(), ext=ext))
+            spans = _spans(group, offsets, start, cut)
+            out.append(PageFile(name=f"strip-{strip_no:03d}{ext}", data=buf.getvalue(), ext=ext, spans=spans))
             start = cut
     return out
+
+
+def _spans(group: list[int], offsets: np.ndarray, start: int, cut: int) -> list[tuple[int, int, int, int]]:
+    """Source images covered by one strip."""
+    spans: list[tuple[int, int, int, int]] = []
+    for j, source in enumerate(group):
+        top, bottom = max(start, int(offsets[j])), min(cut, int(offsets[j + 1]))
+        if bottom > top:
+            spans.append((source, top - int(offsets[j]), top - start, bottom - top))
+    return spans
 
 
 def _pad(arr: np.ndarray, width: int) -> np.ndarray:

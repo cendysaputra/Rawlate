@@ -74,6 +74,8 @@ class Page(SQLModel, table=True):
     edit_count: int = 0
     retry_at: datetime | None = Field(default=None, description="Deferred (LLM 429) until")
     deferrals: int = 0
+    overlay_json: str | None = Field(default=None, description="Text boxes shown before the render")
+    spans_json: str | None = Field(default=None, description="Source images of a stitched strip")
 
 
 class UsageDay(SQLModel, table=True):

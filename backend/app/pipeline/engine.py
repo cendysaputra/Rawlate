@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import os
 import sys
+
+import numpy as np
 from dataclasses import dataclass
 from typing import Any
 
@@ -12,7 +14,7 @@ from PIL import Image
 from app.config import BACKEND_DIR
 from app.pipeline.llm_translator import LLMTranslator
 from app.pipeline.schemas import TranslationOptions
-from app.pipeline.typeset import typeset
+from app.pipeline.typeset import overlay_regions, typeset
 
 ENGINE_DIR = BACKEND_DIR / "engine"
 if str(ENGINE_DIR) not in sys.path:
@@ -37,6 +39,7 @@ class PageOutput:
     image: Image.Image | None
     regions: list[RegionText]
     ctx: Any  # Engine context
+    overlay: dict[str, Any] | None = None  # text boxes, overlay pass only
 
 
 def build_engine_config(
@@ -94,6 +97,8 @@ class LLMMangaTranslator(MangaTranslatorLocal):
         self.options = options
         self.fixed_translations: list[RegionText] | None = None
         self.last_dispatch: list[RegionText] = []
+        self.overlay_only = False
+        self.last_overlay: dict[str, Any] | None = None
 
     async def _dispatch_with_context(self, config: Config, texts: list[str], ctx: Any) -> list[str]:
         if self.fixed_translations is not None:
@@ -110,21 +115,40 @@ class LLMMangaTranslator(MangaTranslatorLocal):
         *,
         fixed_translations: list[RegionText] | None = None,
         font_path: str | None = None,
+        overlay_only: bool = False,
     ) -> PageOutput:
+        """Translate a page; overlay_only stops before inpainting."""
         self.fixed_translations = fixed_translations
         self.font_path = font_path
         self.last_dispatch = []
+        self.overlay_only = overlay_only
+        self.last_overlay = None
         try:
             ctx = await self.translate(image, config)
         finally:
             self.fixed_translations = None
+            self.overlay_only = False
         regions = [
             RegionText(text=str(r.text), translation=str(getattr(r, "translation", "") or ""))
             for r in (ctx.text_regions or [])
         ]
-        return PageOutput(image=ctx.result, regions=regions, ctx=ctx)
+        return PageOutput(image=ctx.result, regions=regions, ctx=ctx, overlay=self.last_overlay)
+
+    async def _run_mask_refinement(self, config: Config, ctx: Any) -> Any:
+        if self.overlay_only:
+            # Unused without inpainting
+            return ctx.mask_raw if ctx.mask_raw is not None else np.zeros(ctx.img_rgb.shape[:2], dtype=np.uint8)
+        return await super()._run_mask_refinement(config, ctx)
+
+    async def _run_inpainting(self, config: Config, ctx: Any) -> Any:
+        if self.overlay_only:
+            return ctx.img_rgb
+        return await super()._run_inpainting(config, ctx)
 
     async def _run_text_rendering(self, config: Config, ctx: Any) -> Any:
+        if self.overlay_only:
+            self.last_overlay = overlay_regions(ctx.img_rgb, list(ctx.text_regions or []))
+            return ctx.img_inpainted
         # Custom typesetter
         if config.render.renderer != Renderer.default:
             return await super()._run_text_rendering(config, ctx)

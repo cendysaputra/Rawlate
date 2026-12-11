@@ -307,16 +307,9 @@ def _font_has_glyphs(font_path: str, text: str) -> bool:
     return all(ch.isspace() or _glyph_bitmap(font_path, ch) != notdef for ch in set(text))
 
 
-def typeset(
-    inpainted: np.ndarray,
-    regions: list[Any],
-    font_path: str | None = None,
-) -> np.ndarray:
-    """Render translations."""
-    out = inpainted.copy()
-    h, w = out.shape[:2]
-    min_size = max(12, round((h + w) / 170)) if max(h, w) < 6000 else 16
-
+def collect_blocks(img: np.ndarray, regions: list[Any]) -> list[Block]:
+    """Translated regions, merged per bubble."""
+    h, w = img.shape[:2]
     blocks: list[Block] = []
     by_bubble: dict[tuple[int, int, int, int], Block] = {}
     for region in regions:
@@ -325,7 +318,7 @@ def typeset(
             continue
         box = _clip_box(region.xyxy, w, h)
         fg, bg = region.get_font_colors()
-        bubble = find_bubble(inpainted, box)
+        bubble = find_bubble(img, box)
         if bubble is not None:
             ys, xs = np.nonzero(bubble.mask)
             key = (int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max()))
@@ -347,6 +340,84 @@ def typeset(
         if bubble is not None:
             by_bubble[key] = block
         blocks.append(block)
+    return blocks
+
+
+OVERLAY_PAD = 0.08  # box padding
+MIN_CONTRAST = 90  # text vs fill
+
+
+def _luma(color: tuple[int, int, int]) -> float:
+    return 0.299 * color[0] + 0.587 * color[1] + 0.114 * color[2]
+
+
+def _overlay_box(block: Block, shape: tuple[int, int]) -> tuple[int, int, int, int]:
+    """Box that hides the source text."""
+    h, w = shape
+    x1 = min(b[0] for b in block.boxes)
+    y1 = min(b[1] for b in block.boxes)
+    x2 = max(b[2] for b in block.boxes)
+    y2 = max(b[3] for b in block.boxes)
+    pad = int(min(x2 - x1, y2 - y1) * OVERLAY_PAD) + 2
+    x1, y1, x2, y2 = x1 - pad, y1 - pad, x2 + pad, y2 + pad
+    if block.bubble is None:
+        # Widen vertical boxes
+        bw, bh = x2 - x1, y2 - y1
+        target_w = max(bw, int(bh * 0.75))
+        cx = (x1 + x2) // 2
+        x1, x2 = cx - target_w // 2, cx + target_w // 2
+    else:
+        mask = block.bubble.mask
+        ys, xs = np.nonzero(mask)
+        bx1, by1, bx2, by2 = int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
+        cx, cy = (bx1 + bx2) / 2, (by1 + by2) / 2
+        # Largest centered box inside the bubble
+        for scale in (0.72, 0.64, 0.56, 0.48):
+            hw, hh = (bx2 - bx1) * scale / 2, (by2 - by1) * scale / 2
+            corners = [(int(cx + sx * hw), int(cy + sy * hh)) for sx in (-1, 1) for sy in (-1, 1)]
+            if all(0 <= px < w and 0 <= py < h and mask[py, px] for px, py in corners):
+                x1, y1 = min(x1, int(cx - hw)), min(y1, int(cy - hh))
+                x2, y2 = max(x2, int(cx + hw)), max(y2, int(cy + hh))
+                break
+        x1, y1, x2, y2 = max(x1, bx1), max(y1, by1), min(x2, bx2), min(y2, by2)
+    x1, y1 = max(0, x1), max(0, y1)
+    x2, y2 = min(w, x2), min(h, y2)
+    return x1, y1, max(x2, x1 + 1), max(y2, y1 + 1)
+
+
+def overlay_regions(img: np.ndarray, regions: list[Any]) -> dict[str, Any]:
+    """Text boxes for a client-side overlay (no inpainting)."""
+    h, w = img.shape[:2]
+    out: list[dict[str, Any]] = []
+    for block in collect_blocks(img, regions):
+        bg = block.bubble.color if block.bubble is not None else block.bg
+        fg = block.fg
+        if abs(_luma(fg) - _luma(bg)) < MIN_CONTRAST:
+            fg = (0, 0, 0) if _luma(bg) > 127 else (255, 255, 255)
+        out.append(
+            {
+                "box": list(_overlay_box(block, (h, w))),
+                "text": block.text,
+                "fg": list(fg),
+                "bg": list(bg),
+                "size": round(block.font_size, 1),
+                "bubble": block.bubble is not None,
+            }
+        )
+    return {"w": w, "h": h, "regions": out}
+
+
+def typeset(
+    inpainted: np.ndarray,
+    regions: list[Any],
+    font_path: str | None = None,
+) -> np.ndarray:
+    """Render translations."""
+    out = inpainted.copy()
+    h, w = out.shape[:2]
+    min_size = max(12, round((h + w) / 170)) if max(h, w) < 6000 else 16
+
+    blocks = collect_blocks(inpainted, regions)
 
     # Clean leftovers
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))

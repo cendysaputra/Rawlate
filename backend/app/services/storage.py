@@ -79,6 +79,8 @@ class PageFile:
     name: str
     data: bytes
     ext: str  # lowercase, with dot
+    # (source index, source y, own y, height) per source image
+    spans: list[tuple[int, int, int, int]] | None = None
 
 
 def natural_key(name: str) -> list[tuple[int, int, str]]:

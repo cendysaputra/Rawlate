@@ -9,6 +9,7 @@ import threading
 import time
 from dataclasses import asdict
 from datetime import timedelta
+from typing import Any
 
 from sqlalchemy.engine import Engine
 from sqlmodel import Session, col, select
@@ -130,16 +131,24 @@ class Worker:
 
     # --- one step ---
 
+    def _fast(self) -> bool:
+        """Two passes: text boxes, then render."""
+        return self.settings.fast_overlay and callable(getattr(self.processor, "overlay", None))
+
     def _claim_next(self) -> tuple[str, int] | None:
         with Session(self.db) as s:
             # Quota is checked after the cache (see _process)
             ready = (Page.status == "queued") & (col(Page.retry_at).is_(None) | (col(Page.retry_at) <= now()))
+            order: list[Any] = [col(Page.rerender).desc()]
+            if self._fast():
+                # Text boxes for every page before any render
+                order.append(col(Page.overlay_json).is_(None).desc())
             row = s.exec(
                 select(Page, Job)
                 .join(Job, col(Job.id) == col(Page.job_id))
                 .where(ready | col(Page.rerender).is_(True))
                 .where(Page.status != "processing")
-                .order_by(col(Page.rerender).desc(), col(Job.created_at), col(Page.index))
+                .order_by(*order, col(Job.created_at), col(Page.index))
                 .limit(1)
             ).first()
             if row is None:
@@ -193,7 +202,10 @@ class Worker:
             opts = job_options(job)
             options = translation_options(s, job)
             rerender = page.rerender and page.regions_json is not None
-            fixed = regions_from_json(page.regions_json) if rerender and page.regions_json else None
+            # Second pass: translations already saved
+            prefilled = not rerender and page.overlay_json is not None and page.regions_json is not None
+            overlay_pass = self._fast() and not rerender and page.overlay_json is None
+            fixed = regions_from_json(page.regions_json) if (rerender or prefilled) and page.regions_json else None
             original_rel, image_hash = page.original_path, page.image_hash
             exhausted = quota_exhausted(s, self.settings)
 
@@ -206,23 +218,31 @@ class Worker:
         error: str | None = None
         rate_limited = False
         held = False
+        overlay: dict[str, Any] | None = None
+        raw: bytes | None = None
         try:
             cached = None if rerender else self._cached(key)
             if cached is not None:
                 result_rel, regions = cached
                 from_cache = True
-            elif exhausted and not rerender:
+            elif exhausted and not rerender and not prefilled:
                 # Needs the LLM: wait for reset
                 held = True
             else:
                 image = open_image(self.storage.read(original_rel))
                 image.load()
-                out = await self.processor.process(
-                    image, options, font=opts.font, model=opts.model, fixed_translations=fixed
-                )
-                regions = out.regions
-                png = match_size(out.png, image.size)
-                if png is not out.png:
+                if overlay_pass:
+                    first = await self.processor.overlay(image, options, model=opts.model)  # type: ignore[attr-defined]
+                    regions, overlay, raw = first.regions, first.overlay, first.png
+                else:
+                    out = await self.processor.process(
+                        image, options, font=opts.font, model=opts.model, fixed_translations=fixed
+                    )
+                    regions, raw = out.regions, out.png
+            if not from_cache and not held and overlay is None:
+                assert raw is not None
+                png = match_size(raw, image.size)
+                if png is not raw:
                     logger.warning("Result of %s page %d resized back to %dx%d", job_id, index, *image.size)
                 data, ext = encode_result(png, self.settings.result_format, self.settings.result_quality)
                 if rerender:
@@ -255,9 +275,17 @@ class Worker:
                 refresh_job_status(s, job)
                 s.commit()
                 return
-            if error is None and not from_cache and not rerender and any(r.text.strip() for r in regions):
+            if error is None and not from_cache and not rerender and not prefilled and any(r.text.strip() for r in regions):
                 record_llm_page(s, self.settings)
-            if error is None:
+            if error is None and overlay is not None:
+                # Boxes saved; the render pass picks the page up again
+                page.overlay_json = json.dumps(overlay, ensure_ascii=False)
+                page.regions_json = regions_to_json(regions)
+                page.status = "queued"
+                page.error = None
+                page.retry_at = None
+                page.deferrals = 0
+            elif error is None:
                 page.retry_at = None
                 page.deferrals = 0
                 previous = page.result_path

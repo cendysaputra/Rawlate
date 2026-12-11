@@ -85,3 +85,33 @@ def test_glyph_check_accepts_latin_and_rejects_cjk() -> None:
     path = str(DEFAULT_FONT)
     assert _font_has_glyphs(path, "Selamat pagi! Nggak, sekolah? Sih…")
     assert not _font_has_glyphs(path, "先輩")
+
+
+def test_overlay_box_stays_inside_bubble_and_hides_text() -> None:
+    from app.pipeline.typeset import overlay_regions
+
+    page = make_page()
+    cv2.rectangle(page, (246, 200), (254, 400), (0, 0, 0), -1)  # thin source text column
+    out = overlay_regions(page, [FakeRegion((235, 190, 265, 410), "Selamat pagi semuanya")])
+    assert (out["w"], out["h"]) == (500, 600)
+    (region,) = out["regions"]
+    x1, y1, x2, y2 = region["box"]
+    assert x1 <= 235 and y1 <= 190 and x2 >= 265 and y2 >= 410  # covers the source text
+    assert 170 <= x1 and x2 <= 331 and 120 <= y1 and y2 <= 481  # inside the bubble
+    assert x2 - x1 > 60  # wider than the vertical column
+    assert region["bubble"] is True and region["bg"] == [255, 255, 255] and region["fg"] == [0, 0, 0]
+
+
+def test_overlay_skips_untranslated_and_fixes_low_contrast() -> None:
+    from app.pipeline.typeset import overlay_regions
+
+    page = np.full((300, 300, 3), 30, dtype=np.uint8)
+    page[::7] = 90  # busy background: no bubble
+
+    class Dark(FakeRegion):
+        def get_font_colors(self) -> tuple[np.ndarray, np.ndarray]:
+            return np.array([20, 20, 20]), np.array([40, 40, 40])
+
+    out = overlay_regions(page, [Dark((50, 50, 150, 90), "Halo"), FakeRegion((50, 150, 150, 190), "")])
+    (region,) = out["regions"]
+    assert region["bubble"] is False and region["fg"] == [255, 255, 255]

@@ -73,6 +73,7 @@ def add_pages(session: Session, storage: Storage, job: Job, pages: list[PageFile
                 original_name=page.name,
                 original_path=storage.save_original(job.id, i, page),
                 image_hash=sha256(page.data),
+                spans_json=json.dumps(page.spans) if page.spans else None,
             )
         )
     job.total_pages = len(pages)
@@ -142,6 +143,17 @@ def page_regions(page: Page) -> list[dict[str, Any]]:
     return json.loads(page.regions_json) if page.regions_json else []
 
 
+def page_overlay(page: Page) -> dict[str, Any]:
+    data: dict[str, Any] = json.loads(page.overlay_json) if page.overlay_json else {}
+    return {
+        "index": page.index,
+        "w": data.get("w", 0),
+        "h": data.get("h", 0),
+        "regions": data.get("regions", []),
+        "spans": json.loads(page.spans_json) if page.spans_json else None,
+    }
+
+
 def delete_job_data(session: Session, storage: Storage, job: Job) -> None:
     """Delete job and files."""
     job_id = job.id
@@ -176,6 +188,8 @@ def page_to_dict(page: Page) -> dict[str, Any]:
         # Cache-busting version
         "version": page.result_path.rsplit("/", 1)[-1] if page.result_path else None,
         "rerender_pending": page.rerender,
+        # Text boxes ready before the render
+        "overlay": page.overlay_json is not None,
     }
 
 

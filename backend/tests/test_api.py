@@ -13,7 +13,7 @@ from PIL import Image, ImageOps
 from app.config import Settings
 from app.db import get_engine
 from app.main import create_app
-from app.pipeline.processor import ProcessedPage, Region
+from app.pipeline.processor import OverlayPage, ProcessedPage, Region
 from app.pipeline.schemas import TranslationOptions
 from app.services.storage import AVIF
 from tests.test_storage import make_zip, png_bytes
@@ -557,3 +557,75 @@ def test_result_keeps_original_resolution(env: tuple[TestClient, FakeProcessor])
     assert edit.status_code == 202
     drain(client)
     assert Image.open(io.BytesIO(client.get(f"/jobs/{job['id']}/pages/1", headers=KEY).content)).size == (640, 900)
+
+
+class OverlayProcessor(FakeProcessor):
+    """Fake processor with the fast first pass."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.overlay_calls = 0
+        self.textless = False
+
+    async def overlay(self, image: Image.Image, options: TranslationOptions, *, model: str | None = None) -> OverlayPage:
+        self.overlay_calls += 1
+        if self.textless:
+            buf = io.BytesIO()
+            image.convert("RGB").save(buf, format="PNG")
+            return OverlayPage(regions=[], overlay=None, png=buf.getvalue())
+        boxes = {"w": image.width, "h": image.height, "regions": [{"box": [1, 2, 30, 20], "text": "Selamat pagi"}]}
+        return OverlayPage(regions=[Region("おはよう", "Selamat pagi")], overlay=boxes)
+
+
+@pytest.fixture
+def fast_env(tmp_path: Path) -> Iterator[tuple[TestClient, OverlayProcessor]]:
+    settings = Settings(_env_file=None, api_key="rahasia", storage_dir=tmp_path, database_url=f"sqlite:///{tmp_path}/t.db")
+    proc = OverlayProcessor()
+    app = create_app(settings, processor=proc, db=get_engine(settings.database_url), start_worker=False)
+    with TestClient(app) as client:
+        client.app_state = app.state  # type: ignore[attr-defined]
+        yield client, proc
+
+
+def test_overlay_pass_runs_before_any_render(fast_env: tuple[TestClient, OverlayProcessor]) -> None:
+    client, proc = fast_env
+    job = upload(client, [("1.png", png_bytes("red", (40, 40))), ("2.png", png_bytes("blue", (40, 40)))])
+    worker = client.app_state.worker  # type: ignore[attr-defined]
+    assert client.get(f"/jobs/{job['id']}/pages/1/overlay", headers=KEY).status_code == 409
+
+    # Two steps: boxes for both pages, nothing rendered yet
+    asyncio.run(worker.run_once())
+    asyncio.run(worker.run_once())
+    data = client.get(f"/jobs/{job['id']}", headers=KEY).json()
+    assert [(p["overlay"], p["status"]) for p in data["pages"]] == [(True, "queued"), (True, "queued")]
+    assert proc.overlay_calls == 2 and proc.calls == []
+    boxes = client.get(f"/jobs/{job['id']}/pages/2/overlay", headers=KEY).json()
+    assert boxes["regions"][0]["text"] == "Selamat pagi" and boxes["spans"] is None
+    assert client.get(f"/jobs/{job['id']}/pages/1/text", headers=KEY).json()["regions"][0]["translation"] == "Selamat pagi"
+
+    # Render pass reuses the saved translations
+    drain(client)
+    data = client.get(f"/jobs/{job['id']}", headers=KEY).json()
+    assert data["status"] == "done" and [p["status"] for p in data["pages"]] == ["done", "done"]
+    assert len(proc.calls) == 2 and all(c["fixed"] == [Region("おはよう", "Selamat pagi")] for c in proc.calls)
+    assert client.get(f"/jobs/{job['id']}/pages/1", headers=KEY).status_code == 200
+    assert client.get("/health", headers=KEY).json()["quota"]["used_today"] == 2
+
+
+def test_overlay_pass_finishes_textless_pages(fast_env: tuple[TestClient, OverlayProcessor]) -> None:
+    client, proc = fast_env
+    proc.textless = True
+    job = upload(client, [("1.png", png_bytes("red", (40, 40)))])
+    drain(client)
+    data = client.get(f"/jobs/{job['id']}", headers=KEY).json()
+    assert data["status"] == "done" and data["pages"][0]["overlay"] is False
+    assert proc.overlay_calls == 1 and proc.calls == []
+
+
+def test_stitched_strips_keep_source_spans(fast_env: tuple[TestClient, OverlayProcessor]) -> None:
+    client, _ = fast_env
+    files = [(f"{i}.png", png_bytes("white", (100, 300))) for i in range(1, 4)]
+    job = upload(client, files, stitch="true")
+    drain(client)
+    boxes = client.get(f"/jobs/{job['id']}/pages/1/overlay", headers=KEY).json()
+    assert boxes["spans"] == [[0, 0, 0, 300], [1, 0, 300, 300], [2, 0, 600, 300]]

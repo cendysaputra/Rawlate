@@ -60,6 +60,7 @@ class Settings(BaseSettings):
     # Engine
     use_gpu: bool = Field(default=False, description="Use CUDA/MPS GPU")
     engine_model_dir: str = Field(default="", description="Engine model folder; empty: backend/engine/models")
+    fast_overlay: bool = Field(default=True, description="Send text boxes first, render pages after")
 
     # LLM quota
     daily_page_limit: int = Field(default=0, ge=0, description="Pages sent to the LLM per day; 0: no limit")

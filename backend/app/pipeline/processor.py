@@ -5,7 +5,7 @@ from __future__ import annotations
 import io
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from PIL import Image
 
@@ -31,6 +31,15 @@ class ProcessedPage:
     png: bytes
     # All OCR regions
     regions: list[Region]
+
+
+@dataclass
+class OverlayPage:
+    """First pass: text boxes, or the final page when it has no text."""
+
+    regions: list[Region]
+    overlay: dict[str, Any] | None
+    png: bytes | None = None
 
 
 class PageProcessor(Protocol):
@@ -123,3 +132,25 @@ class EngineProcessor:
         result.convert("RGB").save(buf, format="PNG")
         regions = [Region(text=r.text, translation=r.translation) for r in self._engine.last_dispatch]
         return ProcessedPage(png=buf.getvalue(), regions=regions)
+
+    async def overlay(
+        self,
+        image: Image.Image,
+        options: TranslationOptions,
+        *,
+        model: str | None = None,
+    ) -> OverlayPage:
+        """Detect, read and translate; skip inpainting and rendering."""
+        self._ensure_engine()
+        assert self._engine is not None
+        self._engine.options = options
+        self._engine.llm = self._translator(model)
+        out = await self._engine.translate_image(image.convert("RGB"), self._config, overlay_only=True)
+        regions = [Region(text=r.text, translation=r.translation) for r in self._engine.last_dispatch]
+        if out.overlay is not None:
+            return OverlayPage(regions=regions, overlay=out.overlay)
+        # Nothing to translate: the page is already final
+        result = out.image if out.image is not None else image
+        buf = io.BytesIO()
+        result.convert("RGB").save(buf, format="PNG")
+        return OverlayPage(regions=regions, overlay=None, png=buf.getvalue())
