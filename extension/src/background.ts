@@ -147,13 +147,31 @@ interface Downloaded {
   mime: string;
 }
 
+/** Backend decodes these. */
+const SERVER_TYPES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/bmp', 'image/webp']);
+
+/** AVIF etc. to JPEG. */
+async function toServerType(i: number, blob: Blob, mime: string): Promise<Downloaded> {
+  if (SERVER_TYPES.has(mime)) return { i, blob, mime };
+  const bitmap = await createImageBitmap(blob);
+  try {
+    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('canvas tidak tersedia');
+    ctx.drawImage(bitmap, 0, 0);
+    return { i, blob: await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.92 }), mime: 'image/jpeg' };
+  } finally {
+    bitmap.close();
+  }
+}
+
 /** Get one image. */
 async function downloadImage(run: Run, img: ScannedImage, prefetch: boolean): Promise<Downloaded> {
   let lastError = 'tidak diketahui';
   try {
     const blob = await fetchDirect(img.src);
     const mime = blob.size <= MAX_IMAGE_BYTES ? await sniffImage(blob) : null;
-    if (mime) return { i: img.i, blob, mime };
+    if (mime) return await toServerType(img.i, blob, mime);
     lastError = blob.size > MAX_IMAGE_BYTES ? 'terlalu besar' : 'bukan gambar';
   } catch (e) {
     lastError = (e as Error).message;
@@ -163,7 +181,7 @@ async function downloadImage(run: Run, img: ScannedImage, prefetch: boolean): Pr
   if (res.dataUrl) {
     const blob = dataUrlToBlob(res.dataUrl);
     const mime = await sniffImage(blob);
-    if (mime && blob.size <= MAX_IMAGE_BYTES) return { i: img.i, blob, mime };
+    if (mime && blob.size <= MAX_IMAGE_BYTES) return await toServerType(img.i, blob, mime);
     lastError = 'bukan gambar';
   } else if (res.error) {
     lastError = res.error;

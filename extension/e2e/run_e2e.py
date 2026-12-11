@@ -38,7 +38,8 @@ CDN = "http://localhost:8767"
 
 def png(n: int) -> bytes:
     buf = io.BytesIO()
-    Image.new("RGB", (800, 1100), (40 * n, 120, 200)).save(buf, format="PNG")
+    # Last page AVIF: extension must convert it
+    Image.new("RGB", (800, 1100), (40 * n, 120, 200)).save(buf, format="AVIF" if n == PAGES else "PNG")
     return buf.getvalue()
 
 
@@ -87,7 +88,7 @@ class Cdn(BaseHTTPRequestHandler):
             self.end_headers()
             return
         self.send_response(200)
-        self.send_header("Content-Type", "image/png")
+        self.send_header("Content-Type", "image/avif" if n == PAGES else "image/png")
         self.end_headers()
         self.wfile.write(IMAGES[n])
 
@@ -171,6 +172,9 @@ def main() -> int:
     lib = httpx.get("http://127.0.0.1:8765/library", headers={"X-API-Key": KEY}).json()["items"]
     print("jobs:", [(j["source"], j["source_url"], j["total_pages"], j["status"]) for j in lib])
     ok = ok and len(lib) == 1 and lib[0]["source_url"] == f"{SITE}/chapter/1"
+    names = [p["name"] for p in httpx.get(f"http://127.0.0.1:8765/jobs/{lib[0]['id']}", headers={"X-API-Key": KEY}).json()["pages"]]
+    print("uploaded pages:", names)
+    ok = ok and names[-1].endswith(".jpg")  # AVIF converted
     ext_refs = [line for line in log if "/chapter/1/?utm_source=e2e'" in line]
     print(f"cdn requests: {len(log)}, with page Referer: {len(ext_refs)}")
     ok = ok and len(ext_refs) >= PAGES
