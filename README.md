@@ -5,7 +5,7 @@ Baca manga, manhwa, dan manhua langsung dalam Bahasa Indonesia.
 Panelingo adalah app HP berbentuk browser. Kamu buka situs komik seperti biasa, dan gambar di halaman chapter yang sedang dibaca diganti hasil terjemahan, tanpa perlu unduh atau unggah manual. Terjemahannya dikerjakan LLM (Claude atau model OpenAI-compatible), dan teksnya ditata ulang ke dalam balon.
 
 <p align="center">
-  <img src="docs/img/browser.png" width="280" alt="Beranda browser Panelingo">
+  <img src="docs/img/beranda.png" width="560" alt="Beranda browser Panelingo: Lanjut baca dan daftar Sumber">
 </p>
 
 ![Teks asli, render bawaan engine, dan typesetter Panelingo](docs/img/layout.png)
@@ -15,15 +15,20 @@ Panelingo adalah app HP berbentuk browser. Kamu buka situs komik seperti biasa, 
 
 ## Fitur
 
-- **Browser in-app.** Terjemah otomatis saat halaman chapter terbuka, ada riwayat, bookmark, dan daftar sumber. Webtoon yang dipotong-potong disambung dulu sebelum diterjemahkan.
+- **Browser in-app.** Terjemah otomatis saat halaman chapter terbuka (bisa dimatikan dari beranda atau toolbar). Webtoon yang dipotong-potong disambung dulu sebelum diterjemahkan.
+- **Beranda bergambar.** Carousel *Lanjut baca* memakai cover yang diambil otomatis dari halaman (`og:image`), daftar *Sumber* dengan filter Manhwa / Manga / Manhua, dan bookmark lengkap dengan thumbnail.
 - **Terjemahan per halaman, bukan per balon.** Seluruh teks satu halaman dikirim sekaligus dalam urutan baca, jadi konteks percakapan terjaga. Gaya bahasanya santai, honorifik (*senpai*, *oppa*) bisa dipertahankan atau disesuaikan, dan SFX opsional ikut diterjemahkan.
 - **Glosarium per judul.** Nama tokoh dan istilah tetap konsisten antar chapter.
-- **Typesetting yang menyesuaikan balon.** Bentuk balon dideteksi, sisa teks dibersihkan, lalu teks dibungkus per kata tanpa memenggal kata dan diletakkan di tengah balon.
+- **Typesetting yang menyesuaikan balon.** Bentuk balon dideteksi, sisa teks dibersihkan, lalu teks dibungkus per kata tanpa memenggal kata dan diletakkan di tengah balon. Font bawaan Comic Neue; anime_ace dan font lain bisa dipilih per chapter.
 - **Pustaka dan reader.** Mode webtoon (gulir vertikal) dan manga (kanan-ke-kiri atau kiri-ke-kanan), zoom, dan bisa membandingkan dengan gambar asli.
 - **Edit per balon.** Terjemahan bisa diperbaiki manual, lalu halaman dirender ulang. Font juga bisa diganti untuk satu chapter.
 - **Unggah dan share.** Terima gambar, ZIP, atau CBZ dari galeri, file, atau menu share app lain.
 - **Offline.** Chapter bisa disimpan ke perangkat dan diunduh sebagai CBZ.
 - **Cache.** Halaman yang sama dengan opsi yang sama tidak diterjemahkan dua kali.
+
+## Tampilan
+
+App memakai tema terang: dasar putih, teks dan tombol hitam (`#0B0B0F`), aksen hijau stabilo (`#C6FF3D`) untuk status aktif. Reader tetap gelap supaya nyaman dibaca. Prompt ilustrasi yang cocok dengan gaya ini ada di [`docs/PROMPT-ILUSTRASI-GEMINI.md`](docs/PROMPT-ILUSTRASI-GEMINI.md).
 
 ## Cara kerja
 
@@ -43,7 +48,7 @@ Pustaka / Reader ◀──hasil PNG─────   │
 ```
 
 - `backend/`: FastAPI, SQLModel/SQLite, dan engine [manga-image-translator](https://github.com/zyddnys/manga-image-translator) (submodule di `backend/engine`, tidak diubah). Kode custom ada di `backend/app/pipeline/`.
-- `mobile/`: Expo (React Native) + TypeScript, dengan expo-router dan react-native-webview.
+- `mobile/`: Expo SDK 58 (React Native 0.88) + TypeScript, dengan expo-router, react-native-webview, expo-image, dan Ionicons.
 
 ## Mulai cepat
 
@@ -120,12 +125,13 @@ python -m pytest                                         # tes unit
 | [`docs/FASE2.md`](docs/FASE2.md) | API backend, antrean, Docker |
 | [`docs/FASE3-5.md`](docs/FASE3-5.md) | App: pustaka, reader, edit balon, browser |
 | [`docs/RENCANA-LANJUTAN.md`](docs/RENCANA-LANJUTAN.md) | Login Google, hosting, hal yang belum teruji |
+| [`docs/PROMPT-ILUSTRASI-GEMINI.md`](docs/PROMPT-ILUSTRASI-GEMINI.md) | Prompt ilustrasi untuk Gemini (gaya tinta manga + aksen hijau stabilo) |
 
 ## Status
 
 Semua fase di `PLAN.md` sudah dikerjakan, tapi beberapa bagian belum diuji:
 
-- app belum dicoba di perangkat fisik;
+- app belum dicoba di perangkat fisik (termasuk toolbar browser dan pengambilan cover otomatis), baru dicek lewat versi web;
 - terjemahan baru diuji dengan LLM tiruan, belum dengan API asli;
 - typesetter baru diuji di halaman sintetis.
 
