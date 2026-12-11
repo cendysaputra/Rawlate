@@ -1,27 +1,27 @@
-# Kebijakan Keamanan
+# Security Policy
 
-## Melaporkan celah
+## Reporting a vulnerability
 
-Jangan laporkan celah keamanan lewat issue publik. Gunakan **Security → Report a vulnerability** (GitHub private vulnerability reporting) di repo ini. Sertakan:
+Please don't report vulnerabilities in public issues. Use **Security → Report a vulnerability** (GitHub private vulnerability reporting) on this repo, and include:
 
-- deskripsi celah dan dampaknya;
-- langkah reproduksi;
-- versi atau commit yang terdampak.
+- what the issue is and its impact;
+- steps to reproduce;
+- the affected version or commit.
 
-Laporan akan ditanggapi secepatnya. Perbaikan dirilis sebelum detail celah diumumkan.
+You'll get a response as soon as possible. Fixes ship before details are disclosed.
 
-## Cakupan
+## Scope
 
-Termasuk:
-- backend FastAPI (`backend/app`): autentikasi, upload, akses file;
-- app Expo (`mobile/`): penyimpanan kredensial, isolasi WebView.
+In scope:
+- the FastAPI backend (`backend/app`): authentication, uploads, file access;
+- the Expo app (`mobile/`): credential storage, WebView isolation.
 
-Di luar cakupan:
-- celah di engine `backend/engine` (laporkan ke [manga-image-translator](https://github.com/zyddnys/manga-image-translator));
-- celah di penyedia LLM;
-- celah di situs pihak ketiga;
-- backend yang dibuka ke internet tanpa HTTPS atau dengan `API_KEY` lemah.
+Out of scope:
+- bugs in the `backend/engine` submodule (report those to [manga-image-translator](https://github.com/zyddnys/manga-image-translator));
+- LLM providers;
+- third-party sites;
+- backends exposed without HTTPS or with a weak `API_KEY`.
 
-## Versi yang didukung
+## Supported versions
 
-Hanya commit terbaru di branch `main`.
+Only the latest commit on `main`.

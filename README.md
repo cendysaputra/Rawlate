@@ -1,37 +1,38 @@
 # Panelingo
 
-Browser komik di HP yang menerjemahkan manga, manhwa, dan manhua ke Bahasa Indonesia langsung di halaman yang sedang dibaca.
+A mobile comic browser that translates manga, manhwa, and manhua into Indonesian right on the page you're reading.
 
 <p align="center">
-  <img src="docs/img/beranda.png" width="560" alt="Beranda Panelingo: Lanjut baca dan daftar Sumber">
+  <img src="docs/img/beranda.png" width="560" alt="Panelingo home: Continue reading and Sources">
 </p>
 
-![Halaman asli, render bawaan engine, dan typesetter Panelingo](docs/img/layout.png)
-<sub>Kiri ke kanan: asli, render bawaan engine, typesetter Panelingo (halaman uji buatan sendiri).</sub>
+![Original page, the engine's default render, and the Panelingo typesetter](docs/img/layout.png)
+<sub>Left to right: original, engine default render, Panelingo typesetter (self-made test page).</sub>
 
-> Untuk pemakaian pribadi. Jangan bagikan hasil terjemahan; hak cipta milik pengarang dan penerbit.
+> For personal use only. Don't share translated pages; copyright belongs to the authors and publishers.
 
-## Fitur
+## Features
 
-- **Terjemah di tempat.** Buka chapter di browser in-app, gambarnya otomatis diganti hasil terjemahan. Webtoon yang terpotong disambung dulu.
-- **Satu request LLM per halaman.** Konteks percakapan tetap terjaga. Bisa memakai Claude atau API OpenAI-compatible, dengan glosarium per judul supaya nama tetap konsisten.
-- **Typesetter sendiri.** Bentuk balon dideteksi dan sisa teks dibersihkan. Teks dibungkus per kata tanpa pemenggalan, dengan font bawaan Comic Neue.
-- **Pustaka dan reader.** Mode webtoon atau manga. Balon bisa diedit lalu dirender ulang, chapter bisa disimpan offline, dan bisa diekspor ke CBZ.
-- **Cache.** Gambar yang sama tidak diterjemahkan dua kali.
+- **In-place translation.** Open a chapter in the built-in browser and its images are swapped for translated ones automatically. Sliced webtoons are stitched back together first.
+- **One LLM request per page.** Dialogue keeps its context across bubbles. Works with Claude or any OpenAI-compatible API, plus a per-title glossary for consistent names.
+- **Custom typesetter.** Detects bubble shapes and cleans leftover text. Wraps by whole words (no hyphenation) and uses Comic Neue by default.
+- **Library and reader.** Webtoon and manga modes. Edit a bubble and re-render, save chapters offline, export as CBZ.
+- **Caching.** The same image is never translated twice.
 
-## Arsitektur
+## Architecture
 
 ```
-App Expo (WebView) ──gambar──▶ FastAPI: antrean + cache
+Expo app (WebView) ──images──▶ FastAPI: queue + cache
                                  ▼
-                     manga-image-translator: deteksi → OCR → inpainting
+                     manga-image-translator: detect → OCR → inpaint
                                  ▼
-                     LLM (JSON tervalidasi) → typesetter → PNG ──▶ App
+                     LLM (validated JSON) → typesetter → PNG ──▶ app
 ```
 
-`backend/` memakai FastAPI dan SQLite. Engine-nya [manga-image-translator](https://github.com/zyddnys/manga-image-translator), dipasang sebagai submodule dan tidak diubah. `mobile/` memakai Expo SDK 58 dan TypeScript.
+- `backend/` runs on FastAPI and SQLite. It uses [manga-image-translator](https://github.com/zyddnys/manga-image-translator) as an unmodified submodule.
+- `mobile/` is built with Expo SDK 58 and TypeScript.
 
-## Mulai cepat
+## Quick start
 
 ```bash
 git clone --recurse-submodules https://github.com/cendysaputra/Panelingo.git
@@ -41,53 +42,59 @@ git clone --recurse-submodules https://github.com/cendysaputra/Panelingo.git
 cd Panelingo/backend && cp .env.example .env && docker compose up --build
 ```
 
-Isi `.env` dengan:
-- `API_KEY`: string acak buatanmu sendiri;
-- `ANTHROPIC_API_KEY`, atau `LLM_PROVIDER=openai` + `OPENAI_API_KEY`.
+Set these in `.env`:
+- `API_KEY`: any random string you choose.
+- `ANTHROPIC_API_KEY`, or `LLM_PROVIDER=openai` together with `OPENAI_API_KEY`.
 
-Ada GPU NVIDIA? Tambahkan `-f docker-compose.gpu.yml`. Tanpa Docker juga bisa: `pip install -r engine/requirements.txt -r requirements.txt`, lalu `uvicorn app.main:app --host 0.0.0.0 --port 8000`.
+**GPU:** if you have an NVIDIA GPU, add `-f docker-compose.gpu.yml`.
 
-App butuh development build (tidak bisa dijalankan di Expo Go):
+**Without Docker:**
+1. `pip install -r engine/requirements.txt -r requirements.txt`
+2. `uvicorn app.main:app --host 0.0.0.0 --port 8000`
+
+The app needs a development build and won't run in Expo Go:
 
 ```bash
 cd mobile && npm install && npx expo run:android
 ```
 
-Setelah itu, buka **Pengaturan** di app dan isi alamat backend serta `API_KEY`.
+Then open **Settings** in the app and enter your backend URL and `API_KEY`.
 
-## Keamanan
+## Security
 
-- **Autentikasi.** Semua endpoint selain `/health` wajib memakai header `X-API-Key`, yang dicek dengan perbandingan waktu-konstan (`secrets.compare_digest`). Kalau `API_KEY` belum diset, semua request ditolak.
-- **Secret.** Kunci hanya disimpan di `.env`, yang tidak ikut di-commit. Di HP, alamat server dan API key disimpan terenkripsi di SecureStore.
-- **Isolasi WebView.** API key tidak pernah disuntikkan ke halaman situs. Skrip injeksi hanya mengirim URL dan gambar ke app, lalu app yang memanggil backend.
-- **Upload.** Ukuran dan jumlah halaman dibatasi (`MAX_UPLOAD_MB`, `MAX_PAGES_PER_JOB`). Nama file dibuat ulang oleh server, dan path yang keluar dari folder storage ditolak.
-- **Jaringan.** Jangan buka backend ke internet tanpa HTTPS. Pakai VPN seperti Tailscale, atau reverse proxy dengan TLS (lihat [`docs/RENCANA-LANJUTAN.md`](docs/RENCANA-LANJUTAN.md)). Persempit `CORS_ORIGINS` kalau tidak memakai app versi web.
-- **Data.** Gambar hanya dikirim ke backend milikmu dan ke penyedia LLM yang kamu pilih.
+- **Authentication.** Every endpoint except `/health` requires the `X-API-Key` header, checked in constant time with `secrets.compare_digest`. If `API_KEY` is unset, all requests are rejected.
+- **Secrets.** Keys live only in `.env`, which is never committed. On the phone, the server URL and API key are stored encrypted in SecureStore.
+- **WebView isolation.** The API key is never injected into third-party pages. The injected script only passes URLs and images to the app, and the app calls the backend itself.
+- **Uploads.** Size and page count are capped (`MAX_UPLOAD_MB`, `MAX_PAGES_PER_JOB`). The server renames every file and rejects any path that escapes the storage folder.
+- **Network.** Don't expose the backend to the internet without HTTPS. Use a VPN such as Tailscale, or a reverse proxy with TLS (see [`docs/RENCANA-LANJUTAN.md`](docs/RENCANA-LANJUTAN.md)). Narrow `CORS_ORIGINS` if you don't use the web build.
+- **Data.** Images go only to your own backend and to the LLM provider you choose.
 
-Kalau menemukan celah keamanan, laporkan secara privat sesuai [`SECURITY.md`](SECURITY.md).
+Found a vulnerability? Please report it privately; see [`SECURITY.md`](SECURITY.md).
 
-## Dokumentasi
+## Docs
 
-| Dokumen | Isi |
+| Document | Contents |
 |---|---|
-| [`PLAN.md`](PLAN.md) | Rencana per fase |
-| [`docs/FASE0.md`](docs/FASE0.md) – [`docs/FASE3-5.md`](docs/FASE3-5.md) | Engine, translator LLM, API, app |
-| [`docs/RENCANA-LANJUTAN.md`](docs/RENCANA-LANJUTAN.md) | Login Google, hosting |
-| [`docs/PROMPT-ILUSTRASI-GEMINI.md`](docs/PROMPT-ILUSTRASI-GEMINI.md) | Prompt ilustrasi |
+| [`PLAN.md`](PLAN.md) | Phase-by-phase plan |
+| [`docs/FASE0.md`](docs/FASE0.md) – [`docs/FASE3-5.md`](docs/FASE3-5.md) | Engine, LLM translator, API, app |
+| [`docs/RENCANA-LANJUTAN.md`](docs/RENCANA-LANJUTAN.md) | Google sign-in, hosting |
+| [`docs/PROMPT-ILUSTRASI-GEMINI.md`](docs/PROMPT-ILUSTRASI-GEMINI.md) | Illustration prompts |
 
 ## Status
 
-Semua fase sudah dikerjakan, tapi beberapa bagian belum diuji:
-- app di perangkat fisik;
-- LLM dengan API asli;
-- typesetter di halaman manga sungguhan.
+Every phase is implemented. Not yet tested:
+- the app on a physical device;
+- the real LLM API;
+- the typesetter on real manga pages.
 
-Issue dan PR dipersilakan.
+Issues and PRs are welcome.
 
-## Pemakaian yang bertanggung jawab
+## Responsible use
 
-Panelingo hanyalah alat. Ia tidak menyediakan atau menyebarkan komik, dan tidak terafiliasi dengan situs mana pun. Hasil terjemahan hanya untuk dibaca sendiri, jadi jangan diunggah ulang atau dijual. Patuhi ketentuan layanan tiap situs, dan dukung pengarang lewat platform resmi.
+Panelingo is only a tool. It doesn't host or distribute comics and isn't affiliated with any site.
 
-## Lisensi
+Translations are for your own reading only, so don't re-upload or sell them. Respect each site's terms of service, and support creators through official platforms.
 
-[GPL-3.0](LICENSE), mengikuti lisensi engine manga-image-translator. Font Comic Neue di `backend/fonts/` berlisensi [SIL OFL 1.1](backend/fonts/OFL.txt).
+## License
+
+[GPL-3.0](LICENSE), following the manga-image-translator engine. The Comic Neue font in `backend/fonts/` is under the [SIL OFL 1.1](backend/fonts/OFL.txt).
