@@ -1,142 +1,200 @@
-# PLAN — Manga Translator Pribadi
+# PLAN — Terjemah Langsung dari Browser
 
-App pribadi untuk menerjemahkan manga/manhwa/manhua ke Bahasa Indonesia, dengan LLM sebagai mesin terjemahannya. Hanya dipakai sendiri: tanpa sistem akun publik, pembayaran, atau skala besar.
+Rencana v2 Panelingo. Rencana v1 (Fase 0–5, semua sudah selesai) dipindah ke [`docs/PLAN-v1.md`](docs/PLAN-v1.md).
+
+Tujuan v2: buka chapter di browser seperti biasa, lalu gambarnya langsung diganti terjemahan di halaman itu. Tidak perlu mengunduh gambar dulu, tidak perlu pindah app. Polanya sama dengan penerjemah manga berbasis browser yang sudah umum (browser bawaan di app HP + ekstensi browser di desktop), tapi memakai backend Panelingo sendiri di Railway.
+
+Tetap untuk pemakaian pribadi: satu pengguna, tanpa akun publik, hasil terjemahan tidak dibagikan, ekstensi tidak dipublikasikan di toko.
 
 ---
 
-## 1. Tujuan
+## 1. Kondisi sekarang
 
-- Input: gambar halaman (JPG/PNG/WEBP), arsip chapter (CBZ/ZIP), dan nantinya halaman web langsung.
-- Output: halaman yang sama dengan teks di balon sudah diganti terjemahan Bahasa Indonesia.
-- Bahasa sumber: Jepang, Korea, Mandarin, Inggris.
-- Akses dari HP (Android/iOS) lewat app Expo.
+| Jalur | Cara kerja | Batasan |
+|---|---|---|
+| Unggah (`upload.tsx`) | Pilih gambar/CBZ/ZIP → `POST /jobs` → baca di Pustaka | Gambar harus ada di perangkat dulu |
+| Browser bawaan, app HP (`index.tsx` + `lib/browserScript.ts`) | WebView membuka situs, skrip menggulir halaman, mengumpulkan `<img>`, app mengunduh gambar dengan `Referer`, `POST /jobs` (`source=browser`), lalu gambar di halaman diganti hasilnya | **Sudah dibangun, belum pernah dicoba di HP sungguhan.** Butuh APK (development/preview build), tidak jalan di Expo Go |
+| Versi web (lang.cendys.com) | Link hanya dibuka di tab baru | **Tidak menerjemahkan apa pun.** Halaman web tidak bisa membaca atau mengubah halaman situs lain (aturan lintas-origin) |
 
-## 2. Arsitektur
+Kesimpulan: model "by browser" sebenarnya sudah ada di app HP, tinggal dipasang dan diuji. Yang belum ada adalah versi untuk browser desktop/web, dan itu hanya bisa lewat **ekstensi browser** (atau backend yang mengambil halaman sendiri sebagai cadangan).
 
-```
-[Expo App (HP)]  --HTTP-->  [Backend FastAPI]  -->  [Pipeline terjemahan]
-                                   |                      |
-                                   |                      +--> Deteksi balon (comic-text-detector)
-                                   |                      +--> OCR (manga-ocr / PaddleOCR)
-                                   |                      +--> Terjemahan (LLM API: Claude/OpenAI)
-                                   |                      +--> Inpainting (LaMa / isi putih)
-                                   |                      +--> Typesetting (render teks)
-                                   |
-                                   +--> Storage lokal (hasil + cache) + SQLite (library, bookmark)
-```
+Kondisi server: backend Docker di Railway (Hobby, CPU, sleep mode aktif, volume 5 GB di `/app/storage`), LLM Gemini Flash Lite tier gratis, front end web di Cloudflare Pages.
 
-### Keputusan utama
-- **Basis pipeline:** pakai project open source `manga-image-translator` (zyddnys/manga-image-translator) sebagai engine, jangan membangun deteksi/OCR/inpainting dari nol.
-- **Backend:** Python + FastAPI, membungkus engine di atas dan menambah endpoint, job queue, dan cache.
-- **LLM:** lewat API (Claude atau OpenAI-compatible). Kalau Claude belum didukung langsung oleh engine, tambahkan modul translator custom.
-- **Hosting:** PC sendiri (lebih cepat kalau ada GPU NVIDIA) atau VPS (DigitalOcean). Akses dari HP lewat Tailscale/Cloudflare Tunnel supaya tidak perlu membuka port ke publik.
-- **Mobile:** Expo (React Native) + TypeScript.
-
-## 3. Struktur Repo
+## 2. Tiga jalur, satu backend
 
 ```
-manga-translator/
-├── backend/
-│   ├── app/
-│   │   ├── main.py            # FastAPI entry
-│   │   ├── routes/            # jobs, library, health
-│   │   ├── pipeline/          # wrapper engine + translator LLM custom
-│   │   ├── services/          # cache, storage, queue
-│   │   └── models.py          # SQLite (SQLModel)
-│   ├── engine/                # manga-image-translator (submodule)
-│   ├── storage/               # input, output, cache
-│   ├── .env.example
-│   ├── requirements.txt
-│   └── Dockerfile
-├── mobile/                    # Expo app
-│   ├── app/                   # expo-router screens
-│   ├── components/
-│   ├── lib/api.ts
-│   └── app.json
-├── PLAN.md
-└── CLAUDE.md                  # aturan kerja untuk Claude Code
+A. App Android  ── WebView + skrip injeksi ──┐
+B. Ekstensi     ── content script ───────────┼──▶ Backend Railway: POST /jobs (source=browser)
+   (Chrome/Firefox)                          │       antrean → engine → LLM → typesetter
+C. Tempel link  ── backend ambil halaman ────┘       hasil ──▶ gambar diganti di halaman / Pustaka
+   (lang.cendys.com, cadangan)
 ```
 
-## 4. Kontrak API (v1)
+Prinsip yang sama untuk A dan B: **gambar diambil oleh browser pengguna**, bukan oleh server. Browser sudah punya cookie, `Referer`, dan lolos pengecekan situs; server di datacenter sering diblokir. Server hanya menerima gambar dan mengembalikan hasil.
+
+Urutan prioritas: B (Cendi lebih sering baca di desktop) → A (kodenya sudah ada, tinggal dipasang dan diuji) → C (cadangan untuk web tanpa ekstensi).
+
+## 3. Alur pengguna (target)
+
+1. Buka situs dan chapter di browser bawaan app (A) atau di Chrome/Firefox dengan ekstensi Panelingo (B).
+2. Kalau situs ditandai "terjemah otomatis", pemindaian langsung jalan. Kalau tidak, tekan tombol **Terjemahkan** (bilah bawah di app, ikon ekstensi/tombol melayang di desktop).
+3. Halaman digulir otomatis supaya gambar lazy-load termuat, gambar chapter dikumpulkan dan dikirim.
+4. Tiap halaman yang selesai langsung menggantikan gambar aslinya di situs. Progres terlihat (mis. "Menerjemahkan 7/32").
+5. **Lihat asli** mengembalikan gambar asli; tekan lagi untuk kembali ke terjemahan.
+6. Kalau URL itu sudah pernah diterjemahkan, hasil lama dipakai tanpa memanggil LLM.
+7. Semua chapter tetap masuk Pustaka (offline, CBZ, edit balon, glosarium).
+8. Di lang.cendys.com tanpa ekstensi: tempel link → backend mencoba mengambil chapter sendiri (C). Kalau situs memblokir, pesan jelas + saran pakai app/ekstensi.
+
+## 4. Jalur A — App Android (browser bawaan)
+
+Kodenya sudah ada; pekerjaannya memasang, menguji, dan merapikan.
+
+- Build APK pribadi lewat EAS (`eas build -p android --profile preview`) atau `npx expo run:android --variant release`, lalu pasang manual (sideload).
+- Uji di HP dengan situs yang Cendi pakai: pemindaian lazy-load, unduh dengan `Referer`, cadangan ambil byte dari dalam halaman, penggantian gambar, webtoon terpotong.
+- Catat dan perbaiki yang gagal per situs (pemilih gambar, gambar iklan ikut terambil, urutan halaman).
+- Tambahan kecil:
+  - "Server sedang bangun…" saat `/health` lambat (sleep mode Railway);
+  - daftar situs "terjemah otomatis" (sekarang ada tombol otomatis/manual, jadikan per domain);
+  - tombol **Chapter berikutnya** kalau link-nya terdeteksi di halaman.
+- iOS tidak termasuk dulu (butuh akun Apple Developer untuk memasang build).
+
+## 5. Jalur B — Ekstensi browser
+
+Folder baru `extension/` (TypeScript, Manifest V3, build dengan esbuild/Vite). Target: Chrome/Edge desktop, lalu Firefox (desktop dan Android, karena Firefox Android mendukung ekstensi).
+
+### 5.1 Komponen
+
+| Bagian | Tugas |
+|---|---|
+| Content script | Disuntikkan ke halaman chapter. Pindai dan gulir (port dari `browserScript.ts`), kumpulkan gambar, ganti `src` gambar dengan hasil, tombol melayang kecil + indikator progres |
+| Background (service worker) | Satu-satunya yang memegang URL server dan API key. Mengunduh gambar, memanggil backend, polling job, mengambil hasil sebagai blob lalu dikirim ke content script |
+| Popup | Tombol Terjemahkan, Lihat asli, status, "terjemah otomatis di situs ini" |
+| Options | URL server, API key, bahasa sumber, honorifik, SFX, font, model, judul/glosarium |
+
+### 5.2 Mengambil gambar
+
+1. Coba `fetch` dari background dengan izin host situs itu (lolos CORS). `Referer` dipasang lewat aturan `declarativeNetRequest` khusus untuk request ekstensi.
+2. Kalau ditolak (hotlink protection ketat), ambil dari dalam halaman: `fetch` di content script dengan cookie halaman, atau gambar yang sudah tampil digambar ke canvas (hanya bisa kalau gambar tidak "tainted").
+3. Gambar yang gagal diambil ditandai dan dilewati, chapter tetap jalan.
+
+### 5.3 Keamanan ekstensi
+
+- API key hanya di `chrome.storage.local` milik ekstensi dan dipakai oleh background. Tidak pernah masuk ke halaman atau content script.
+- Pesan dari content script divalidasi (tipe, ukuran, hanya URL `http(s)`/`data:`), sama seperti app.
+- Izin minimal: `activeTab` + izin host opsional yang diminta per situs saat pertama dipakai, bukan `<all_urls>` permanen. Host backend diberi izin tetap supaya tidak kena CORS.
+- Hasil terjemahan disisipkan sebagai `blob:` URL; kode situs tidak bisa memakai kunci untuk memanggil backend.
+
+### 5.4 Berbagi kode dengan app
+
+- Logika pindai/saring gambar dipindah ke modul bersama (`shared/scan.ts`) yang dipakai `browserScript.ts` (dijadikan string saat build) dan content script, supaya perbaikan untuk satu situs berlaku di dua tempat.
+- Tipe API (`types.ts`) dan klien (`api.ts`) dipakai ulang sebisanya.
+
+### 5.5 Distribusi
+
+- Pribadi saja: Chrome "Load unpacked" (mode developer), Firefox lewat penandatanganan AMO *unlisted* (tidak tampil di toko).
+- Tidak dipublikasikan di Chrome Web Store / AMO publik.
+
+## 6. Jalur C — Backend mengambil dari link (cadangan)
+
+Untuk lang.cendys.com saat ekstensi tidak tersedia (mis. Chrome Android). Banyak situs akan memblokir IP datacenter, jadi ini cadangan, bukan jalur utama.
+
+### 6.1 Endpoint
 
 | Method | Endpoint | Fungsi |
 |---|---|---|
-| GET | `/health` | Cek server hidup + status GPU |
-| POST | `/jobs` | Upload gambar/CBZ + opsi (bahasa sumber, target, model LLM). Return `job_id` |
-| GET | `/jobs/{id}` | Status (`queued`, `processing`, `done`, `failed`) + progres per halaman |
-| GET | `/jobs/{id}/pages/{n}` | Gambar hasil terjemahan halaman ke-n |
-| GET | `/jobs/{id}/pages/{n}/original` | Gambar asli |
-| GET | `/jobs/{id}/pages/{n}/text` | JSON teks OCR + terjemahan per balon |
-| GET | `/library` | Daftar chapter yang sudah diterjemahkan |
-| DELETE | `/jobs/{id}` | Hapus job + file |
+| POST | `/jobs/from-url` | Body JSON: `url`, opsi terjemahan, `title?`, `stitch?`. Langsung balas `job_id` dengan tahap `fetching` |
+| GET | `/jobs/{id}` | Ditambah `stage` (`fetching`, `downloading`, `translating`, `done`, `failed`) dan `fetch_error` |
 
-Autentikasi: satu API key statis di header (`X-API-Key`), cukup untuk pemakaian pribadi.
+Job memakai `source="link"`. `Page` dibuat setelah gambar terunduh, jadi worker lama tidak berubah. Kolom baru ditambah dengan `ALTER TABLE` saat startup.
 
-## 5. Fase Pengerjaan
+### 6.2 Pengambil (`app/services/fetcher/`)
 
-### Fase 0 — Setup & uji engine (1–2 hari)
-- [x] Clone `manga-image-translator` sebagai submodule, jalankan sesuai README-nya.
-- [x] Tes 5–10 halaman (Jepang & Korea) dengan translator bawaan. _(5 halaman sintetis; lihat docs/DOCS.md)_
-- [x] Catat kualitas deteksi, OCR, dan waktu proses per halaman (CPU vs GPU).
+1. **Perlindungan SSRF (wajib):** hanya `http`/`https` port 80/443; resolve DNS dulu dan tolak IP privat, loopback, link-local, metadata cloud, jaringan internal Railway; setiap redirect dicek ulang (maks 5); batas ukuran HTML dan gambar; timeout.
+2. Ambil HTML dengan `httpx`, User-Agent browser biasa, cookie jar per job.
+3. Ekstraksi gambar dengan logika yang sama dengan `shared/scan.ts` versi Python: `src`, atribut lazy (`data-src`, `data-lazy-src`, `data-original`, `data-cfsrc`, …), `srcset` terbesar, `<noscript>`, URL gambar dalam JSON di `<script>`; buang logo/iklan/ikon; pilih kelompok gambar terbesar yang sejenis; minimal 2 gambar.
+4. Unduh paralel terbatas dengan `Referer` = URL chapter, retry dengan backoff, cek magic bytes.
+5. Serahkan ke pipeline lama (`collect_pages` → `stitch_webtoon` → worker).
+6. Satu fetch per domain sekaligus dengan jeda kecil. Batas job dari link per jam (mis. 30).
 
-### Fase 1 — Translator LLM (1–2 hari)
-- [x] Buat translator custom yang memanggil Claude API (atau OpenAI-compatible).
-- [x] Kirim **semua teks satu halaman sekaligus** dalam satu request, dengan urutan baca, supaya konteksnya konsisten.
-- [x] Prompt sistem: gaya bahasa santai/natural, pertahankan honorifik (-san, -kun) atau ganti (bisa diatur), jangan terjemahkan SFX kecuali diminta.
-- [x] Output JSON terstruktur (`[{id, translation}]`), dengan validasi dan retry kalau format rusak.
-- [x] Glosarium per judul (nama karakter, istilah) disimpan di SQLite dan disisipkan ke prompt.
+Browser headless (Playwright) sengaja tidak dimasukkan: menambah ratusan MB image dan RAM di Railway, sementara jalur A/B sudah memakai browser sungguhan.
 
-### Fase 2 — Backend FastAPI (2–3 hari)
-- [x] Endpoint sesuai tabel di bagian 4.
-- [x] Job queue sederhana (asyncio + worker tunggal, atau RQ/Celery kalau perlu).
-- [x] Ekstrak CBZ/ZIP, urutkan halaman secara natural (1, 2, 10, bukan 1, 10, 2).
-- [x] Cache berbasis hash gambar, supaya halaman yang sama tidak diterjemahkan dua kali.
-- [x] Dockerfile (+ opsi GPU). _(build belum bisa diuji di sandbox: proxy memblokir apt)_
+## 7. Cache dan pemakaian ulang
 
-### Fase 3 — Mobile app Expo (3–5 hari)
-- [x] Layar **Library**: daftar chapter.
-- [x] Layar **Upload**: pilih gambar/CBZ (expo-document-picker / image-picker), pilih bahasa sumber.
-- [x] Layar **Progress**: polling status job.
-- [x] Layar **Reader**: mode vertikal (webtoon) dan horizontal RTL (manga), pinch-zoom, toggle asli/terjemahan.
-- [x] Settings: URL server, API key, bahasa default, model LLM.
-- [x] Share intent: kirim gambar dari app lain langsung ke app ini.
+- Cache gambar yang ada (hash + opsi + model) berlaku untuk semua jalur.
+- URL dinormalisasi (buang `#fragment`, `utm_*`, slash akhir) sebelum dicek ke `source_url`, jadi membuka chapter yang sama dari app atau ekstensi memakai hasil yang sama.
+- Gambar asli disimpan di server, jadi "Lihat asli" di Pustaka tetap jalan walau situs menghapus chapter.
 
-### Fase 4 — Peningkatan kualitas (opsional)
-- [x] Edit terjemahan per balon secara manual dari reader, lalu render ulang.
-- [x] Pilih font komik (mis. Anime Ace, Wild Words, atau font gratis sejenis).
-- [x] Download untuk baca offline.
+## 8. Kuota dan biaya
 
-### Fase 5 — Browser bawaan (opsional, paling kompleks)
-- [x] WebView di app + script injeksi untuk mendeteksi `<img>` halaman chapter.
-- [x] Kirim URL/gambar ke backend, lalu ganti gambar di WebView dengan hasilnya.
-- [x] Tangani lazy-load, gambar yang dipotong-potong (sliced webtoon), dan proteksi hotlink (ambil gambar lewat app, bukan lewat server).
+- **LLM (Gemini Flash Lite, tier gratis):** satu request per halaman, ditambah retry kalau JSON rusak. Kuota harian tier gratis terbatas (angka pastinya cek di Google AI Studio). Contoh: kalau kuotanya 500 request/hari dan satu chapter sekitar 40–60 halaman, itu kira-kira 8–12 chapter per hari.
+  - `.env` `DAILY_PAGE_LIMIT` (0 = tanpa batas). Kalau tercapai, job ditahan, bukan gagal.
+  - Halaman yang kena 429 dari LLM ditandai "tertunda" dan dicoba lagi otomatis.
+  - Halaman tanpa teks tidak dikirim ke LLM (cek dulu apakah sudah begitu).
+  - Terjemah otomatis hanya untuk situs yang dipilih, supaya kuota tidak habis untuk halaman yang cuma dilihat sekilas.
+- **Railway:** CPU dan RAM dibayar sesuai pakai. Perlu dicek apakah bangun dari sleep atau redeploy membuat model engine (beberapa GB) diunduh ulang; kalau iya, pertimbangkan menyimpannya di volume setelah ukurannya diukur (volume maks 5 GB).
+- **Penyimpanan:** `JOB_RETENTION_DAYS=14` sudah aktif; `/health` melaporkan sisa ruang, app/ekstensi memberi peringatan kalau hampir penuh.
 
-## 6. Estimasi Biaya
+## 9. Risiko
 
-- Dengan OCR lokal, yang dikirim ke LLM hanya teks: kira-kira ratusan sampai ~1.500 token per halaman (input + output), jadi biayanya murah untuk pemakaian pribadi.
-- Kalau memakai LLM vision untuk OCR (mengirim gambar), biayanya naik signifikan. Pakai hanya sebagai fallback kalau OCR lokal gagal.
-- Server: PC sendiri gratis; untuk VPS tanpa GPU, prosesnya lambat (bisa puluhan detik per halaman).
+| Risiko | Dampak | Penanganan |
+|---|---|---|
+| Struktur situs berubah | Pemindaian gagal | Modul pindai bersama + fixture HTML per situs + tombol "laporkan gagal" yang mencatat domain |
+| Hotlink protection / anti-bot | Gambar tidak terambil | Ambil dari dalam halaman (A/B); jalur C hanya cadangan; tidak mencoba membobol CAPTCHA atau proteksi berat |
+| Gambar di-scramble/canvas | Hasil kacau | Di luar cakupan; deteksi lalu beri pesan |
+| Kuota LLM gratis habis | Antrean tertahan | `DAILY_PAGE_LIMIT`, status tertunda, cache, otomatis hanya di situs pilihan |
+| Ekstensi membawa API key | Kunci bocor ke situs | Kunci hanya di background, tidak pernah di halaman |
+| Terms of service situs dan hak cipta | Risiko hukum | Hanya dibaca sendiri, tanpa berbagi hasil, tanpa crawling (hanya chapter yang dibuka), ekstensi tidak dipublikasikan |
+| Backend terbuka di internet | Penyalahgunaan | API key + batas laju + SSRF guard; Login Google (rencana di DOCS) tetap kandidat |
 
-## 7. Risiko & Catatan
+## 10. Fase pengerjaan
 
-- **Kualitas OCR** untuk font miring, teks vertikal Jepang, dan teks di luar balon bisa jelek, jadi perlu toggle "lewati teks di luar balon".
-- **Typesetting** balon kecil dengan terjemahan panjang (Indonesia cenderung lebih panjang dari Jepang) butuh auto-shrink font dan hyphenation.
-- **Batas rate API LLM**, sehingga perlu retry dengan backoff.
-- **Pemakaian pribadi saja**, jadi jangan dipublikasikan atau dibagikan hasil terjemahannya (hak cipta).
+### Fase 1 — Modul pindai bersama
+- [ ] Pindahkan logika pindai/saring ke `shared/scan.ts`, `browserScript.ts` dibangun dari modul itu (app tetap jalan seperti sebelumnya).
+- [ ] Fixture HTML per situs + tes (`npm test`).
+- [ ] Normalisasi URL untuk pemakaian ulang hasil.
 
-## 8. Prompt Awal untuk Claude Code
+### Fase 2 — Ekstensi Chrome (desktop)
+- [ ] `extension/` Manifest V3: content script, background, popup, options.
+- [ ] Ambil gambar (background + `declarativeNetRequest` untuk `Referer`, cadangan dari dalam halaman).
+- [ ] Kirim ke `POST /jobs` (`source=browser`), polling, ganti gambar per halaman, Lihat asli.
+- [ ] Izin host per situs, API key hanya di background.
+- [ ] Panduan pasang di `docs/DOCS.md`.
+- [ ] Uji di 3–5 situs yang Cendi baca; catat hasil per situs.
+- [ ] Pesan "server sedang bangun" saat backend Railway baru bangun dari sleep.
 
-```
-Baca PLAN.md di root repo. Kita kerjakan Fase 0 dulu.
+### Fase 3 — Firefox dan kenyamanan
+- [ ] Build Firefox (desktop + Android), tanda tangan AMO unlisted.
+- [ ] Chapter berikutnya, terjemah chapter berikutnya di latar (maks 1, hanya kalau sedang dibaca).
+- [ ] Kelompokkan chapter per judul di Pustaka.
 
-1. Tambahkan zyddnys/manga-image-translator sebagai git submodule di backend/engine.
-2. Baca README engine tersebut, lalu siapkan environment Python (venv) dan
-   install dependencies-nya sesuai instruksi resminya.
-3. Buat script backend/scripts/test_engine.py yang menerjemahkan semua gambar di
-   backend/storage/samples/ ke backend/storage/samples_out/ memakai translator
-   bawaan engine, lalu mencatat waktu proses per halaman.
-4. Buat CLAUDE.md berisi aturan kerja: Python 3.11+, type hints, FastAPI,
-   konfigurasi lewat .env, jangan commit API key, kode harus lengkap (bukan snippet).
+### Fase 4 — App Android di HP sungguhan
+- [ ] Profil `preview` di `eas.json`, build APK, pasang di HP.
+- [ ] Uji browser bawaan di 3–5 situs yang Cendi pakai; catat hasil per situs di `docs/DOCS.md`.
+- [ ] Perbaiki pemindaian/unduhan yang gagal (modul pindai bersama dari Fase 1); pesan "server sedang bangun".
+- [ ] Terjemah otomatis per domain.
 
-Jangan lanjut ke Fase 1 sebelum aku konfirmasi hasil tes Fase 0.
-```
+### Fase 5 — Tempel link di lang.cendys.com (cadangan)
+- [ ] `app/services/fetcher/` + SSRF guard + tes.
+- [ ] `POST /jobs/from-url`, kolom `stage`/`fetch_error`.
+- [ ] Kolom tempel link di versi web, pesan saat situs memblokir.
+- [ ] `.env.example`: `FETCH_TIMEOUT_SECONDS`, `FETCH_MAX_HTML_MB`, `FETCH_CONCURRENCY`, `FETCH_USER_AGENT`.
+
+### Fase 6 — Hemat kuota dan server
+- [ ] `DAILY_PAGE_LIMIT`, halaman tertunda, retry otomatis.
+- [ ] Lewati LLM untuk halaman tanpa teks.
+- [ ] Ukur lokasi model engine (volume vs unduh ulang); sisa ruang di `/health`.
+
+## 11. Di luar cakupan
+
+- Crawling seluruh seri atau situs.
+- Melewati CAPTCHA, paywall, login, atau proteksi anti-bot berat.
+- Membagikan hasil terjemahan atau memublikasikan ekstensi.
+- iOS dan akun banyak pengguna.
+
+## 12. Yang perlu diputuskan Cendi
+
+Sudah diputuskan: Cendi lebih sering baca di desktop, jadi ekstensi didahulukan.
+
+1. Daftar 3–5 situs yang paling sering dibaca, untuk fixture Fase 1 dan uji Fase 2.
+2. Jalur C (tempel link di web) perlu atau cukup app + ekstensi?
+3. Batas halaman per hari untuk menjaga kuota Gemini.
