@@ -81,7 +81,7 @@ class Cdn(BaseHTTPRequestHandler):
             n = int(self.path.rsplit("/", 1)[-1].split(".")[0])
         except ValueError:
             n = 0
-        log.append(f"cdn {self.path} referer={ref!r}")
+        log.append(f"cdn {self.path} referer={ref!r} site={self.headers.get('Sec-Fetch-Site')} mode={self.headers.get('Sec-Fetch-Mode')} dest={self.headers.get('Sec-Fetch-Dest')}")
         if n not in IMAGES or not ref.startswith(SITE):
             self.send_response(403)  # hotlink protection
             self.end_headers()

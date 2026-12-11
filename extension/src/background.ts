@@ -39,6 +39,10 @@ const prefetched = new Set<string>();
 
 // ---------- image download ----------
 
+// DNR ids must fit int32
+let ruleSeq = 0;
+const nextRuleId = (): number => (ruleSeq = (ruleSeq % 1_000_000) + 1);
+
 /** Referer for extension requests. */
 async function withReferer<T>(ruleId: number, hosts: string[], referer: string, fn: () => Promise<T>): Promise<T> {
   const dnr = chrome.declarativeNetRequest;
@@ -63,8 +67,8 @@ async function withReferer<T>(ruleId: number, hosts: string[], referer: string, 
         },
       ],
     });
-  } catch {
-    // no DNR: plain fetch
+  } catch (e) {
+    console.warn('Referer rule failed, plain fetch', e);
   }
   try {
     return await fn();
@@ -178,7 +182,7 @@ async function downloadAll(
   const failed = new Set<string>();
   let done = 0;
   const referer = pageUrl.split('#')[0];
-  await withReferer(run.tabId * 2 + (prefetch ? 2 : 1), hosts, referer, async () => {
+  await withReferer(nextRuleId(), hosts, referer, async () => {
     let next = 0;
     const worker = async () => {
       while (next < images.length && !run.cancelled) {
