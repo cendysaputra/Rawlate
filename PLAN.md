@@ -154,13 +154,13 @@ Browser headless (Playwright) sengaja tidak dimasukkan: menambah ratusan MB imag
 - [x] Normalisasi URL untuk pemakaian ulang hasil.
 
 ### Fase 2 — Ekstensi Chrome (desktop)
-- [ ] `extension/` Manifest V3: content script, background, popup, options.
-- [ ] Ambil gambar (background + `declarativeNetRequest` untuk `Referer`, cadangan dari dalam halaman).
-- [ ] Kirim ke `POST /jobs` (`source=browser`), polling, ganti gambar per halaman, Lihat asli.
-- [ ] Izin host per situs, API key hanya di background.
-- [ ] Panduan pasang di `docs/DOCS.md`.
-- [ ] Uji di 3–5 situs yang Cendi baca; catat hasil per situs.
-- [ ] Pesan "server sedang bangun" saat backend Railway baru bangun dari sleep.
+- [x] `extension/` Manifest V3: content script, background, popup, options.
+- [x] Ambil gambar (background + `declarativeNetRequest` untuk `Referer`, cadangan dari dalam halaman).
+- [x] Kirim ke `POST /jobs` (`source=browser`), polling, ganti gambar per halaman, Lihat asli.
+- [x] Izin host per situs, API key hanya di background.
+- [x] Panduan pasang di `docs/DOCS.md`.
+- [ ] Uji di 3–5 situs yang Cendi baca; catat hasil per situs. (Uji E2E otomatis dengan situs tiruan sudah lulus: `extension/e2e/run_e2e.py`; situs asli menunggu daftar dari Cendi.)
+- [x] Pesan "server sedang bangun" saat backend Railway baru bangun dari sleep.
 
 ### Fase 3 — Firefox dan kenyamanan
 - [ ] Build Firefox (desktop + Android), tanda tangan AMO unlisted.

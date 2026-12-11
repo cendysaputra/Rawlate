@@ -105,7 +105,7 @@ Semua endpoint kecuali `/health` wajib header `X-API-Key`.
 - Ukuran request dibatasi saat streaming: `MAX_UPLOAD_MB` untuk unggahan, 1 MB untuk endpoint lain.
 - Hanya JPEG/PNG/WEBP/BMP/GIF yang didekode; batas piksel dan batas ekstraksi arsip berlaku untuk seluruh unggahan.
 - `/docs` dan `/openapi.json` mati kecuali `ENABLE_DOCS=true`.
-- API key backend tidak pernah masuk ke halaman situs di WebView; pesan dari halaman divalidasi sebelum dipakai.
+- API key backend tidak pernah masuk ke halaman situs di WebView atau ke content script ekstensi; pesan dari halaman divalidasi sebelum dipakai.
 - Jangan buka backend ke internet tanpa HTTPS. Pakai VPN (mis. Tailscale) atau reverse proxy dengan TLS.
 
 ## 5. App (`mobile/`)
@@ -123,7 +123,7 @@ Expo SDK 58, expo-router, TypeScript.
 | Edit balon | Teks asli dan terjemahan per balon; simpan lalu render ulang. |
 
 Cara kerja browser:
-1. Skrip (`src/lib/browserScript.ts`) menggulir halaman supaya gambar lazy-load termuat, lalu mengumpulkan gambar chapter.
+1. Skrip (`src/lib/browserScript.ts`, dibangun dari `shared/scan.ts`) menggulir halaman supaya gambar lazy-load termuat, lalu mengumpulkan gambar chapter.
 2. Kalau URL sudah pernah diterjemahkan, hasil lama dipakai.
 3. Kalau belum, gambar diunduh oleh app dengan header `Referer` halaman. Kalau ditolak, byte diambil dari dalam halaman. Gambar dikirim ke backend sebagai job `source=browser`.
 4. Tiap halaman yang selesai langsung menggantikan gambar di situs. **Lihat asli** mengembalikannya.
@@ -131,9 +131,49 @@ Cara kerja browser:
 
 Gambar atau CBZ yang di-share dari app lain masuk ke layar Unggah; link dibuka di Browser.
 
+Logika pindai dipakai bersama app dan ekstensi: `shared/scan.ts`. Setelah mengubahnya, jalankan `npm run build:scan` di `mobile/` (membuat ulang `src/lib/scanRuntime.generated.ts`); `npm test` gagal kalau file itu basi. Fixture pola situs ada di `shared/fixtures/`.
+
+## 5a. Ekstensi browser (`extension/`)
+
+Manifest V3, TypeScript, dibangun dengan esbuild. Satu sumber untuk Chrome/Edge dan Firefox.
+
+```bash
+cd extension && npm install
+npm run build        # dist/chrome dan dist/firefox
+npm run typecheck && npm test
+```
+
+Pasang di Chrome/Edge (pribadi, tanpa Web Store):
+1. Buka `chrome://extensions`, nyalakan **Developer mode**.
+2. **Load unpacked** → pilih `extension/dist/chrome`.
+3. Halaman Pengaturan terbuka otomatis: isi alamat server (mis. URL Railway) dan API key, tekan **Simpan**. Chrome meminta izin ke alamat server; izinkan. Pesan "Terhubung · provider model" berarti siap.
+4. Setelah `npm run build` ulang, tekan tombol muat ulang ekstensi di `chrome://extensions`.
+
+Pakai:
+- Buka chapter, klik ikon Panelingo → **Terjemahkan halaman ini**. Tombol melayang di kanan bawah menampilkan progres, **Lihat asli**/**Tampilkan terjemahan**, dan **Chapter berikutnya** kalau link-nya ditemukan.
+- **Terjemah otomatis di situs ini** (popup) meminta izin untuk situs itu saja, lalu setiap halaman chapter di situs itu langsung diterjemahkan.
+- Kalau gambar ada di host lain yang menolak permintaan, popup menampilkan **Izinkan gambar dari …**; klik, lalu terjemahan diulang. Opsi **Izinkan semua situs** ada di Pengaturan (tidak wajib).
+- **Judul seri** di popup disimpan per situs dan dipakai untuk glosarium.
+- Server Railway yang tidur: ekstensi menunggu sampai 90 detik dengan status "Server sedang bangun…".
+
+Cara kerja dan keamanan:
+- Content script hanya disuntikkan saat tombol ditekan (`activeTab`) atau di situs yang dipilih untuk otomatis; tidak ada izin `<all_urls>` permanen.
+- API key hanya dibaca oleh background (service worker). Content script tidak pernah membacanya; hasil dikirim ke halaman sebagai gambar lalu dipasang sebagai `blob:` URL.
+- Background mengunduh gambar dengan `Referer` halaman (aturan `declarativeNetRequest` sesi, hanya untuk request ekstensi). Kalau gagal, gambar diambil dari dalam halaman (fetch dengan cookie halaman, lalu canvas). Gambar yang tetap gagal dilewati.
+- Pesan dari content script divalidasi (tipe, ukuran, hanya URL `http(s)` dan `data:`).
+- Chapter berikutnya di latar (opsi, mati secara bawaan): setelah chapter selesai dan tab sedang dilihat, HTML chapter berikutnya diambil sekali, gambar diekstrak tanpa render (`extractImageUrlsFromHtml`), lalu dikirim sebagai job. Saat dibuka, hasilnya dipakai ulang.
+
+Uji end-to-end (backend dengan prosesor tiruan, situs uji dengan hotlink protection, Chromium dari Playwright):
+
+```bash
+pip install playwright && playwright install chromium   # sekali
+cd extension && npm run build && cd ..
+backend/.venv/Scripts/python extension/e2e/run_e2e.py   # Linux/macOS: backend/.venv/bin/python
+```
+
 ## 6. Catatan uji
 
-Tes unit: `python -m pytest` di `backend/` (butuh submodule `engine` dan OpenCV untuk tes typesetter) dan `npm test` di `mobile/`.
+Tes unit: `python -m pytest` di `backend/` (butuh submodule `engine` dan OpenCV untuk tes typesetter), `npm test` di `mobile/` dan `extension/` (Node 22+).
 
 - Engine di CPU 4 core: sekitar 17 detik per halaman Jepang (sampel sintetis). OCR 48px akurat untuk Jepang dan Korea; `mocr` tidak cocok untuk Korea.
 - Translator bawaan engine (NLLB) kualitasnya rendah dan melewati teks Korea; karena itu dipakai LLM.
