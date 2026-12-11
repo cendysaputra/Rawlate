@@ -108,3 +108,27 @@ def test_archives_share_one_extraction_budget() -> None:
         collect_pages([("a.zip", archive), ("b.zip", archive)], max_total_bytes=len(archive) * 2, max_pages=1)
     with pytest.raises(UploadError):
         collect_pages([("a.zip", archive), ("b.zip", archive)], max_total_bytes=int(len(page) * 1.5), max_pages=10)
+
+
+def test_multi_picture_jpeg_is_accepted() -> None:
+    buf = io.BytesIO()
+    frame = Image.new("RGB", (20, 30), "white")
+    frame.save(buf, format="MPO", save_all=True, append_images=[Image.new("RGB", (20, 30), "black")])
+    assert len(collect_pages([("camera.jpg", buf.getvalue())], **LIMITS)) == 1
+
+
+def test_pixel_limit_is_strict(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 500)
+    with pytest.raises(UploadError):
+        collect_pages([("big.png", png_bytes(size=(30, 20)))], **LIMITS)  # 600 px
+    assert collect_pages([("ok.png", png_bytes(size=(20, 20)))], **LIMITS)
+
+
+def test_storage_delete_stays_inside_root(tmp_path: Path) -> None:
+    storage = Storage(tmp_path / "s")
+    outside = tmp_path / "secret.txt"
+    outside.write_text("x")
+    with pytest.raises(ValueError):
+        storage.delete("../secret.txt")
+    assert outside.exists()
+    storage.delete("jobs/none/missing.png")  # no error

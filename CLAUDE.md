@@ -27,6 +27,7 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000    # API (Fase 2)
 
 cd mobile && npm install
 npx tsc --noEmit                                   # typecheck app
+npm test                                           # tes unit app
 npx expo start                                     # app (browser in-app butuh development build)
 ```
 Pasang dependensi app dengan `npx expo install <paket>` (bukan npm add) supaya versinya cocok dengan SDK.

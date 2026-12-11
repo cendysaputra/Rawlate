@@ -121,6 +121,8 @@ Gambar atau CBZ yang di-share dari app lain masuk ke layar Unggah; link dibuka d
 
 ## 6. Catatan uji
 
+Tes unit: `python -m pytest` di `backend/` (butuh submodule `engine` dan OpenCV untuk tes typesetter) dan `npm test` di `mobile/`.
+
 - Engine di CPU 4 core: sekitar 17 detik per halaman Jepang (sampel sintetis). OCR 48px akurat untuk Jepang dan Korea; `mocr` tidak cocok untuk Korea.
 - Translator bawaan engine (NLLB) kualitasnya rendah dan melewati teks Korea; karena itu dipakai LLM.
 - Render bawaan engine membuat teks Latin vertikal; dipakai arah horizontal dan typesetter sendiri (`app/pipeline/typeset.py`).

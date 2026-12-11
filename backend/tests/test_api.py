@@ -406,3 +406,46 @@ def test_health_is_not_a_key_oracle(tmp_path: Path) -> None:
             assert "llm" not in client.get("/health", headers={"X-API-Key": "salah"}).json()
         assert "llm" not in client.get("/health", headers=KEY).json()  # blocked
         assert client.get("/library", headers=KEY).status_code == 429
+
+
+def test_cors_preflight_needs_no_key(env: tuple[TestClient, FakeProcessor]) -> None:
+    client, _ = env
+    r = client.options(
+        "/library",
+        headers={"Origin": "http://localhost:8081", "Access-Control-Request-Method": "GET", "Access-Control-Request-Headers": "x-api-key"},
+    )
+    assert r.status_code == 200 and r.headers["access-control-allow-origin"] == "*"
+    denied = client.get("/library", headers={"Origin": "http://localhost:8081"})
+    assert denied.status_code == 401 and denied.headers["access-control-allow-origin"] == "*"
+
+
+def test_rerender_replaces_old_edit_file(env: tuple[TestClient, FakeProcessor]) -> None:
+    client, _ = env
+    job = upload(client, [("1.png", png_bytes())])
+    drain(client)
+    storage = client.app_state.storage  # type: ignore[attr-defined]
+    for n, text in ((1, "Pagi"), (2, "Halo")):
+        r = client.put(f"/jobs/{job['id']}/pages/1/text", headers=KEY, json={"regions": [{"id": 0, "translation": text}]})
+        assert r.status_code == 202
+        drain(client)
+        assert storage.exists(f"jobs/{job['id']}/result/0001-e{n}.png")
+    assert not storage.exists(f"jobs/{job['id']}/result/0001-e1.png")
+    assert any(storage.abs("cache").iterdir())  # shared cache kept
+
+
+def test_job_deleted_while_processing_leaves_no_files(env: tuple[TestClient, FakeProcessor]) -> None:
+    client, proc = env
+    job = upload(client, [("1.png", png_bytes())])
+    drain(client)
+    client.put(f"/jobs/{job['id']}/pages/1/text", headers=KEY, json={"regions": [{"id": 0, "translation": "X"}]})
+    original = proc.process
+
+    async def delete_midway(*args: object, **kwargs: object) -> ProcessedPage:
+        out = await original(*args, **kwargs)  # type: ignore[arg-type]
+        assert client.delete(f"/jobs/{job['id']}", headers=KEY).status_code == 204
+        return out
+
+    proc.process = delete_midway  # type: ignore[method-assign]
+    drain(client)
+    storage = client.app_state.storage  # type: ignore[attr-defined]
+    assert not storage.job_dir(job["id"]).exists()

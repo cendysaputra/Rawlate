@@ -226,3 +226,51 @@ export function extFromMime(mime: string | undefined, url: string): string {
   const m = url.split('?')[0].match(/\.(png|jpe?g|webp|gif)$/i);
   return m ? m[1].toLowerCase().replace('jpeg', 'jpg') : 'jpg';
 }
+
+const MAX_SCAN_IMAGES = 500;
+const isHttpUrl = (v: unknown): v is string => typeof v === 'string' && /^https?:\/\//i.test(v);
+
+/** Validate page message. */
+export function parsePageMessage(raw: string): PageMessage | null {
+  let m: Record<string, unknown>;
+  try {
+    m = JSON.parse(raw) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  if (!m || typeof m !== 'object') return null;
+  const str = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max) : '');
+  switch (m.type) {
+    case 'scan-progress':
+      return { type: 'scan-progress', step: Number(m.step) || 0 };
+    case 'fetched':
+      if (!Number.isInteger(m.i)) return null;
+      return {
+        type: 'fetched',
+        i: m.i as number,
+        dataUrl: typeof m.dataUrl === 'string' && m.dataUrl.startsWith('data:') ? m.dataUrl : undefined,
+        error: typeof m.error === 'string' ? m.error.slice(0, 200) : undefined,
+      };
+    case 'replaced':
+      return { type: 'replaced', count: Number(m.count) || 0 };
+    case 'error':
+      return { type: 'error', message: str(m.message, 300) || 'Kesalahan di halaman' };
+    case 'meta':
+      if (!isHttpUrl(m.url)) return null;
+      return { type: 'meta', url: m.url, title: str(m.title, 200), image: isHttpUrl(m.image) ? m.image : undefined };
+    case 'scan': {
+      // Unblock scanning
+      if (!Array.isArray(m.images) || !isHttpUrl(m.pageUrl)) {
+        return { type: 'error', message: 'Halaman ini tidak bisa dipindai.' };
+      }
+      const images: ScannedImage[] = [];
+      for (const it of m.images.slice(0, MAX_SCAN_IMAGES) as Record<string, unknown>[]) {
+        if (!it || !Number.isInteger(it.i) || typeof it.src !== 'string') continue;
+        images.push({ i: it.i as number, src: it.src, w: Number(it.w) || 0, h: Number(it.h) || 0 });
+      }
+      return { type: 'scan', images, pageUrl: m.pageUrl, title: str(m.title, 300), userAgent: str(m.userAgent, 400) };
+    }
+    default:
+      return null;
+  }
+}
