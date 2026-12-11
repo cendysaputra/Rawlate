@@ -23,16 +23,19 @@ export function usePolling<T>(fetcher: () => Promise<T>, options: PollingOptions
   shouldPollRef.current = shouldPoll;
 
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  /** Last good value, so one failed request does not end polling. */
+  const last = useRef<T | undefined>(undefined);
   const generation = useRef(0);
 
   const run = useCallback(
     async (gen: number) => {
       if (timer.current) clearTimeout(timer.current);
       setLoading(true);
-      let value: T | undefined;
+      let value: T | undefined = last.current;
       try {
         value = await fetcherRef.current();
         if (gen !== generation.current) return;
+        last.current = value;
         setData(value);
         setError(null);
       } catch (e) {
@@ -53,6 +56,7 @@ export function usePolling<T>(fetcher: () => Promise<T>, options: PollingOptions
   useEffect(() => {
     if (!enabled) return;
     const gen = ++generation.current;
+    last.current = undefined;
     void run(gen);
     const sub = AppState.addEventListener('change', (state) => {
       if (state === 'active' && gen === generation.current) void run(gen);
