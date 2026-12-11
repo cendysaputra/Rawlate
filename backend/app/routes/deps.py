@@ -9,6 +9,7 @@ from sqlmodel import Session, select
 
 from app.config import Settings
 from app.models import Job, Page
+from app.services.fetcher.runner import LinkFetcher
 from app.services.storage import Storage
 from app.services.worker import Worker
 
@@ -24,6 +25,10 @@ def get_storage(request: Request) -> Storage:
 
 def get_worker(request: Request) -> Worker:
     return request.app.state.worker
+
+
+def get_fetcher(request: Request) -> LinkFetcher:
+    return request.app.state.fetcher
 
 
 def get_app_settings(request: Request) -> Settings:

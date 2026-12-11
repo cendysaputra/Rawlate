@@ -71,6 +71,7 @@ Semua endpoint kecuali `/health` wajib header `X-API-Key`.
 |---|---|
 | `GET /health` | Status server. Detail (LLM, GPU, antrean) hanya dengan kunci yang benar. |
 | `POST /jobs` | Unggah gambar atau CBZ/ZIP, buat job. |
+| `POST /jobs/from-url` | Body JSON `{url, source_lang?, honorifics?, translate_sfx?, title?, name?, stitch?, …}`. Server mengambil chapter sendiri (cadangan tanpa app/ekstensi). Balas 202 dengan `stage: "fetching"`; link yang sudah pernah diterjemahkan dipakai ulang (`reused: true`). |
 | `GET`/`DELETE /jobs/{id}` | Detail atau hapus job. |
 | `GET /jobs/{id}/pages/{n}` (+ `/original`, `/text`) | Hasil, gambar asli, teks balon. |
 | `PUT /jobs/{id}/pages/{n}/text` | Edit balon, render ulang tanpa LLM. |
@@ -84,6 +85,17 @@ Semua endpoint kecuali `/health` wajib header `X-API-Key`.
 - **Unggahan** (`app/services/storage.py`): berkas tersembunyi dan `__MACOSX` dibuang, urutan natural (`1, 2, 10`), batas ukuran dan jumlah halaman.
 - **Cache**: kunci = hash gambar + opsi + glosarium + font + provider + model. Halaman yang sama dengan opsi sama tidak dikirim ke LLM lagi.
 - **Webtoon** (`app/services/webtoon.py`): potongan berlebar sama disambung lalu dipotong ulang di celah panel.
+- **Tahap job**: `GET /jobs/{id}` dan `/library` memuat `stage` (`fetching`, `downloading`, `translating`, `done`, `failed`) dan `fetch_error` (alasan link gagal, atau jumlah gambar yang dilewati).
+- **URL sumber** dinormalisasi (tanpa `#fragment`, `utm_*`, slash akhir; host huruf kecil) sebelum disimpan dan dicari, jadi chapter yang sama dari app, ekstensi, atau link memakai hasil yang sama.
+
+### Ambil dari link (`app/services/fetcher/`)
+
+Cadangan untuk versi web tanpa ekstensi. Banyak situs memblokir IP datacenter atau memuat gambar lewat JavaScript; untuk situs seperti itu pesan galatnya menyarankan app atau ekstensi.
+
+- `guard.py`: hanya `http`/`https` port 80/443, tanpa user:pass, tolak `localhost`/`*.internal`/nama satu label. IP dicek **saat koneksi dibuka** (backend jaringan httpcore khusus), jadi redirect dan DNS rebinding ke IP privat, loopback, link-local (metadata cloud), CGNAT, atau jaringan privat Railway (IPv6 ULA) ditolak. Proxy dari environment diabaikan.
+- `client.py`: redirect diikuti manual (maks 5, tiap tujuan dicek ulang), batas ukuran HTML (`FETCH_MAX_HTML_MB`) dan gambar, timeout (`FETCH_TIMEOUT_SECONDS`), User-Agent browser (`FETCH_USER_AGENT`), cookie per job, `Referer` = URL chapter, unduh paralel terbatas (`FETCH_CONCURRENCY`) dengan jeda kecil per host, retry dengan backoff untuk 429/5xx, cek magic bytes.
+- `extract.py`: port dari `shared/scan.ts` (atribut lazy, `srcset` terbesar, `<noscript>`, URL gambar di `<script>`, buang logo/iklan, kelompok gambar sefolder terbesar, minimal 2). Diuji dengan fixture HTML yang sama dengan app/ekstensi.
+- `runner.py`: satu fetch per situs sekaligus; gambar yang gagal dilewati; hasil diserahkan ke pipeline biasa (sambung webtoon → antrean). Batas `FETCH_MAX_JOBS_PER_HOUR` (0 = fitur mati). Fetch yang terputus karena restart ditandai gagal.
 
 ### Ukuran dan penyimpanan
 

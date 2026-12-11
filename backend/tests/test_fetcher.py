@@ -1,0 +1,218 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import socket
+from collections.abc import Iterator
+from pathlib import Path
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from app.config import Settings
+from app.db import get_engine
+from app.main import create_app
+from app.services.fetcher.extract import best_from_srcset, extract_image_urls, is_junk_image, pick_static_images
+from app.services.fetcher.guard import BlockedUrlError, GuardedBackend, check_url, is_public_ip
+from tests.test_api import KEY, FakeProcessor, drain
+from tests.test_storage import png_bytes
+
+FIXTURES = Path(__file__).resolve().parents[2] / "shared" / "fixtures" / "html"
+
+
+# --- extraction: same fixtures as shared/scan.ts ---
+
+
+@pytest.mark.parametrize("name", sorted(p.stem for p in FIXTURES.glob("*.html")))
+def test_html_fixture_matches_ts(name: str) -> None:
+    html = (FIXTURES / f"{name}.html").read_text(encoding="utf-8")
+    spec = json.loads((FIXTURES / f"{name}.json").read_text(encoding="utf-8"))
+    assert pick_static_images(extract_image_urls(html, spec["pageUrl"])) == spec["expect"]
+
+
+def test_srcset_and_junk() -> None:
+    assert best_from_srcset("a.jpg 480w, b.jpg 1080w, c.jpg 720w") == "b.jpg"
+    assert best_from_srcset("a.jpg, b.jpg 2x") == "b.jpg"
+    assert is_junk_image("https://s.test/img/logo.png")
+    assert not is_junk_image("https://s.test/uploads/ch1/01.jpg")
+    assert is_junk_image("https://pagead2.googlesyndication.com/x.jpg")
+
+
+# --- SSRF guard ---
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "file:///etc/passwd",
+        "ftp://site.test/a",
+        "http://localhost/x",
+        "http://127.0.0.1/x",
+        "http://[::1]/x",
+        "http://10.0.0.5/x",
+        "http://169.254.169.254/latest/meta-data/",
+        "http://100.64.0.1/x",
+        "http://[fd12::1]/x",
+        "http://[::ffff:127.0.0.1]/x",
+        "http://metadata/x",
+        "http://api.railway.internal/x",
+        "http://site.test:8080/x",
+        "http://user:pw@site.test/x",
+    ],
+)
+def test_check_url_blocks(url: str) -> None:
+    with pytest.raises(BlockedUrlError):
+        check_url(url)
+
+
+def test_check_url_allows_public() -> None:
+    assert check_url("https://example.com/manga/1") == "https://example.com/manga/1"
+    assert check_url("http://93.184.215.14/x")
+    assert is_public_ip("8.8.8.8")
+    assert not is_public_ip("192.168.1.1")
+
+
+def test_backend_blocks_private_dns_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Public-looking name that resolves inside (DNS rebinding)
+    async def fake_getaddrinfo(host: str, port: int, **kw: object) -> list:
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", port))]
+
+    async def go() -> None:
+        loop = asyncio.get_running_loop()
+        monkeypatch.setattr(loop, "getaddrinfo", fake_getaddrinfo)
+        with pytest.raises(BlockedUrlError):
+            await GuardedBackend().connect_tcp("evil.example.com", 443)
+        with pytest.raises(BlockedUrlError):
+            await GuardedBackend().connect_tcp("example.com", 22)
+
+    asyncio.run(go())
+
+
+# --- link jobs ---
+
+PAGE = "https://reader.example.com/series/x/chapter-3/"
+CDN = "https://cdn.example.net/x/3/"
+
+
+def site(requests: list[httpx.Request], *, block: bool = False, missing: int | None = None) -> httpx.MockTransport:
+    images = "".join(f'<img data-src="{CDN}{i:02d}.png" src="/spacer.gif">' for i in range(1, 4))
+    html = f"<html><head><title>Seri X Chapter 3</title></head><body><img src='/logo.png'>{images}</body></html>"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        url = str(request.url)
+        if url.split("?")[0] == "https://reader.example.com/series/x/chapter-3":
+            return httpx.Response(301, headers={"location": PAGE})
+        if url == PAGE:
+            if block:
+                return httpx.Response(403, headers={"cf-mitigated": "challenge"}, text="<title>Just a moment</title>")
+            return httpx.Response(200, headers={"content-type": "text/html; charset=utf-8"}, text=html)
+        if url.startswith(CDN):
+            n = int(url.rsplit("/", 1)[-1][:2])
+            if request.headers.get("referer") != PAGE or n == missing:
+                return httpx.Response(403)
+            return httpx.Response(200, headers={"content-type": "image/png"}, content=png_bytes())
+        return httpx.Response(404)
+
+    return httpx.MockTransport(handler)
+
+
+@pytest.fixture
+def link_env(tmp_path: Path) -> Iterator[tuple[TestClient, list[httpx.Request], dict]]:
+    requests: list[httpx.Request] = []
+    behaviour: dict = {"block": False, "missing": None}
+    settings = Settings(
+        _env_file=None,
+        api_key="rahasia",
+        storage_dir=tmp_path,
+        database_url=f"sqlite:///{tmp_path}/t.db",
+        fetch_max_jobs_per_hour=3,
+    )
+    app = create_app(
+        settings,
+        processor=FakeProcessor(),
+        db=get_engine(settings.database_url),
+        start_worker=False,
+        fetch_transport=lambda: site(requests, **behaviour),
+    )
+    with TestClient(app) as client:
+        client.app_state = app.state  # type: ignore[attr-defined]
+        yield client, requests, behaviour
+
+
+def wait_fetch(client: TestClient) -> None:
+    client.portal.call(client.app_state.fetcher.wait_idle)  # type: ignore[attr-defined]
+
+
+def test_link_job_fetches_and_translates(link_env: tuple[TestClient, list[httpx.Request], dict]) -> None:
+    client, requests, _ = link_env
+    link = "https://reader.example.com/series/x/chapter-3?utm_source=a"
+    r = client.post("/jobs/from-url", headers=KEY, json={"url": link})
+    assert r.status_code == 202, r.text
+    job = r.json()
+    assert job["stage"] == "fetching" and job["source"] == "link"
+    assert job["source_url"] == "https://reader.example.com/series/x/chapter-3"
+    wait_fetch(client)
+    job = client.get(f"/jobs/{job['id']}", headers=KEY).json()
+    assert job["stage"] == "translating" and job["total_pages"] == 3
+    assert job["name"] == "Seri X Chapter 3"
+    drain(client)
+    job = client.get(f"/jobs/{job['id']}", headers=KEY).json()
+    assert job["status"] == "done" and job["stage"] == "done"
+    image_requests = [q for q in requests if str(q.url).startswith(CDN)]
+    assert len(image_requests) == 3
+    assert all(q.headers["referer"] == PAGE for q in image_requests)
+    assert all("Mozilla" in q.headers["user-agent"] for q in requests)
+    # Same link again: reused
+    again = client.post("/jobs/from-url", headers=KEY, json={"url": PAGE}).json()
+    assert again["id"] == job["id"] and again["reused"] is True
+
+
+def test_link_job_reports_blocked_site(link_env: tuple[TestClient, list[httpx.Request], dict]) -> None:
+    client, _, behaviour = link_env
+    behaviour["block"] = True
+    job = client.post("/jobs/from-url", headers=KEY, json={"url": PAGE}).json()
+    wait_fetch(client)
+    job = client.get(f"/jobs/{job['id']}", headers=KEY).json()
+    assert job["status"] == "failed" and job["stage"] == "failed"
+    assert "HTTP 403" in job["fetch_error"] and "ekstensi" in job["fetch_error"]
+
+
+def test_link_job_skips_missing_images(link_env: tuple[TestClient, list[httpx.Request], dict]) -> None:
+    client, _, behaviour = link_env
+    behaviour["missing"] = 2
+    job = client.post("/jobs/from-url", headers=KEY, json={"url": PAGE, "name": "Ch 3"}).json()
+    wait_fetch(client)
+    job = client.get(f"/jobs/{job['id']}", headers=KEY).json()
+    assert job["total_pages"] == 2 and job["name"] == "Ch 3"
+    assert job["fetch_error"] == "1 gambar gagal diunduh dan dilewati"
+
+
+def test_link_rejects_internal_and_limits_rate(link_env: tuple[TestClient, list[httpx.Request], dict]) -> None:
+    client, requests, _ = link_env
+    for bad in ("http://127.0.0.1/x", "http://169.254.169.254/", "file:///etc/passwd"):
+        assert client.post("/jobs/from-url", headers=KEY, json={"url": bad}).status_code == 422
+    assert requests == []
+    assert client.post("/jobs/from-url", json={"url": PAGE}).status_code == 401
+    for i in range(3):
+        assert client.post("/jobs/from-url", headers=KEY, json={"url": f"https://a{i}.example.com/c"}).status_code == 202
+    assert client.post("/jobs/from-url", headers=KEY, json={"url": "https://z.example.com/c"}).status_code == 429
+    wait_fetch(client)
+
+
+def test_interrupted_fetch_fails_on_restart(tmp_path: Path) -> None:
+    settings = Settings(_env_file=None, api_key="rahasia", storage_dir=tmp_path, database_url=f"sqlite:///{tmp_path}/t.db")
+    db = get_engine(settings.database_url)
+    from sqlmodel import Session
+
+    from app.services.jobs import JobOptions, create_job
+    from app.services.storage import Storage
+
+    with Session(db) as s:
+        job = create_job(s, Storage(tmp_path), pages=[], options=JobOptions(), name="x", source="link", stage="fetching")
+        job_id = job.id
+    app = create_app(settings, processor=FakeProcessor(), db=db, start_worker=False)
+    with TestClient(app) as client:
+        job = client.get(f"/jobs/{job_id}", headers=KEY).json()
+    assert job["status"] == "failed" and "dimulai ulang" in job["fetch_error"]

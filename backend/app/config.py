@@ -72,6 +72,19 @@ class Settings(BaseSettings):
     max_pages_per_job: int = Field(default=500, ge=1)
     cors_origins: str = Field(default="*", description="Comma-separated web origins")
 
+    # Fetch chapter from link
+    fetch_timeout_seconds: float = Field(default=20.0, gt=0, description="Per request")
+    fetch_max_html_mb: float = Field(default=5.0, gt=0, description="Max chapter page size")
+    fetch_concurrency: int = Field(default=4, ge=1, le=16, description="Parallel image downloads")
+    fetch_user_agent: str = Field(
+        default=(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+            "Chrome/140.0.0.0 Safari/537.36"
+        ),
+        description="User-Agent for link fetches",
+    )
+    fetch_max_jobs_per_hour: int = Field(default=30, ge=0, description="Link jobs per hour; 0 disables links")
+
     @field_validator("llm_provider")
     @classmethod
     def _known_provider(cls, value: str) -> str:

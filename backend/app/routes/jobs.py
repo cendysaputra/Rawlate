@@ -4,6 +4,7 @@ import io
 import json
 import re
 import zipfile
+from datetime import timedelta
 from pathlib import PurePosixPath
 from typing import Annotated, Any
 from urllib.parse import quote
@@ -12,18 +13,21 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, Upl
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, ValidationError
-from sqlmodel import Session, col, select
+from sqlmodel import Session, col, func, select
 
 from app.config import Settings
-from app.models import Page
+from app.models import Job, Page
 from app.pipeline.processor import available_fonts
-from app.routes.deps import get_app_settings, get_db, get_storage, get_worker, load_job, load_page
+from app.routes.deps import get_app_settings, get_db, get_fetcher, get_storage, get_worker, load_job, load_page
+from app.services.fetcher.guard import BlockedUrlError, check_url
+from app.services.fetcher.runner import LinkFetcher
 from app.services.jobs import (
     JobOptions,
     create_job,
     delete_job_data,
     job_options,
     job_to_dict,
+    now,
     page_regions,
     refresh_job_status,
 )
@@ -38,6 +42,7 @@ DB = Annotated[Session, Depends(get_db)]
 ST = Annotated[Storage, Depends(get_storage)]
 WK = Annotated[Worker, Depends(get_worker)]
 CFG = Annotated[Settings, Depends(get_app_settings)]
+FT = Annotated[LinkFetcher, Depends(get_fetcher)]
 
 
 MAX_NAME_LEN = 200
@@ -86,7 +91,7 @@ async def create(
         raise HTTPException(422, str(e)) from e
     if options.font and options.font not in available_fonts():
         raise HTTPException(422, f"Unknown font: {options.font}")
-    if source not in ("upload", "browser", "share"):
+    if source not in ("upload", "browser", "share"):  # link: /jobs/from-url
         raise HTTPException(422, "source must be upload, browser, or share")
     source_url = (source_url or "").strip() or None
     if source_url and (len(source_url) > MAX_URL_LEN or not re.match(r"https?://", source_url, re.IGNORECASE)):
@@ -124,6 +129,78 @@ async def create(
         source_url=source_url,
     )
     worker.wake()
+    return job_to_dict(session, job, with_pages=True)
+
+
+class FromUrl(BaseModel):
+    """Link job request."""
+
+    url: str = Field(max_length=MAX_URL_LEN)
+    source_lang: str = "auto"
+    honorifics: str = "keep"
+    translate_sfx: bool = False
+    instructions: str | None = None
+    font: str | None = None
+    model: str | None = None
+    title: str | None = Field(default=None, max_length=MAX_NAME_LEN)
+    name: str | None = Field(default=None, max_length=MAX_NAME_LEN)
+    stitch: bool = False
+
+
+@router.post("/from-url", status_code=202)
+async def create_from_url(body: FromUrl, session: DB, storage: ST, settings: CFG, fetcher: FT) -> dict[str, Any]:
+    """Server fetches the chapter (fallback when no app/extension)."""
+    if settings.fetch_max_jobs_per_hour <= 0:
+        raise HTTPException(403, "Fetching from links is disabled on this server")
+    try:
+        url = check_url(body.url.strip())
+    except BlockedUrlError as e:
+        raise HTTPException(422, str(e)) from e
+    try:
+        options = JobOptions(
+            source_lang=body.source_lang,  # type: ignore[arg-type]
+            honorifics=body.honorifics,  # type: ignore[arg-type]
+            translate_sfx=body.translate_sfx,
+            instructions=body.instructions or None,
+            font=body.font or None,
+            model=body.model or None,
+        )
+        settings.resolve_model(options.model)
+    except ValidationError as e:
+        raise HTTPException(422, f"Invalid option: {e.errors()[0]['loc'][0]}") from e
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    if options.font and options.font not in available_fonts():
+        raise HTTPException(422, f"Unknown font: {options.font}")
+
+    source_url = normalize_source_url(url)
+    existing = session.exec(
+        select(Job)
+        .where(Job.source_url == source_url, Job.status != "failed")
+        .order_by(col(Job.created_at).desc())
+    ).first()
+    if existing is not None:
+        return job_to_dict(session, existing, with_pages=True) | {"reused": True}
+
+    since = now() - timedelta(hours=1)
+    recent = session.exec(
+        select(func.count()).select_from(Job).where(Job.source == "link", col(Job.created_at) >= since)
+    ).one()
+    if recent >= settings.fetch_max_jobs_per_hour:
+        raise HTTPException(429, "Too many link jobs this hour, try again later", headers={"Retry-After": "600"})
+
+    job = create_job(
+        session,
+        storage,
+        pages=[],
+        options=options,
+        name=(body.name or "").strip() or source_url,
+        title=body.title,
+        source="link",
+        source_url=source_url,
+        stage="fetching",
+    )
+    fetcher.start(job.id, url, stitch=body.stitch, name_from_page=not (body.name or "").strip())
     return job_to_dict(session, job, with_pages=True)
 
 

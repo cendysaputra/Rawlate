@@ -40,7 +40,7 @@ class Job(SQLModel, table=True):
     id: str = Field(primary_key=True, description="uuid hex")
     name: str = Field(description="Chapter name")
     title_id: int | None = Field(default=None, foreign_key="title.id", index=True)
-    source: str = Field(default="upload", description="upload | browser | share")
+    source: str = Field(default="upload", description="upload | browser | share | link")
     source_url: str | None = Field(default=None, description="Source page URL")
     options_json: str = Field(description="TranslationOptions + font, JSON")
     status: str = Field(default="queued", index=True, description="queued | processing | done | failed")
@@ -48,6 +48,8 @@ class Job(SQLModel, table=True):
     done_pages: int = 0
     failed_pages: int = 0
     error: str | None = None
+    stage: str | None = Field(default=None, description="fetching | downloading while a link is fetched")
+    fetch_error: str | None = Field(default=None, description="Why a link fetch failed")
     created_at: datetime = Field(default_factory=_now, index=True)
     updated_at: datetime = Field(default_factory=_now)
 

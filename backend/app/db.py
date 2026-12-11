@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from sqlalchemy import text
@@ -46,8 +46,21 @@ def _normalize_source_urls(conn: Connection) -> None:
             conn.execute(text("UPDATE job SET source_url = :u WHERE id = :id"), {"u": fixed, "id": job_id})
 
 
-# Ordered schema steps
-MIGRATIONS = [_normalize_source_urls]
+def _add_columns(table: str, columns: dict[str, str]) -> Callable[[Connection], None]:
+    def step(conn: Connection) -> None:
+        have = {row[1] for row in conn.execute(text(f"PRAGMA table_info({table})"))}
+        for name, kind in columns.items():
+            if name not in have:
+                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {kind}"))
+
+    return step
+
+
+# Ordered, idempotent schema steps
+MIGRATIONS = [
+    _normalize_source_urls,
+    _add_columns("job", {"stage": "VARCHAR", "fetch_error": "VARCHAR"}),
+]
 
 
 def migrate(engine: Engine) -> None:

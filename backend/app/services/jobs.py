@@ -43,6 +43,7 @@ def create_job(
     title: str | None = None,
     source: str = "upload",
     source_url: str | None = None,
+    stage: str | None = None,
 ) -> Job:
     title_row = get_or_create_title(session, title.strip()) if title and title.strip() else None
     job = Job(
@@ -53,8 +54,17 @@ def create_job(
         source_url=source_url,
         options_json=options.model_dump_json(),
         total_pages=len(pages),
+        stage=stage,
     )
     session.add(job)
+    add_pages(session, storage, job, pages)
+    session.commit()
+    session.refresh(job)
+    return job
+
+
+def add_pages(session: Session, storage: Storage, job: Job, pages: list[PageFile]) -> None:
+    """Store pages for a job (no commit)."""
     for i, page in enumerate(pages, start=1):
         session.add(
             Page(
@@ -65,9 +75,7 @@ def create_job(
                 image_hash=sha256(page.data),
             )
         )
-    session.commit()
-    session.refresh(job)
-    return job
+    job.total_pages = len(pages)
 
 
 def job_options(job: Job) -> JobOptions:
@@ -110,6 +118,8 @@ def cache_key(image_hash: str, options: TranslationOptions, *, font: str | None,
 
 def refresh_job_status(session: Session, job: Job) -> None:
     """Recompute job progress."""
+    if job.stage in ("fetching", "downloading"):
+        return  # no pages yet
     pages = list(session.exec(select(Page).where(Page.job_id == job.id)))
     job.total_pages = len(pages)
     job.done_pages = sum(p.status == "done" for p in pages)
@@ -169,6 +179,15 @@ def page_to_dict(page: Page) -> dict[str, Any]:
     }
 
 
+def job_stage(job: Job) -> str:
+    """fetching | downloading | translating | done | failed"""
+    if job.stage in ("fetching", "downloading"):
+        return job.stage
+    if job.status in ("done", "failed"):
+        return job.status
+    return "translating"
+
+
 def job_to_dict(session: Session, job: Job, *, with_pages: bool = False) -> dict[str, Any]:
     data: dict[str, Any] = {
         "id": job.id,
@@ -183,6 +202,8 @@ def job_to_dict(session: Session, job: Job, *, with_pages: bool = False) -> dict
         "failed_pages": job.failed_pages,
         "progress": round((job.done_pages + job.failed_pages) / job.total_pages, 3) if job.total_pages else 0,
         "error": job.error,
+        "stage": job_stage(job),
+        "fetch_error": job.fetch_error,
         "created_at": job.created_at.isoformat(),
         "updated_at": job.updated_at.isoformat(),
     }

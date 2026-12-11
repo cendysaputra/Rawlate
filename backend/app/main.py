@@ -6,11 +6,12 @@ Run:  uvicorn app.main:app --host 0.0.0.0 --port 8000
 from __future__ import annotations
 
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from functools import lru_cache
 from typing import Any
 
+import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.engine import Engine
@@ -19,6 +20,7 @@ from app.config import Settings, get_settings
 from app.db import get_engine
 from app.pipeline.processor import EngineProcessor, PageProcessor
 from app.security import ApiGuard, key_status
+from app.services.fetcher.runner import LinkFetcher
 from app.services.storage import Storage
 from app.services.worker import Worker
 
@@ -55,11 +57,13 @@ def create_app(
     processor: PageProcessor | None = None,
     db: Engine | None = None,
     start_worker: bool = True,
+    fetch_transport: Callable[[], httpx.AsyncBaseTransport] | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     db = db or get_engine(settings.database_url)
     storage = Storage(settings.storage_dir)
     worker = Worker(db, storage, processor or EngineProcessor(settings), settings)
+    fetcher = LinkFetcher(db, storage, settings, worker.wake, fetch_transport)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -67,6 +71,7 @@ def create_app(
             logger.warning("API_KEY is empty or still the example value: every endpoint except /health is rejected.")
         elif len(settings.api_key) < 16:
             logger.warning("API_KEY is short; use a long random value (e.g. `openssl rand -hex 32`).")
+        fetcher.recover()
         if start_worker:
             worker.start()
         yield
@@ -86,6 +91,7 @@ def create_app(
     app.state.db = db
     app.state.storage = storage
     app.state.worker = worker
+    app.state.fetcher = fetcher
 
     # Inside CORS
     app.add_middleware(ApiGuard, settings=settings)
