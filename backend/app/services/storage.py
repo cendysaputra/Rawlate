@@ -19,11 +19,35 @@ ARCHIVE_EXTS = {".cbz", ".zip"}
 IMAGE_FORMATS = ("JPEG", "PNG", "WEBP", "BMP", "GIF")
 # Decompression bomb guard
 Image.MAX_IMAGE_PIXELS = 200_000_000
+# Encoder size limits
+WEBP_MAX_SIDE = 16383
+JPEG_MAX_SIDE = 65500
 
 
 def open_image(data: bytes) -> Image.Image:
     """Open allowed formats."""
     return Image.open(io.BytesIO(data), formats=IMAGE_FORMATS)
+
+
+def encode_result(png: bytes, fmt: str, quality: int) -> tuple[bytes, str]:
+    """Compress result image."""
+    if fmt == "png":
+        return png, ".png"
+    with open_image(png) as img:
+        side = max(img.size)
+        if fmt == "webp" and side > WEBP_MAX_SIDE:
+            fmt = "jpeg"
+        if fmt == "jpeg" and side > JPEG_MAX_SIDE:
+            return png, ".png"
+        buf = io.BytesIO()
+        if fmt == "webp":
+            img.convert("RGB").save(buf, format="WEBP", quality=quality, method=4)
+        else:
+            img.convert("RGB").save(buf, format="JPEG", quality=quality, optimize=True)
+    data = buf.getvalue()
+    if len(data) >= len(png):  # keep smaller
+        return png, ".png"
+    return data, ".webp" if fmt == "webp" else ".jpg"
 
 
 class UploadError(ValueError):
@@ -140,7 +164,7 @@ def collect_pages(
 
 
 class Storage:
-    """Layout: jobs/<job_id>/original/0001.jpg, jobs/<job_id>/result/0001.png, cache/<key>.png"""
+    """Jobs and cache."""
 
     def __init__(self, root: Path) -> None:
         self.root = root
@@ -161,14 +185,14 @@ class Storage:
         self._write(rel, page.data)
         return rel
 
-    def save_result(self, job_id: str, index: int, png: bytes, *, suffix: str = "") -> str:
-        rel = f"jobs/{job_id}/result/{index:04d}{suffix}.png"
-        self._write(rel, png)
+    def save_result(self, job_id: str, index: int, data: bytes, ext: str = ".png", *, suffix: str = "") -> str:
+        rel = f"jobs/{job_id}/result/{index:04d}{suffix}{ext}"
+        self._write(rel, data)
         return rel
 
-    def save_cache(self, key: str, png: bytes) -> str:
-        rel = f"cache/{key}.png"
-        self._write(rel, png)
+    def save_cache(self, key: str, data: bytes, ext: str = ".png") -> str:
+        rel = f"cache/{key}{ext}"
+        self._write(rel, data)
         return rel
 
     def read(self, rel: str) -> bytes:

@@ -85,6 +85,17 @@ Semua endpoint kecuali `/health` wajib header `X-API-Key`.
 - **Cache**: kunci = hash gambar + opsi + glosarium + font + provider + model. Halaman yang sama dengan opsi sama tidak dikirim ke LLM lagi.
 - **Webtoon** (`app/services/webtoon.py`): potongan berlebar sama disambung lalu dipotong ulang di celah panel.
 
+### Ukuran dan penyimpanan
+
+- Hasil terjemahan disimpan sebagai WebP (`RESULT_FORMAT=webp`, `RESULT_QUALITY=85`), kira-kira seperempat ukuran PNG. Pilihan lain: `jpeg` atau `png`. Strip yang lebih tinggi dari 16.383 px otomatis memakai JPEG.
+- Potongan webtoon yang disambung ulang disimpan sebagai JPEG kalau sumbernya JPEG/WebP.
+- Menghapus chapter juga menghapus berkas cache yang tidak dipakai chapter lain.
+- `JOB_RETENTION_DAYS=30` menghapus otomatis chapter yang sudah selesai dan tidak berubah selama 30 hari. Bawaan `0` (tidak pernah dihapus).
+- Gambar dilayani dengan `Cache-Control: immutable` (URL berversi), jadi app tidak mengunduh ulang halaman yang sama.
+- App: berkas sementara dibersihkan saat app dibuka; Pengaturan → Penyimpanan → **Hapus cache gambar**.
+- Build Android rilis memakai minify + shrink resources. Untuk APK pribadi yang lebih kecil, bangun satu arsitektur saja: `npx expo run:android --variant release -- -PreactNativeArchitectures=arm64-v8a`.
+- Versi web (`npx expo export -p web`): sekitar 1 MB terkirim (gzip), dipecah per layar.
+
 ## 4. Keamanan
 
 - `app/security.py` (`ApiGuard`) memeriksa kunci sebelum body dibaca, jadi unggahan tanpa kunci tidak pernah ditulis ke disk.

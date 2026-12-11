@@ -132,3 +132,37 @@ def test_storage_delete_stays_inside_root(tmp_path: Path) -> None:
         storage.delete("../secret.txt")
     assert outside.exists()
     storage.delete("jobs/none/missing.png")  # no error
+
+
+def noisy_png(size: tuple[int, int] = (300, 400)) -> bytes:
+    buf = io.BytesIO()
+    Image.effect_noise(size, 40).convert("RGB").save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def test_encode_result_formats() -> None:
+    from app.services.storage import encode_result
+
+    png = noisy_png()
+    assert encode_result(png, "png", 85) == (png, ".png")
+    webp, ext = encode_result(png, "webp", 85)
+    assert ext == ".webp" and len(webp) < len(png)
+    assert Image.open(io.BytesIO(webp)).size == (300, 400)
+    jpg, ext = encode_result(png, "jpeg", 85)
+    assert ext == ".jpg" and len(jpg) < len(png)
+
+
+def test_encode_result_never_grows() -> None:
+    from app.services.storage import encode_result
+
+    for raw in (png_bytes("white", (8, 8)), png_bytes("white", (600, 800)), noisy_png()):
+        assert len(encode_result(raw, "webp", 100)[0]) <= len(raw)
+
+
+def test_encode_result_tall_strip_falls_back_to_jpeg() -> None:
+    from app.services.storage import encode_result
+
+    buf = io.BytesIO()
+    Image.effect_noise((64, 17000), 60).convert("RGB").save(buf, format="PNG")
+    data, ext = encode_result(buf.getvalue(), "webp", 85)
+    assert ext == ".jpg" and Image.open(io.BytesIO(data)).size == (64, 17000)

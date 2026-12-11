@@ -15,6 +15,8 @@ SEARCH_FROM = 0.6
 # Blank row threshold
 BLANK_STD = 3.0
 WIDTH_TOLERANCE = 2
+# Already lossy sources
+LOSSY_EXTS = {".jpg", ".jpeg", ".webp"}
 
 
 def _load(page: PageFile) -> np.ndarray:
@@ -75,12 +77,18 @@ def stitch_webtoon(pages: list[PageFile], *, target_height: int = TARGET_HEIGHT)
         arrays = [_load(pages[i]) for i in group]
         strip = np.concatenate([a[:, :width] if a.shape[1] >= width else _pad(a, width) for a in arrays], axis=0)
         gray = strip.mean(axis=2)
+        lossy = all(pages[i].ext in LOSSY_EXTS for i in group)
         start = 0
         for cut in find_cuts(gray, target_height):
             strip_no += 1
             buf = io.BytesIO()
-            Image.fromarray(strip[start:cut]).save(buf, format="PNG", optimize=False, compress_level=3)
-            out.append(PageFile(name=f"strip-{strip_no:03d}.png", data=buf.getvalue(), ext=".png"))
+            piece = Image.fromarray(strip[start:cut])
+            if lossy:
+                piece.save(buf, format="JPEG", quality=92)
+            else:
+                piece.save(buf, format="PNG", optimize=False, compress_level=3)
+            ext = ".jpg" if lossy else ".png"
+            out.append(PageFile(name=f"strip-{strip_no:03d}{ext}", data=buf.getvalue(), ext=ext))
             start = cut
     return out
 

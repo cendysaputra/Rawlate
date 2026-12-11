@@ -8,6 +8,7 @@ import logging
 import threading
 import time
 from dataclasses import asdict
+from datetime import timedelta
 
 from sqlalchemy.engine import Engine
 from sqlmodel import Session, col, select
@@ -15,8 +16,17 @@ from sqlmodel import Session, col, select
 from app.config import Settings
 from app.models import Job, Page, PageCache
 from app.pipeline.processor import PageProcessor, Region
-from app.services.jobs import cache_key, job_options, now, refresh_job_status, translation_options
-from app.services.storage import Storage, open_image
+from app.services.jobs import (
+    cache_key,
+    delete_job_data,
+    job_options,
+    now,
+    refresh_job_status,
+    translation_options,
+)
+from app.services.storage import Storage, encode_result, open_image
+
+PURGE_INTERVAL = 3600.0
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +49,7 @@ class Worker:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self.current: tuple[str, int] | None = None  # current page
+        self._last_purge = float("-inf")
 
     # --- lifecycle ---
 
@@ -81,10 +92,32 @@ class Worker:
                     logger.exception("Worker step failed")
                     worked = False
                 if not worked:
+                    if time.monotonic() - self._last_purge > PURGE_INTERVAL:
+                        self._last_purge = time.monotonic()
+                        try:
+                            self.purge_expired()
+                        except Exception:  # noqa: BLE001
+                            logger.exception("Job cleanup failed")
                     self._wake.wait(timeout=5.0)
                     self._wake.clear()
         finally:
             loop.close()
+
+    def purge_expired(self) -> int:
+        """Delete old jobs."""
+        days = self.settings.job_retention_days
+        if days <= 0:
+            return 0
+        cutoff = now() - timedelta(days=days)
+        with Session(self.db) as s:
+            jobs = list(
+                s.exec(select(Job).where(col(Job.updated_at) < cutoff, col(Job.status).in_(("done", "failed"))))
+            )
+            for job in jobs:
+                delete_job_data(s, self.storage, job)
+        if jobs:
+            logger.info("Deleted %d jobs older than %d days", len(jobs), days)
+        return len(jobs)
 
     # --- one step ---
 
@@ -171,13 +204,14 @@ class Worker:
                     image, options, font=opts.font, model=opts.model, fixed_translations=fixed
                 )
                 regions = out.regions
+                data, ext = encode_result(out.png, self.settings.result_format, self.settings.result_quality)
                 if rerender:
                     with Session(self.db) as s:
                         p = s.exec(select(Page).where(Page.job_id == job_id, Page.index == index)).first()
                         n = (p.edit_count if p else 0) + 1
-                    result_rel = self.storage.save_result(job_id, index, out.png, suffix=f"-e{n}")
+                    result_rel = self.storage.save_result(job_id, index, data, ext, suffix=f"-e{n}")
                 else:
-                    result_rel = self.storage.save_cache(key, out.png)
+                    result_rel = self.storage.save_cache(key, data, ext)
                     self._store_cache(key, result_rel, regions)
         except Exception as e:  # noqa: BLE001
             logger.exception("Failed to process %s page %d", job_id, index)

@@ -10,7 +10,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 from sqlmodel import Session, col, select
 
-from app.models import GlossaryEntry, Job, Page, Title
+from app.models import GlossaryEntry, Job, Page, PageCache, Title
 from app.pipeline.schemas import HonorificMode, SourceLang, TranslationOptions
 from app.services.glossary import get_or_create_title, terms_for_title
 from app.services.storage import PageFile, Storage, sha256
@@ -130,6 +130,28 @@ def refresh_job_status(session: Session, job: Job) -> None:
 
 def page_regions(page: Page) -> list[dict[str, Any]]:
     return json.loads(page.regions_json) if page.regions_json else []
+
+
+def delete_job_data(session: Session, storage: Storage, job: Job) -> None:
+    """Delete job and files."""
+    job_id = job.id
+    pages = list(session.exec(select(Page).where(Page.job_id == job_id)))
+    cached = {p.result_path for p in pages if p.result_path and p.result_path.startswith("cache/")}
+    for page in pages:
+        session.delete(page)
+    session.delete(job)
+    session.flush()
+    # Unused cache files
+    orphans = [
+        rel for rel in cached if session.exec(select(Page.id).where(Page.result_path == rel).limit(1)).first() is None
+    ]
+    for rel in orphans:
+        for row in session.exec(select(PageCache).where(PageCache.result_path == rel)):
+            session.delete(row)
+    session.commit()
+    for rel in orphans:
+        storage.delete(rel)
+    storage.delete_job(job_id)
 
 
 def page_to_dict(page: Page) -> dict[str, Any]:

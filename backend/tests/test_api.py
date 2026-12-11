@@ -117,7 +117,8 @@ def test_full_flow(env: tuple[TestClient, FakeProcessor]) -> None:
 
     cbz_out = client.get(f"/jobs/{jid}/download", headers=KEY)
     assert cbz_out.status_code == 200 and "Bab_5.cbz" in cbz_out.headers["content-disposition"]
-    assert zipfile.ZipFile(io.BytesIO(cbz_out.content)).namelist() == ["0001.png", "0002.png"]
+    names = zipfile.ZipFile(io.BytesIO(cbz_out.content)).namelist()
+    assert [n.split(".")[0] for n in names] == ["0001", "0002"]
 
     assert client.delete(f"/jobs/{jid}", headers=KEY).status_code == 204
     assert client.get(f"/jobs/{jid}", headers=KEY).status_code == 404
@@ -428,8 +429,8 @@ def test_rerender_replaces_old_edit_file(env: tuple[TestClient, FakeProcessor]) 
         r = client.put(f"/jobs/{job['id']}/pages/1/text", headers=KEY, json={"regions": [{"id": 0, "translation": text}]})
         assert r.status_code == 202
         drain(client)
-        assert storage.exists(f"jobs/{job['id']}/result/0001-e{n}.png")
-    assert not storage.exists(f"jobs/{job['id']}/result/0001-e1.png")
+        names = [f.stem for f in (storage.job_dir(job["id"]) / "result").iterdir()]
+        assert names == [f"0001-e{n}"]
     assert any(storage.abs("cache").iterdir())  # shared cache kept
 
 
@@ -449,3 +450,67 @@ def test_job_deleted_while_processing_leaves_no_files(env: tuple[TestClient, Fak
     drain(client)
     storage = client.app_state.storage  # type: ignore[attr-defined]
     assert not storage.job_dir(job["id"]).exists()
+
+
+def test_delete_job_removes_unused_cache_only(env: tuple[TestClient, FakeProcessor]) -> None:
+    client, _ = env
+    img = png_bytes("gray")
+    a = upload(client, [("1.png", img)])
+    b = upload(client, [("1.png", img)])
+    drain(client)
+    cache = client.app_state.storage.abs("cache")  # type: ignore[attr-defined]
+    assert len(list(cache.iterdir())) == 1
+    client.delete(f"/jobs/{a['id']}", headers=KEY)
+    assert len(list(cache.iterdir())) == 1  # still used
+    assert client.get(f"/jobs/{b['id']}/pages/1", headers=KEY).status_code == 200
+    client.delete(f"/jobs/{b['id']}", headers=KEY)
+    assert list(cache.iterdir()) == []
+
+
+def test_image_cache_headers(env: tuple[TestClient, FakeProcessor]) -> None:
+    client, _ = env
+    job = upload(client, [("1.png", png_bytes())])
+    drain(client)
+    version = client.get(f"/jobs/{job['id']}", headers=KEY).json()["pages"][0]["version"]
+    base = f"/jobs/{job['id']}/pages/1"
+    assert "immutable" in client.get(f"{base}?v={version}", headers=KEY).headers["cache-control"]
+    assert client.get(base, headers=KEY).headers["cache-control"] == "no-cache"
+    assert client.get(f"{base}?v=old.png", headers=KEY).headers["cache-control"] == "no-cache"
+    assert "immutable" in client.get(f"{base}/original", headers=KEY).headers["cache-control"]
+
+
+def test_old_jobs_are_purged(tmp_path: Path) -> None:
+    from datetime import timedelta
+
+    from sqlmodel import Session
+
+    from app.models import Job
+
+    with make_client(tmp_path, job_retention_days=7) as client:
+        old = upload(client, [("1.png", png_bytes())])
+        new = upload(client, [("2.png", png_bytes("black"))])
+        while asyncio.run(client.app.state.worker.run_once()):  # type: ignore[attr-defined]
+            pass
+        worker = client.app.state.worker  # type: ignore[attr-defined]
+        with Session(worker.db) as s:
+            row = s.get(Job, old["id"])
+            assert row is not None
+            row.updated_at = row.updated_at - timedelta(days=8)
+            s.add(row)
+            s.commit()
+        assert worker.purge_expired() == 1
+        assert client.get(f"/jobs/{old['id']}", headers=KEY).status_code == 404
+        assert client.get(f"/jobs/{new['id']}", headers=KEY).status_code == 200
+        assert not client.app.state.storage.job_dir(old["id"]).exists()  # type: ignore[attr-defined]
+
+
+def test_webtoon_restitch_keeps_jpeg(env: tuple[TestClient, FakeProcessor]) -> None:
+    client, _ = env
+
+    def jpg() -> bytes:
+        buf = io.BytesIO()
+        Image.new("RGB", (20, 30), "white").save(buf, format="JPEG")
+        return buf.getvalue()
+
+    job = upload(client, [(f"{i:02d}.jpg", jpg()) for i in range(5)], stitch="true")
+    assert job["pages"][0]["name"] == "strip-001.jpg"

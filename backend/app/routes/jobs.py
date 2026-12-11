@@ -18,7 +18,15 @@ from app.config import Settings
 from app.models import Page
 from app.pipeline.processor import available_fonts
 from app.routes.deps import get_app_settings, get_db, get_storage, get_worker, load_job, load_page
-from app.services.jobs import JobOptions, create_job, job_options, job_to_dict, page_regions, refresh_job_status
+from app.services.jobs import (
+    JobOptions,
+    create_job,
+    delete_job_data,
+    job_options,
+    job_to_dict,
+    page_regions,
+    refresh_job_status,
+)
 from app.services.storage import Storage, UploadError, collect_pages
 from app.services.webtoon import stitch_webtoon
 from app.services.worker import Worker
@@ -123,34 +131,33 @@ def get_job(job_id: str, session: DB) -> dict[str, Any]:
 
 @router.delete("/{job_id}", status_code=204)
 def delete_job(job_id: str, session: DB, storage: ST) -> Response:
-    job = load_job(session, job_id)
-    for page in session.exec(select(Page).where(Page.job_id == job_id)):
-        session.delete(page)
-    session.delete(job)
-    session.commit()
-    storage.delete_job(job_id)  # keep cache
+    delete_job_data(session, storage, load_job(session, job_id))
     return Response(status_code=204)
 
 
-def _image_response(storage: Storage, rel: str) -> FileResponse:
+LONG_CACHE = "private, max-age=31536000, immutable"
+
+
+def _image_response(storage: Storage, rel: str, *, fixed: bool = False) -> FileResponse:
     if not storage.exists(rel):
         raise HTTPException(404, "Page file is missing from storage")
-    return FileResponse(storage.abs(rel), headers={"Cache-Control": "no-cache"})
+    return FileResponse(storage.abs(rel), headers={"Cache-Control": LONG_CACHE if fixed else "no-cache"})
 
 
 @router.get("/{job_id}/pages/{index}")
-def page_result(job_id: str, index: int, session: DB, storage: ST) -> FileResponse:
+def page_result(job_id: str, index: int, session: DB, storage: ST, v: str | None = None) -> FileResponse:
     page = load_page(session, job_id, index)
     # Serve previous result
     if not page.result_path or not storage.exists(page.result_path):
         raise HTTPException(409, f"Page not ready (status: {page.status})")
-    return _image_response(storage, page.result_path)
+    # Versioned URL
+    return _image_response(storage, page.result_path, fixed=v == page.result_path.rsplit("/", 1)[-1])
 
 
 @router.get("/{job_id}/pages/{index}/original")
 def page_original(job_id: str, index: int, session: DB, storage: ST) -> FileResponse:
     page = load_page(session, job_id, index)
-    return _image_response(storage, page.original_path)
+    return _image_response(storage, page.original_path, fixed=True)
 
 
 @router.get("/{job_id}/pages/{index}/text")
