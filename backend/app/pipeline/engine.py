@@ -136,8 +136,8 @@ class LLMMangaTranslator(MangaTranslatorLocal):
 
     async def _run_mask_refinement(self, config: Config, ctx: Any) -> Any:
         if self.overlay_only:
-            # Unused without inpainting
-            return ctx.mask_raw if ctx.mask_raw is not None else np.zeros(ctx.img_rgb.shape[:2], dtype=np.uint8)
+            # Unused, but must match the image size (mask_raw can be smaller on tall pages)
+            return np.zeros(ctx.img_rgb.shape[:2], dtype=np.uint8)
         return await super()._run_mask_refinement(config, ctx)
 
     async def _run_inpainting(self, config: Config, ctx: Any) -> Any:
