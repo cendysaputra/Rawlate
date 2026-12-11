@@ -25,8 +25,8 @@ class JobOptions(BaseModel):
     honorifics: HonorificMode = "keep"
     translate_sfx: bool = False
     instructions: str | None = Field(default=None, max_length=2000)
-    font: str | None = None
-    model: str | None = Field(default=None, description="Per-job LLM_MODEL")
+    font: str | None = Field(default=None, max_length=200)
+    model: str | None = Field(default=None, max_length=100, description="Per-job LLM_MODEL")
 
 
 def now() -> datetime:

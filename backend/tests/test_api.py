@@ -276,3 +276,53 @@ def test_library_filter_by_source_url(env: tuple[TestClient, FakeProcessor]) -> 
     upload(client, [("1.png", png_bytes())], source="browser", source_url="https://contoh.test/ch2")
     items = client.get("/library", headers=KEY, params={"source_url": "https://contoh.test/ch2"}).json()["items"]
     assert [j["source_url"] for j in items] == ["https://contoh.test/ch2"]
+
+
+def test_auth_non_ascii_key_is_401(env: tuple[TestClient, FakeProcessor]) -> None:
+    client, _ = env
+    assert client.get("/library", headers={"X-API-Key": b"rahasi\xe9"}).status_code == 401
+
+
+def test_glossary_term_with_slash_can_be_deleted(env: tuple[TestClient, FakeProcessor]) -> None:
+    client, _ = env
+    tid = client.post("/titles", headers=KEY, json={"name": "Judul"}).json()["id"]
+    assert client.put(f"/titles/{tid}/glossary", headers=KEY, json={"source": "A/B", "target": "AB"}).status_code == 200
+    assert client.delete(f"/titles/{tid}/glossary/A%2FB", headers=KEY).status_code == 204
+    assert client.get(f"/titles/{tid}/glossary", headers=KEY).json()["items"] == []
+    assert client.put(f"/titles/{tid}/glossary", headers=KEY, json={"source": " ", "target": "x"}).status_code == 422
+
+
+def test_source_url_must_be_http(env: tuple[TestClient, FakeProcessor]) -> None:
+    client, _ = env
+    r = client.post(
+        "/jobs", headers=KEY, files=[("files", ("1.png", png_bytes()))], data={"source_url": "javascript:alert(1)"}
+    )
+    assert r.status_code == 422
+
+
+def test_worker_survives_corrupt_page(env: tuple[TestClient, FakeProcessor]) -> None:
+    from sqlmodel import Session, select
+
+    from app.models import Page
+
+    client, _ = env
+    job = upload(client, [("1.png", png_bytes()), ("2.png", png_bytes("black"))])
+    drain(client)
+    with Session(client.app_state.db) as s:  # type: ignore[attr-defined]
+        page = s.exec(select(Page).where(Page.job_id == job["id"], Page.index == 1)).one()
+        page.regions_json = "{not json"
+        page.rerender = True
+        s.add(page)
+        s.commit()
+    drain(client)  # used to raise and kill the worker thread, leaving the page in 'processing'
+    pages = client.get(f"/jobs/{job['id']}", headers=KEY).json()["pages"]
+    assert pages[0]["status"] == "done" and pages[0]["rerender_pending"] is False
+    assert "Re-render failed" in pages[0]["error"]
+
+
+def test_missing_page_file_is_404(env: tuple[TestClient, FakeProcessor]) -> None:
+    client, _ = env
+    job = upload(client, [("1.png", png_bytes())])
+    storage = client.app_state.storage  # type: ignore[attr-defined]
+    storage.delete(f"jobs/{job['id']}/original/0001.png")
+    assert client.get(f"/jobs/{job['id']}/pages/1/original", headers=KEY).status_code == 404

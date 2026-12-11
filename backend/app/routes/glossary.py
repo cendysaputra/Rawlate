@@ -17,7 +17,7 @@ DB = Annotated[Session, Depends(get_db)]
 
 class TitleIn(BaseModel):
     name: str = Field(min_length=1, max_length=200)
-    source_lang: str | None = None
+    source_lang: str | None = Field(default=None, max_length=10)
 
 
 class EntryIn(BaseModel):
@@ -46,7 +46,10 @@ def list_titles(session: DB) -> dict[str, Any]:
 
 @router.post("", status_code=201)
 def create_title(body: TitleIn, session: DB) -> dict[str, Any]:
-    t = get_or_create_title(session, body.name.strip(), body.source_lang)
+    name = body.name.strip()
+    if not name:
+        raise HTTPException(422, "Title name must not be blank")
+    t = get_or_create_title(session, name, body.source_lang)
     return {"id": t.id, "name": t.name, "source_lang": t.source_lang}
 
 
@@ -60,11 +63,15 @@ def get_glossary(title_id: int, session: DB) -> dict[str, Any]:
 def put_entry(title_id: int, body: EntryIn, session: DB) -> dict[str, Any]:
     """Upsert glossary term."""
     title = _load_title(session, title_id)
-    entry = upsert_entry(session, title, body.source.strip(), body.target.strip(), body.note)
+    source, target = body.source.strip(), body.target.strip()
+    if not source or not target:
+        raise HTTPException(422, "source and target must not be blank")
+    entry = upsert_entry(session, title, source, target, (body.note or "").strip() or None)
     return glossary_entry_to_dict(entry)
 
 
-@router.delete("/{title_id}/glossary/{source}", status_code=204)
+# :path so terms containing "/" can be deleted
+@router.delete("/{title_id}/glossary/{source:path}", status_code=204)
 def remove_entry(title_id: int, source: str, session: DB) -> Response:
     title = _load_title(session, title_id)
     if not delete_entry(session, title, source):

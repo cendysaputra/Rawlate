@@ -44,7 +44,8 @@ def require_api_key(request: Request, x_api_key: str | None = Header(default=Non
     settings: Settings = request.app.state.settings
     if not settings.api_key:
         raise HTTPException(503, "API_KEY is not set in backend/.env")
-    if not x_api_key or not secrets.compare_digest(x_api_key, settings.api_key):
+    # Bytes: compare_digest raises TypeError on non-ASCII str
+    if not x_api_key or not secrets.compare_digest(x_api_key.encode("utf-8"), settings.api_key.encode("utf-8")):
         raise HTTPException(401, "Missing or invalid X-API-Key")
 
 

@@ -30,6 +30,10 @@ WK = Annotated[Worker, Depends(get_worker)]
 CFG = Annotated[Settings, Depends(get_app_settings)]
 
 
+MAX_NAME_LEN = 200
+MAX_URL_LEN = 2000
+
+
 def _default_name(files: list[UploadFile]) -> str:
     first = files[0].filename or "Chapter"
     stem = PurePosixPath(first).stem
@@ -70,6 +74,12 @@ async def create(
         raise HTTPException(422, f"Unknown font: {options.font}")
     if source not in ("upload", "browser", "share"):
         raise HTTPException(422, "source must be upload, browser, or share")
+    source_url = (source_url or "").strip() or None
+    if source_url and (len(source_url) > MAX_URL_LEN or not re.match(r"https?://", source_url, re.IGNORECASE)):
+        raise HTTPException(422, "source_url must be an http(s) URL")
+    for label, value in (("name", name), ("title", title)):
+        if value and len(value) > MAX_NAME_LEN:
+            raise HTTPException(422, f"{label} is too long (max {MAX_NAME_LEN} characters)")
 
     limit = settings.max_upload_mb * 1024 * 1024
     raw: list[tuple[str, bytes]] = []
@@ -92,7 +102,7 @@ async def create(
         storage,
         pages=pages,
         options=options,
-        name=name or _default_name(files),
+        name=name or _default_name(files)[:MAX_NAME_LEN],
         title=title,
         source=source,
         source_url=source_url,
@@ -118,6 +128,8 @@ def delete_job(job_id: str, session: DB, storage: ST) -> Response:
 
 
 def _image_response(storage: Storage, rel: str) -> FileResponse:
+    if not storage.exists(rel):
+        raise HTTPException(404, "Page file is missing from storage")
     return FileResponse(storage.abs(rel), headers={"Cache-Control": "no-cache"})
 
 
@@ -235,7 +247,8 @@ def download(job_id: str, session: DB, storage: ST) -> Response:
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_STORED) as zf:
         for p in pages:
             rel = p.result_path if p.status == "done" and storage.exists(p.result_path) else p.original_path
-            assert rel
+            if not storage.exists(rel):
+                raise HTTPException(404, f"Page {p.index} file is missing from storage")
             zf.writestr(f"{p.index:04d}{PurePosixPath(rel).suffix}", storage.read(rel))
     safe = re.sub(r"[^\w.-]+", "_", job.name).strip("_") or job.id
     return Response(
