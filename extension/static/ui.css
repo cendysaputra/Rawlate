@@ -1,0 +1,46 @@
+:root {
+  --bg: #0d0c11;
+  --card: #1a1822;
+  --text: #f4f2ff;
+  --muted: #a7a2bf;
+  --brand: #c6f432;
+  --ink: #0d0c11;
+  --error: #ff8a8a;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+body.popup { width: 320px; padding: 12px; display: grid; gap: 10px; }
+body.options { max-width: 640px; margin: 0 auto; padding: 24px 16px 48px; }
+header { display: flex; align-items: center; gap: 8px; }
+header .muted { margin-left: auto; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 150px; }
+h1 { font-size: 20px; margin: 0; }
+h2 { font-size: 16px; margin: 24px 0 8px; }
+section, form, fieldset { display: grid; gap: 10px; }
+fieldset { border: 1px solid #2a2735; border-radius: 12px; padding: 12px; margin: 0 0 12px; }
+legend { padding: 0 6px; color: var(--muted); }
+label { display: grid; gap: 4px; }
+label.check { display: flex; align-items: center; gap: 8px; }
+input[type="text"], input[type="url"], input[type="password"], select {
+  font: inherit; color: var(--text); background: var(--card); border: 1px solid #2a2735; border-radius: 8px; padding: 8px 10px;
+}
+input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+button {
+  font: inherit; font-weight: 700; cursor: pointer; border: 0; border-radius: 999px; padding: 8px 14px;
+  background: var(--brand); color: var(--ink);
+}
+button.secondary { background: var(--card); color: var(--text); border: 1px solid #2a2735; }
+button.ghost { background: transparent; color: var(--muted); padding: 6px 8px; }
+button:disabled { opacity: .5; cursor: default; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; }
+.row > button { flex: 1; }
+.muted { color: var(--muted); font-size: 13px; }
+.error { color: var(--error); }
+.ok { color: var(--brand); }
+p { margin: 0; }
+.bar { height: 4px; background: var(--card); border-radius: 2px; overflow: hidden; }
+.bar i { display: block; height: 100%; width: 0; background: var(--brand); transition: width .3s; }
+ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
+li { display: flex; align-items: center; justify-content: space-between; background: var(--card); border-radius: 8px; padding: 6px 10px; }
+footer { display: flex; justify-content: flex-end; }
+[hidden] { display: none !important; }

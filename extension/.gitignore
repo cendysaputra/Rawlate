@@ -1,0 +1,6 @@
+node_modules/
+dist/
+*.zip
+*.xpi
+.web-ext-artifacts/
+e2e/.work/

@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Pengaturan Panelingo</title>
+<link rel="stylesheet" href="ui.css">
+</head>
+<body class="options">
+<header><img src="icons/48.png" alt="" width="32" height="32"><h1>Pengaturan Panelingo</h1></header>
+<form id="form" autocomplete="off">
+  <fieldset>
+    <legend>Server</legend>
+    <label>Alamat server<input name="serverUrl" type="url" placeholder="https://panelingo-production.up.railway.app" required></label>
+    <label>API key<input name="apiKey" type="password" required></label>
+    <p class="muted">API key hanya disimpan di ekstensi dan dipakai oleh background; tidak pernah masuk ke halaman situs.</p>
+  </fieldset>
+  <fieldset>
+    <legend>Terjemahan</legend>
+    <label>Bahasa sumber
+      <select name="sourceLang">
+        <option value="auto">Otomatis</option>
+        <option value="ja">Jepang (manga)</option>
+        <option value="ko">Korea (manhwa)</option>
+        <option value="zh">Mandarin (manhua)</option>
+        <option value="en">Inggris</option>
+      </select>
+    </label>
+    <label>Honorifik
+      <select name="honorifics">
+        <option value="keep">Pertahankan (-san, senpai)</option>
+        <option value="adapt">Sesuaikan ke bahasa Indonesia</option>
+      </select>
+    </label>
+    <label class="check"><input name="translateSfx" type="checkbox"> Terjemahkan efek suara (SFX)</label>
+    <label>Font <input name="font" type="text" placeholder="Kosong: bawaan server"></label>
+    <label>Model <input name="model" type="text" placeholder="Kosong: bawaan server (mis. gemini:gemini-flash-lite-latest)"></label>
+    <label class="check"><input name="autoStitch" type="checkbox"> Sambung otomatis webtoon yang terpotong</label>
+    <label class="check"><input name="prefetchNext" type="checkbox"> Terjemahkan chapter berikutnya di latar (maks 1, memakai kuota)</label>
+  </fieldset>
+  <div class="row">
+    <button type="submit">Simpan</button>
+    <button id="reset" type="button" class="secondary">Nilai bawaan</button>
+  </div>
+  <p id="msg" role="status" aria-live="polite"></p>
+</form>
+<section>
+  <h2>Situs terjemah otomatis</h2>
+  <ul id="sites"></ul>
+  <p class="muted">Kalau gambar di banyak situs gagal diambil, beri akses ke semua situs (opsional, tidak disarankan kalau tidak perlu).</p>
+  <button id="all-sites" type="button" class="secondary">Izinkan semua situs</button>
+</section>
+<script src="options.js"></script>
+</body>
+</html>

@@ -1,0 +1,368 @@
+// Content script
+// Never sees the API key: talks to the background only.
+
+import {
+  extractImageUrlsFromHtml,
+  insertImage,
+  pickStaticImages,
+  readImageInPage,
+  restoreImages,
+  scanDocument,
+  swapImage,
+  type ScannedImage,
+} from '../../shared/scan';
+import { PORT_NAME, type BgToPage, type PageToBg, type TabCommand, type TabState } from './protocol';
+
+const AUTO_MIN_IMAGES = 2;
+const g = globalThis as unknown as { __panelingoExt?: boolean };
+
+if (!g.__panelingoExt) {
+  g.__panelingoExt = true;
+  main();
+}
+
+function main(): void {
+  let imgs: HTMLImageElement[] = [];
+  const inserted: HTMLImageElement[] = [];
+  /** Result blob URLs by slot */
+  let results = new Map<number, string>();
+  let mode: 'swap' | 'insert' = 'swap';
+  let state: TabState = { phase: 'idle' };
+  let port: chrome.runtime.Port | null = null;
+  let auto = false;
+  let prefetchNext = false;
+  let prefetchUrls: string[] = [];
+  let prefetchedFor: string | null = null;
+  let pageUrl = location.href;
+  let hidden = false;
+
+  // ---------- floating UI ----------
+
+  const host = document.createElement('div');
+  host.style.cssText = 'all:initial;position:fixed;right:16px;bottom:16px;z-index:2147483647;';
+  const root = host.attachShadow({ mode: 'closed' });
+  root.innerHTML = `<style>
+    :host{all:initial}
+    .box{display:flex;align-items:center;gap:6px;font:600 13px/1.2 system-ui,-apple-system,Segoe UI,sans-serif;
+      background:#0d0c11;color:#f4f2ff;border-radius:999px;padding:6px 6px 6px 12px;box-shadow:0 6px 24px rgba(0,0,0,.35)}
+    .label{max-width:260px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    button{all:unset;cursor:pointer;border-radius:999px;padding:7px 12px;background:#c6f432;color:#0d0c11;font-weight:800}
+    button.ghost{background:transparent;color:#bdb8d6;padding:7px 9px}
+    button:focus-visible{outline:2px solid #fff;outline-offset:2px}
+    .bar{height:3px;background:#2a2735;border-radius:2px;overflow:hidden;width:70px}
+    .bar i{display:block;height:100%;background:#c6f432}
+    [hidden]{display:none!important}
+  </style>
+  <div class="box" role="status" aria-live="polite">
+    <span class="label"></span><span class="bar" hidden><i></i></span>
+    <button class="main" type="button"></button>
+    <button class="next" type="button" hidden>Chapter berikutnya →</button>
+    <button class="ghost close" type="button" aria-label="Sembunyikan">✕</button>
+  </div>`;
+  const label = root.querySelector('.label') as HTMLElement;
+  const bar = root.querySelector('.bar') as HTMLElement;
+  const fill = root.querySelector('.bar i') as HTMLElement;
+  const mainBtn = root.querySelector('button.main') as HTMLButtonElement;
+  const nextBtn = root.querySelector('button.next') as HTMLButtonElement;
+  (root.querySelector('button.close') as HTMLButtonElement).onclick = () => {
+    hidden = true;
+    render();
+  };
+  mainBtn.onclick = () => onMain();
+  nextBtn.onclick = () => {
+    if (state.nextUrl) location.href = state.nextUrl;
+  };
+
+  function busy(): boolean {
+    return ['waking', 'scanning', 'downloading', 'uploading', 'translating'].includes(state.phase);
+  }
+
+  function render(): void {
+    if (hidden) {
+      host.remove();
+      return;
+    }
+    if (!host.isConnected) document.documentElement.appendChild(host);
+    const s = state;
+    const progress = s.total ? (s.done ?? 0) / s.total : 0;
+    let text = 'Panelingo';
+    let btn = 'Terjemahkan';
+    switch (s.phase) {
+      case 'waking':
+        text = s.message ?? 'Server sedang bangun…';
+        btn = 'Batal';
+        break;
+      case 'scanning':
+        text = 'Mencari gambar chapter…';
+        btn = 'Batal';
+        break;
+      case 'downloading':
+        text = `Mengambil gambar ${Math.min((s.done ?? 0) + 1, s.total ?? 0)}/${s.total ?? 0}`;
+        btn = 'Batal';
+        break;
+      case 'uploading':
+        text = s.message ?? 'Mengirim ke server…';
+        btn = 'Batal';
+        break;
+      case 'translating':
+        text = `Menerjemahkan ${s.done ?? 0}/${s.total ?? 0}${s.message ? ` · ${s.message}` : ''}`;
+        btn = results.size ? (s.showing === false ? 'Tampilkan' : 'Lihat asli') : 'Batal';
+        break;
+      case 'done':
+        text = s.message ? `Selesai · ${s.message}` : 'Selesai';
+        btn = s.showing ? 'Lihat asli' : 'Tampilkan terjemahan';
+        break;
+      case 'error':
+        text = s.message ?? 'Gagal';
+        btn = 'Coba lagi';
+        break;
+      default:
+        break;
+    }
+    label.textContent = text;
+    label.title = text;
+    mainBtn.textContent = btn;
+    bar.hidden = !(s.phase === 'downloading' || s.phase === 'translating');
+    fill.style.width = `${Math.round(progress * 100)}%`;
+    nextBtn.hidden = !(s.phase === 'done' && s.nextUrl);
+  }
+
+  function setState(next: TabState): void {
+    // Local toggle wins
+    state = { ...next, showing: results.size ? (state.showing ?? true) : next.showing };
+    render();
+    if (state.phase === 'done') void maybePrefetch();
+  }
+
+  // ---------- results ----------
+
+  function dataUrlToBlobUrl(dataUrl: string): string {
+    const [meta, b64] = dataUrl.split(',', 2);
+    const mime = meta.match(/data:([^;]+)/)?.[1] ?? 'image/png';
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let k = 0; k < bin.length; k++) bytes[k] = bin.charCodeAt(k);
+    return URL.createObjectURL(new Blob([bytes], { type: mime }));
+  }
+
+  function applyResult(k: number, m: 'swap' | 'insert', url: string): void {
+    if (m !== mode) {
+      // Mode switch: start over
+      restoreImages(imgs, inserted);
+      results.forEach((u) => URL.revokeObjectURL(u));
+      results = new Map();
+      mode = m;
+    }
+    results.set(k, url);
+    if (state.showing === false) return;
+    if (m === 'swap') {
+      const img = imgs[k];
+      if (img) swapImage(img, url);
+    } else {
+      showInserted();
+    }
+  }
+
+  function showInserted(): void {
+    const order = [...results.keys()].sort((a, b) => a - b);
+    inserted.splice(0).forEach((el) => el.remove());
+    order.forEach((k, n) => insertImage(imgs, inserted, n, results.get(k) as string));
+  }
+
+  function show(): void {
+    if (mode === 'swap') results.forEach((url, k) => imgs[k] && swapImage(imgs[k], url));
+    else showInserted();
+    state = { ...state, showing: true };
+    render();
+  }
+
+  function hideResults(): void {
+    restoreImages(imgs, inserted);
+    state = { ...state, showing: false };
+    render();
+  }
+
+  // ---------- run ----------
+
+  function disconnect(): void {
+    if (!port) return;
+    try {
+      port.postMessage({ type: 'cancel' } satisfies PageToBg);
+      port.disconnect();
+    } catch {
+      // already closed
+    }
+    port = null;
+  }
+
+  function connect(): chrome.runtime.Port {
+    disconnect();
+    const p = chrome.runtime.connect({ name: PORT_NAME });
+    p.onMessage.addListener((msg: BgToPage) => void onBg(p, msg));
+    p.onDisconnect.addListener(() => {
+      if (port === p) port = null;
+      if (busy()) setState({ phase: 'error', message: 'Koneksi ke ekstensi terputus. Coba lagi.' });
+    });
+    port = p;
+    return p;
+  }
+
+  async function onBg(p: chrome.runtime.Port, msg: BgToPage): Promise<void> {
+    if (p !== port || !msg || typeof msg !== 'object') return;
+    if (msg.type === 'status') {
+      setState(msg.state);
+    } else if (msg.type === 'result') {
+      applyResult(msg.k, msg.mode, dataUrlToBlobUrl(msg.dataUrl));
+      render();
+    } else if (msg.type === 'fetch-in-page') {
+      const reply: PageToBg = { type: 'page-bytes', i: msg.i, prefetch: msg.prefetch };
+      try {
+        const blob = msg.prefetch ? await fetchBlob(prefetchUrls[msg.i]) : await readImageInPage(imgs[msg.i]);
+        reply.dataUrl = await blobToDataUrl(blob);
+      } catch (e) {
+        reply.error = String((e as Error)?.message ?? e);
+      }
+      if (p === port) p.postMessage(reply);
+    }
+  }
+
+  async function fetchBlob(url: string | undefined): Promise<Blob> {
+    if (!url) throw new Error('gambar tidak ditemukan');
+    const res = await fetch(url, { credentials: 'include' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.blob();
+  }
+
+  function blobToDataUrl(blob: Blob): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => resolve(fr.result as string);
+      fr.onerror = () => reject(fr.error);
+      fr.readAsDataURL(blob);
+    });
+  }
+
+  async function start(isAuto: boolean): Promise<void> {
+    if (busy()) return;
+    hidden = false;
+    restoreImages(imgs, inserted);
+    results.forEach((u) => URL.revokeObjectURL(u));
+    results = new Map();
+    mode = 'swap';
+    setState({ phase: 'scanning' });
+    const scannedUrl = location.href;
+    try {
+      const r = await scanDocument(window, document, { skip: inserted, cancelled: () => location.href !== scannedUrl });
+      if (location.href !== scannedUrl) return;
+      if (r.images.length < (isAuto ? AUTO_MIN_IMAGES : 1)) {
+        if (isAuto) {
+          // Not a chapter: stay out of the way
+          state = { phase: 'idle' };
+          host.remove();
+        } else {
+          setState({ phase: 'error', message: 'Tidak ada gambar chapter di halaman ini.' });
+        }
+        return;
+      }
+      imgs = r.imgs;
+      const images: ScannedImage[] = r.images.filter((im) => /^https?:/i.test(im.src));
+      connect().postMessage({
+        type: 'scanned',
+        pageUrl: r.pageUrl,
+        title: r.title,
+        images,
+        nextUrl: r.nextUrl ?? undefined,
+      } satisfies PageToBg);
+    } catch (e) {
+      setState({ phase: 'error', message: String((e as Error)?.message ?? e) });
+    }
+  }
+
+  function cancel(): void {
+    disconnect();
+    setState(results.size ? { phase: 'done', showing: state.showing } : { phase: 'idle' });
+  }
+
+  function onMain(): void {
+    if (state.phase === 'translating' && results.size) return toggle();
+    if (busy()) return cancel();
+    if (state.phase === 'done') return toggle();
+    void start(false);
+  }
+
+  function toggle(): void {
+    if (!results.size) return;
+    if (state.showing === false) show();
+    else hideResults();
+  }
+
+  // ---------- next chapter ----------
+
+  /** Translate next chapter in background, once. */
+  async function maybePrefetch(): Promise<void> {
+    const next = state.nextUrl;
+    if (!prefetchNext || !next || prefetchedFor === location.href || document.visibilityState !== 'visible') return;
+    prefetchedFor = location.href;
+    try {
+      const res = await fetch(next, { credentials: 'include' });
+      if (!res.ok) return;
+      const html = await res.text();
+      prefetchUrls = pickStaticImages(extractImageUrlsFromHtml(html, res.url || next));
+      if (prefetchUrls.length < AUTO_MIN_IMAGES || !port) return;
+      const title = html.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1]?.trim() ?? '';
+      port.postMessage({
+        type: 'scanned',
+        prefetch: true,
+        pageUrl: res.url || next,
+        title,
+        images: prefetchUrls.map((src, i) => ({ i, src, w: 0, h: 0 })),
+      } satisfies PageToBg);
+    } catch {
+      // best effort
+    }
+  }
+
+  // ---------- commands ----------
+
+  chrome.runtime.onMessage.addListener((raw: unknown, sender, sendResponse) => {
+    if (sender.id !== chrome.runtime.id || !raw || typeof raw !== 'object') return false;
+    const cmd = raw as TabCommand;
+    if (cmd.type === 'get-state') {
+      sendResponse({ state, canToggle: results.size > 0 });
+    } else if (cmd.type === 'start') {
+      void start(false);
+      sendResponse({ ok: true });
+    } else if (cmd.type === 'toggle') {
+      toggle();
+      sendResponse({ ok: true });
+    } else if (cmd.type === 'cancel') {
+      cancel();
+      sendResponse({ ok: true });
+    }
+    return false;
+  });
+
+  // SPA navigation
+  setInterval(() => {
+    if (location.href === pageUrl) return;
+    pageUrl = location.href;
+    disconnect();
+    imgs = [];
+    inserted.splice(0);
+    results.forEach((u) => URL.revokeObjectURL(u));
+    results = new Map();
+    prefetchUrls = [];
+    setState({ phase: 'idle' });
+    if (auto) setTimeout(() => void start(true), 1500);
+  }, 1000);
+
+  void chrome.runtime
+    .sendMessage({ type: 'auto-check', url: location.href })
+    .then((r: { auto?: boolean; prefetchNext?: boolean } | null) => {
+      auto = !!r?.auto;
+      prefetchNext = !!r?.prefetchNext;
+      if (auto) setTimeout(() => void start(true), 1500);
+      else render();
+    })
+    .catch(() => render());
+}
