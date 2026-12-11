@@ -282,3 +282,30 @@ def test_same_site_links_run_one_at_a_time(link_env: tuple[TestClient, list[http
     assert len(pages) == 3 and all(sum(1 for i in images if i < p) % 3 == 0 for p in pages)
     got = [client.get(f"/jobs/{i}", headers=KEY).json() for i in ids]
     assert [j["total_pages"] for j in got] == [3, 3, 3], [(j["status"], j["fetch_error"]) for j in got]
+
+
+# --- listed images (app already found them) ---
+
+
+def test_from_images_downloads_on_server(link_env: tuple[TestClient, list[httpx.Request], dict]) -> None:
+    client, requests, _ = link_env
+    body = {"page_url": PAGE, "image_urls": [f"{CDN}{i:02d}.png" for i in range(1, 4)], "name": "Ch 3"}
+    r = client.post("/jobs/from-images", headers=KEY, json=body)
+    assert r.status_code == 201, r.text
+    job = r.json()
+    assert job["total_pages"] == 3 and job["source"] == "browser" and job["name"] == "Ch 3"
+    assert job["source_url"] == "https://reader.example.com/series/x/chapter-3"
+    assert all(q.headers["referer"] == PAGE for q in requests)
+    drain(client)
+    assert client.get(f"/jobs/{job['id']}", headers=KEY).json()["status"] == "done"
+
+
+def test_from_images_rejects_partial_and_internal(link_env: tuple[TestClient, list[httpx.Request], dict]) -> None:
+    client, _, behaviour = link_env
+    behaviour["missing"] = 2
+    body = {"page_url": PAGE, "image_urls": [f"{CDN}{i:02d}.png" for i in range(1, 4)]}
+    r = client.post("/jobs/from-images", headers=KEY, json=body)
+    assert r.status_code == 422 and "1 of 3" in r.json()["detail"]
+    r = client.post("/jobs/from-images", headers=KEY, json={"page_url": PAGE, "image_urls": ["http://127.0.0.1/a.png"]})
+    assert r.status_code == 422
+    assert client.get("/library", headers=KEY).json()["items"] == []

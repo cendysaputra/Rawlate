@@ -64,6 +64,19 @@ class LinkFetcher:
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
+    async def download_listed(self, urls: list[str], referer: str) -> tuple[list[tuple[str, bytes]], list[str]]:
+        """Fetch known image URLs; shares the memory slots."""
+        transport = self.transport_factory() if self.transport_factory else None
+        async with self._slots, asyncio.timeout(self.settings.fetch_total_seconds):
+            async with make_client(self.settings, transport) as client:
+                return await download_images(
+                    client,
+                    urls,
+                    referer=referer,
+                    settings=self.settings,
+                    max_total_bytes=self.settings.max_upload_mb * 1024 * 1024,
+                )
+
     async def wait_idle(self) -> None:
         """Tests: wait for running fetches."""
         while self._tasks:

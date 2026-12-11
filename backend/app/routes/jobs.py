@@ -19,6 +19,7 @@ from app.config import Settings
 from app.models import Job, Page
 from app.pipeline.processor import available_fonts
 from app.routes.deps import get_app_settings, get_db, get_fetcher, get_storage, get_worker, load_job, load_page
+from app.services.fetcher.client import FetchError
 from app.services.fetcher.guard import BlockedUrlError, check_url
 from app.services.fetcher.runner import LinkFetcher
 from app.services.jobs import (
@@ -203,6 +204,89 @@ async def create_from_url(body: FromUrl, session: DB, storage: ST, settings: CFG
         stage="fetching",
     )
     fetcher.start(job.id, url, stitch=body.stitch, name_from_page=not (body.name or "").strip())
+    return job_to_dict(session, job, with_pages=True)
+
+
+class FromImages(BaseModel):
+    """Image URLs the app already found."""
+
+    page_url: str = Field(max_length=MAX_URL_LEN)
+    image_urls: list[str] = Field(min_length=1, max_length=1000)
+    source_lang: str = "auto"
+    honorifics: str = "keep"
+    translate_sfx: bool = False
+    instructions: str | None = None
+    font: str | None = None
+    model: str | None = None
+    title: str | None = Field(default=None, max_length=MAX_NAME_LEN)
+    name: str | None = Field(default=None, max_length=MAX_NAME_LEN)
+    stitch: bool = False
+
+
+@router.post("/from-images", status_code=201)
+async def create_from_images(
+    body: FromImages, session: DB, storage: ST, worker: WK, settings: CFG, fetcher: FT
+) -> dict[str, Any]:
+    """Server downloads the images, so the phone uploads nothing.
+
+    Any failed image gives 422 and the app falls back to uploading.
+    """
+    if settings.fetch_max_jobs_per_hour <= 0:
+        raise HTTPException(403, "Fetching from links is disabled on this server")
+    if len(body.image_urls) > settings.max_pages_per_job:
+        raise HTTPException(422, f"Too many pages ({len(body.image_urls)} > {settings.max_pages_per_job})")
+    try:
+        page_url = check_url(body.page_url.strip())
+        urls = [check_url(u.strip()) for u in body.image_urls]
+    except BlockedUrlError as e:
+        raise HTTPException(422, str(e)) from e
+    try:
+        options = JobOptions(
+            source_lang=body.source_lang,  # type: ignore[arg-type]
+            honorifics=body.honorifics,  # type: ignore[arg-type]
+            translate_sfx=body.translate_sfx,
+            instructions=body.instructions or None,
+            font=body.font or None,
+            model=body.model or None,
+        )
+        settings.resolve_model(options.model)
+    except ValidationError as e:
+        raise HTTPException(422, f"Invalid option: {e.errors()[0]['loc'][0]}") from e
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    if options.font and options.font not in available_fonts():
+        raise HTTPException(422, f"Unknown font: {options.font}")
+
+    limit = settings.max_upload_mb * 1024 * 1024
+    try:
+        files, failed = await fetcher.download_listed(urls, page_url)
+    except TimeoutError as e:
+        raise HTTPException(422, "Site too slow for the server") from e
+    except FetchError as e:
+        raise HTTPException(422, str(e)) from e
+    if failed:
+        raise HTTPException(422, f"Server could not download {len(failed)} of {len(urls)} images")
+    try:
+        pages = await run_in_threadpool(
+            collect_pages, files, max_total_bytes=limit, max_pages=settings.max_pages_per_job
+        )
+    except UploadError as e:
+        raise HTTPException(422, str(e)) from e
+    del files
+    if body.stitch:
+        pages = await run_in_threadpool(stitch_webtoon, pages)
+
+    job = create_job(
+        session,
+        storage,
+        pages=pages,
+        options=options,
+        name=((body.name or "").strip() or "Chapter")[:MAX_NAME_LEN],
+        title=body.title,
+        source="browser",
+        source_url=normalize_source_url(page_url),
+    )
+    worker.wake()
     return job_to_dict(session, job, with_pages=True)
 
 

@@ -72,6 +72,7 @@ Semua endpoint kecuali `/health` wajib header `X-API-Key`.
 | `GET /health` | Status server. Detail (LLM, GPU, antrean) hanya dengan kunci yang benar. |
 | `POST /jobs` | Unggah gambar atau CBZ/ZIP, buat job. |
 | `POST /jobs/from-url` | Body JSON `{url, source_lang?, honorifics?, translate_sfx?, title?, name?, stitch?, …}`. Server mengambil chapter sendiri (cadangan tanpa app/ekstensi). Balas 202 dengan `stage: "fetching"`; link yang sudah pernah diterjemahkan dipakai ulang (`reused: true`). |
+| `POST /jobs/from-images` | Body JSON `{page_url, image_urls[], source_lang?, honorifics?, translate_sfx?, font?, model?, name?, stitch?}`. Server mengunduh gambar yang sudah ditemukan app (Referer = `page_url`), jadi HP tidak perlu upload. Balas 201 seperti `POST /jobs`; 422 kalau ada gambar yang gagal diunduh (app lalu upload sendiri). Dimatikan bersama link kalau `FETCH_MAX_JOBS_PER_HOUR=0`. |
 | `GET`/`DELETE /jobs/{id}` | Detail atau hapus job. |
 | `GET /jobs/{id}/pages/{n}` (+ `/original`, `/text`) | Hasil, gambar asli, teks balon. |
 | `GET /jobs/{id}/pages/{n}/overlay` | Kotak teks terjemahan (`w`, `h`, `regions[]` berisi `box`, `text`, `fg`, `bg`; `spans` untuk strip webtoon). 409 kalau belum siap. |
