@@ -174,10 +174,10 @@ Browser headless (Playwright) sengaja tidak dimasukkan: menambah ratusan MB imag
 - [x] Terjemah otomatis per domain, tombol Chapter berikutnya.
 
 ### Fase 5 — Tempel link di lang.cendys.com (cadangan)
-- [ ] `app/services/fetcher/` + SSRF guard + tes.
-- [ ] `POST /jobs/from-url`, kolom `stage`/`fetch_error`.
-- [ ] Kolom tempel link di versi web, pesan saat situs memblokir.
-- [ ] `.env.example`: `FETCH_TIMEOUT_SECONDS`, `FETCH_MAX_HTML_MB`, `FETCH_CONCURRENCY`, `FETCH_USER_AGENT`.
+- [x] `app/services/fetcher/` + SSRF guard + tes.
+- [x] `POST /jobs/from-url`, kolom `stage`/`fetch_error`.
+- [x] Kolom tempel link di versi web, pesan saat situs memblokir.
+- [x] `.env.example`: `FETCH_TIMEOUT_SECONDS`, `FETCH_MAX_HTML_MB`, `FETCH_CONCURRENCY`, `FETCH_USER_AGENT`, `FETCH_MAX_JOBS_PER_HOUR`.
 
 ### Fase 6 — Hemat kuota dan server
 - [ ] `DAILY_PAGE_LIMIT`, halaman tertunda, retry otomatis.

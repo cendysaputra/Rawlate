@@ -114,6 +114,11 @@ export const api = {
   jobsBySourceUrl: (c: Conn, sourceUrl: string) =>
     request<{ items: Job[] }>(c, `/library?limit=5&source_url=${encodeURIComponent(sourceUrl)}`).then((r) => r.items),
   job: (c: Conn, id: string) => request<Job>(c, `/jobs/${id}`),
+  /** Server fetches the chapter. */
+  fromUrl: (
+    c: Conn,
+    body: { url: string; source_lang: string; honorifics: string; translate_sfx: boolean; font?: string; model?: string },
+  ) => request<Job>(c, '/jobs/from-url', { method: 'POST', ...json(body) }, 30000),
   deleteJob: (c: Conn, id: string) => request<void>(c, `/jobs/${id}`, { method: 'DELETE' }),
   pageText: (c: Conn, id: string, index: number) => request<PageText>(c, `/jobs/${id}/pages/${index}/text`),
   updatePageText: (c: Conn, id: string, index: number, regions: { id: number; translation: string }[]) =>

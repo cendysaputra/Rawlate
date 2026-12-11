@@ -150,6 +150,11 @@ export default function JobScreen() {
                 {job.title ? ` · ${job.title}` : ''}
               </Body>
               {job.source_url ? <Body muted>Sumber: {job.source_url}</Body> : null}
+              {job.stage === 'fetching' ? <Body muted>Server sedang membuka link…</Body> : null}
+              {job.stage === 'downloading' ? <Body muted>Server sedang mengunduh gambar chapter…</Body> : null}
+              {job.fetch_error ? (
+                job.status === 'failed' ? <ErrorText>{job.fetch_error}</ErrorText> : <Body muted>{job.fetch_error}</Body>
+              ) : null}
               {editsPending ? <Body muted>Render ulang setelah edit sedang berjalan…</Body> : null}
               {error ? <ErrorText>{error}</ErrorText> : null}
             </Card>

@@ -4,6 +4,7 @@ export type SourceLang = 'auto' | 'ja' | 'ko' | 'zh' | 'en';
 export type Honorifics = 'keep' | 'adapt';
 export type JobStatus = 'queued' | 'processing' | 'done' | 'failed';
 export type ReaderMode = 'vertical' | 'rtl' | 'ltr';
+export type JobStage = 'fetching' | 'downloading' | 'translating' | 'done' | 'failed';
 
 export interface JobOptions {
   source_lang: SourceLang;
@@ -31,7 +32,7 @@ export interface Job {
   id: string;
   name: string;
   title: string | null;
-  source: 'upload' | 'browser' | 'share';
+  source: 'upload' | 'browser' | 'share' | 'link';
   source_url: string | null;
   options: JobOptions;
   status: JobStatus;
@@ -40,6 +41,12 @@ export interface Job {
   failed_pages: number;
   progress: number;
   error: string | null;
+  /** Link jobs: fetching, downloading first. */
+  stage?: JobStage;
+  /** Why a link fetch failed, or skipped images. */
+  fetch_error?: string | null;
+  /** from-url returned an earlier job */
+  reused?: boolean;
   created_at: string;
   updated_at: string;
   pages?: PageInfo[];

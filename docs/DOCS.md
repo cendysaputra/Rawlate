@@ -126,7 +126,7 @@ Expo SDK 58, expo-router, TypeScript.
 
 | Layar | Isi |
 |---|---|
-| Browser (awal) | Bilah URL, riwayat, bookmark, situs populer; WebView dengan tombol terjemah otomatis/manual. |
+| Browser (awal) | Bilah URL, riwayat, bookmark, situs populer; WebView dengan tombol terjemah otomatis/manual. Versi web: tempel link chapter, server yang mengambil (`POST /jobs/from-url`). |
 | Pustaka | Semua chapter, filter Diproses/Selesai/Offline. |
 | Unggah | Galeri atau berkas, bahasa, honorifik, SFX, sambung webtoon, judul, instruksi, font. |
 | Pengaturan | URL server, API key, model LLM, default terjemahan, mode reader, glosarium. |

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
@@ -38,12 +38,17 @@ export function BrowserHome({
   onOpen,
   onClearHistory,
   topInset,
+  notice,
+  placeholder = 'Cari judul atau tempel URL chapter',
 }: {
   history: SiteEntry[];
   bookmarks: SiteEntry[];
   onOpen: (urlOrQuery: string) => void;
   onClearHistory: () => void;
   topInset: number;
+  /** Shown under the search box. */
+  notice?: ReactNode;
+  placeholder?: string;
 }) {
   const c = useColors();
   const { settings, update } = useSettings();
@@ -90,7 +95,7 @@ export function BrowserHome({
           value={query}
           onChangeText={setQuery}
           onSubmitEditing={() => query.trim() && onOpen(query)}
-          placeholder="Cari judul atau tempel URL chapter"
+          placeholder={placeholder}
           placeholderTextColor={c.muted}
           autoCapitalize="none"
           autoCorrect={false}
@@ -104,6 +109,7 @@ export function BrowserHome({
           </Pressable>
         ) : null}
       </View>
+      {notice ? <View style={styles.pad}>{notice}</View> : null}
 
       <SectionHead
         title="Lanjut baca"

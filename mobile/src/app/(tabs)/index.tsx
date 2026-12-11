@@ -43,11 +43,13 @@ type Phase =
 const AUTO_MIN_IMAGES = 2;
 const ACTIVE = new Set(['queued', 'processing']);
 
+const SEARCH_URL = 'https://www.google.com/search?q=';
+
 function normalizeUrl(input: string): string {
   const t = input.trim();
   if (/^https?:\/\//i.test(t)) return t;
   if (/^[\w-]+(\.[\w-]+)+(:\d+)?(\/|$)/.test(t)) return `https://${t}`;
-  return `https://www.google.com/search?q=${encodeURIComponent(t)}`;
+  return `${SEARCH_URL}${encodeURIComponent(t)}`;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -56,20 +58,66 @@ export default function BrowserScreen() {
   return Platform.OS === 'web' ? <WebPreviewBrowser /> : <NativeBrowser />;
 }
 
-/** Web fallback. */
+/** Web: server fetches pasted links. */
 function WebPreviewBrowser() {
   const data = useBrowserData();
+  const { settings } = useSettings();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [last, setLast] = useState<string | null>(null);
+
+  const submit = async (input: string) => {
+    const u = normalizeUrl(input);
+    if (u.startsWith(SEARCH_URL)) {
+      globalThis.open?.(u, '_blank');
+      return;
+    }
+    data.addHistory(u, '');
+    setLast(u);
+    setError(null);
+    if (!isConfigured(settings)) {
+      setError('Atur alamat server dan API key di Pengaturan dulu.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const job = await api.fromUrl(settings, {
+        url: u,
+        source_lang: settings.sourceLang,
+        honorifics: settings.honorifics,
+        translate_sfx: settings.translateSfx,
+        font: settings.font || undefined,
+        model: settings.model || undefined,
+      });
+      router.push({ pathname: '/job/[id]', params: { id: job.id } });
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <BrowserHome
       history={data.history}
       bookmarks={data.bookmarks}
-      onOpen={(input) => {
-        const u = normalizeUrl(input);
-        data.addHistory(u, '');
-        globalThis.open?.(u, '_blank');
-      }}
+      onOpen={(input) => void submit(input)}
       onClearHistory={data.clearHistory}
       topInset={0}
+      placeholder="Tempel link chapter untuk diterjemahkan"
+      notice={
+        <View style={{ gap: 6 }}>
+          <Body muted>
+            {busy
+              ? 'Mengirim link ke server…'
+              : 'Versi web: server mengambil chapter dari link lalu menerjemahkannya. Banyak situs memblokir server; untuk situs seperti itu pakai ekstensi browser atau app Android.'}
+          </Body>
+          <ErrorText>{error}</ErrorText>
+          {last && error ? (
+            <Button title="Buka situs di tab baru" kind="secondary" small onPress={() => globalThis.open?.(last, '_blank')} />
+          ) : null}
+        </View>
+      }
     />
   );
 }
