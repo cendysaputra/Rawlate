@@ -18,7 +18,7 @@ from sqlalchemy.engine import Engine
 
 from app.config import Settings, get_settings
 from app.db import get_engine
-from app.pipeline.processor import EngineProcessor, PageProcessor
+from app.pipeline.processor import PageProcessor, make_processor
 from app.security import ApiGuard, key_status
 from app.services.fetcher.runner import LinkFetcher
 from app.services.storage import Storage
@@ -62,7 +62,7 @@ def create_app(
     settings = settings or get_settings()
     db = db or get_engine(settings.database_url)
     storage = Storage(settings.storage_dir)
-    worker = Worker(db, storage, processor or EngineProcessor(settings), settings)
+    worker = Worker(db, storage, processor or make_processor(settings), settings)
     fetcher = LinkFetcher(db, storage, settings, worker.wake, fetch_transport)
 
     @asynccontextmanager

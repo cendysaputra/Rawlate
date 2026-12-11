@@ -34,6 +34,9 @@ def health(
     ).one()
     return data | {
         "gpu": gpu_info() | {"enabled": settings.use_gpu},
+        "engine": {"backend": "modal", "modal_gpu": settings.modal_gpu}
+        if type(worker.processor).__name__ == "ModalProcessor"
+        else {"backend": "local"},
         "llm": {"provider": settings.llm_provider, "model": settings.llm_model},
         "queue": {
             "pending_pages": queued,

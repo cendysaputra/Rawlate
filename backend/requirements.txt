@@ -9,6 +9,8 @@ pydantic-settings>=2.16,<3
 sqlmodel>=0.0.50
 python-dotenv>=1.2
 httpx>=0.28
+# GPU engine (ENGINE_BACKEND=modal)
+modal>=1.7,<2
 
 # Dev
 pytest>=9.2

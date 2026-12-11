@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import logging
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
@@ -14,6 +15,8 @@ from app.pipeline.schemas import TranslationOptions
 
 if TYPE_CHECKING:
     from app.pipeline.llm_translator import LLMTranslator
+
+logger = logging.getLogger(__name__)
 
 ENGINE_FONTS_DIR = BACKEND_DIR / "engine" / "fonts"
 CUSTOM_FONTS_DIR = BACKEND_DIR / "fonts"
@@ -154,3 +157,15 @@ class EngineProcessor:
         buf = io.BytesIO()
         result.convert("RGB").save(buf, format="PNG")
         return OverlayPage(regions=regions, overlay=None, png=buf.getvalue())
+
+
+def make_processor(settings: Settings) -> PageProcessor:
+    """Engine for ENGINE_BACKEND."""
+    if settings.engine_backend == "modal":
+        if settings.modal_token_id and settings.modal_token_secret:
+            from app.pipeline.modal_engine import ModalProcessor
+
+            fallback = EngineProcessor(settings) if settings.modal_fallback_local else None
+            return ModalProcessor(settings, fallback)
+        logger.error("ENGINE_BACKEND=modal needs MODAL_TOKEN_ID and MODAL_TOKEN_SECRET; using the local engine")
+    return EngineProcessor(settings)

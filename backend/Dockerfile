@@ -5,7 +5,7 @@
 # The engine (zyddnys/manga-image-translator) is fetched at the commit pinned
 # by the backend/engine submodule, so the image also builds on hosts that do
 # not check out git submodules (e.g. Railway). Keep ENGINE_REF in sync with
-# `git ls-tree HEAD backend/engine` when the submodule is updated.
+# `git ls-tree HEAD backend/engine` (and in app/pipeline/modal_engine.py) when the submodule is updated.
 FROM python:3.13-slim
 
 ARG TORCH_VARIANT=cuda

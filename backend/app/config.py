@@ -61,6 +61,14 @@ class Settings(BaseSettings):
     use_gpu: bool = Field(default=False, description="Use CUDA/MPS GPU")
     engine_model_dir: str = Field(default="", description="Engine model folder; empty: backend/engine/models")
     fast_overlay: bool = Field(default=True, description="Send text boxes first, render pages after")
+    engine_backend: Literal["local", "modal"] = Field(default="local", description="Run the engine here or on Modal")
+
+    # Modal GPU (engine_backend=modal)
+    modal_token_id: str = Field(default="", description="Modal token ID")
+    modal_token_secret: str = Field(default="", description="Modal token secret")
+    modal_gpu: str = Field(default="T4", description="Modal GPU type, e.g. T4, L4, A10G")
+    modal_idle_seconds: int = Field(default=120, ge=2, le=1200, description="Keep the GPU warm this long after a page")
+    modal_fallback_local: bool = Field(default=True, description="Use the local CPU engine when Modal is unreachable")
 
     # LLM quota
     daily_page_limit: int = Field(default=0, ge=0, description="Pages sent to the LLM per day; 0: no limit")

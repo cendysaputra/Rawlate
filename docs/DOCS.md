@@ -109,6 +109,21 @@ Cadangan untuk versi web tanpa ekstensi. Banyak situs memblokir IP datacenter at
 - `/health` (dengan kunci) melaporkan `quota` (terpakai/batas/jam reset) dan `storage` (sisa disk, `low` kalau < 500 MB atau < 10%, ukuran folder model, apakah model ada di volume). App (Pengaturan) dan ekstensi (tes koneksi) memberi peringatan kalau ruang hampir penuh.
 - **Lokasi model engine**: engine mengunduh model saat pertama dipakai ke `backend/engine/models` (di image: `/app/engine/models`), yaitu di luar volume. Setiap container baru (redeploy) mengunduh ulang, dan halaman pertama setelahnya lambat. `ENGINE_MODEL_DIR=/app/storage/models` menyimpannya di volume Railway. Ukuran sebenarnya terlihat di `/health` → `storage.models_mb` setelah satu chapter diterjemahkan; pindahkan ke volume kalau sisa volume 5 GB masih cukup setelah dikurangi ukuran itu.
 
+### Engine di GPU Modal (`app/pipeline/modal_engine.py`)
+
+Antrean, cache, kuota, dan penyimpanan tetap di server ini. Setiap halaman dikirim ke container GPU di Modal yang menjalankan deteksi, OCR, panggilan LLM, dan inpainting, lalu hasilnya dikembalikan. Tidak ada deploy terpisah: app Modal dijalankan dari server saat halaman pertama masuk dan berhenti saat server berhenti.
+
+1. Daftar di modal.com, lalu buat token di Settings → API Tokens.
+2. Isi variabel server (di Railway: tab Variables, sekaligus supaya cukup satu redeploy): `ENGINE_BACKEND=modal`, `MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET`.
+3. Halaman pertama setelah itu lama (sekitar 10 menit) karena Modal membangun image, lalu mengunduh model ke volume Modal `panelingo-models`. Setelah itu container menyala dalam hitungan detik dan tetap hidup `MODAL_IDLE_SECONDS` (bawaan 120) setelah halaman terakhir.
+
+- `MODAL_GPU` (bawaan `T4`, paling murah). Biaya per detik GPU menyala; cek di dashboard Modal.
+- Variabel LLM (`LLM_*`, `ANTHROPIC_API_KEY`, `OPENAI_*`) diteruskan ke container sebagai Modal Secret. `API_KEY` dan token Modal tidak ikut dikirim.
+- Kalau Modal tidak bisa dihubungi (token salah, gangguan), halaman memakai engine lokal selama 5 menit lalu Modal dicoba lagi. `MODAL_FALLBACK_LOCAL=false` membuat halaman gagal saja.
+- Kesalahan halaman itu sendiri (JSON LLM salah, 429) tidak memicu fallback; tampil sebagai `EngineError: …` atau ditunda seperti biasa.
+- `/health` (dengan kunci) → `engine.backend` menunjukkan `modal` atau `local`.
+- Kembali ke CPU: `ENGINE_BACKEND=local`.
+
 ### Ukuran dan penyimpanan
 
 - Hasil terjemahan disimpan sebagai WebP (`RESULT_FORMAT=webp`, `RESULT_QUALITY=90`), kira-kira sepertiga ukuran PNG. Pilihan lain: `jpeg`, atau `png` untuk hasil tanpa kompresi lossy.
