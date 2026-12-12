@@ -139,3 +139,49 @@ def test_overlay_skips_untranslated_and_fixes_low_contrast() -> None:
     out = overlay_regions(page, [Dark((50, 50, 150, 90), "Halo"), FakeRegion((50, 150, 150, 190), "")])
     (region,) = out["regions"]
     assert region["bubble"] is False and region["fg"] == [255, 255, 255]
+
+
+def gradient_bubble(lo: int, hi: int) -> np.ndarray:
+    page = np.full((900, 700, 3), 235, dtype=np.uint8)
+    shape = np.zeros((900, 700), dtype=np.uint8)
+    cv2.ellipse(shape, (350, 400), (110, 260), 0, 0, 360, 1, -1)
+    rows = np.linspace(lo, hi, 520).astype(np.uint8)
+    for y in range(140, 660):
+        page[y, shape[y].astype(bool)] = rows[y - 140]
+    return page
+
+
+def test_overlay_gradient_bubble_gets_soft_cover_over_all_text() -> None:
+    from app.pipeline.typeset import overlay_regions
+
+    text = (330, 220, 370, 600)
+    for lo, hi in ((20, 110), (10, 160), (0, 255)):
+        out = overlay_regions(gradient_bubble(lo, hi), [FakeRegion(text, "Itu benar sekali, kan?", fg=(255, 255, 255))])
+        (region,) = out["regions"]
+        assert region["bubble"] is False
+        for key in ("box", "cover"):
+            x1, y1, x2, y2 = region[key]
+            assert x1 <= 330 and y1 <= 220 and x2 >= 370 and y2 >= 600, (lo, hi, key)
+        top, _, bottom, _ = region["edges"]
+        assert bottom[0] - top[0] > 0.5 * (hi - lo)  # follows the gradient
+        assert region["cover"][2] - region["cover"][0] < 80  # only the source column is hidden
+
+
+def test_overlay_plain_bubble_stays_solid() -> None:
+    from app.pipeline.typeset import overlay_regions
+
+    page = make_page()
+    page[::9, ::9] = 250  # scan noise
+    cv2.rectangle(page, (246, 200), (254, 430), (0, 0, 0), -1)  # ink past the detected box
+    (region,) = overlay_regions(page, [FakeRegion((235, 190, 265, 410), "Selamat pagi")])["regions"]
+    assert region["bubble"] is True and "cover" not in region and "edges" not in region
+
+
+def test_overlay_screentone_takes_the_mixed_tone() -> None:
+    from app.pipeline.typeset import overlay_regions
+
+    page = np.full((400, 400, 3), 255, dtype=np.uint8)
+    page[::2, ::2] = 0  # quarter-black dots
+    (region,) = overlay_regions(page, [FakeRegion((150, 100, 190, 300), "Halo")])["regions"]
+    assert region["bubble"] is False
+    assert all(170 <= c <= 215 for edge in region["edges"] for c in edge)
