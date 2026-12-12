@@ -272,7 +272,7 @@ function RowCard({
         {image ? (
           <Image source={{ uri: image }} style={StyleSheet.absoluteFill} contentFit="cover" />
         ) : (
-          <SiteIcon url={url} size={30} />
+          <SiteIcon url={url} size={58} />
         )}
       </View>
       <View style={{ flex: 1, gap: 3 }}>
