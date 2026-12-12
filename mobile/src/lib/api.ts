@@ -1,5 +1,6 @@
 import { Platform } from 'react-native';
 
+import { naturalCompare } from './naturalSort';
 import type { Settings } from './settings';
 import type { CreateJobInput, GlossaryEntry, Health, Job, PageText, TitleInfo, UploadFile } from './types';
 
@@ -134,6 +135,9 @@ export const api = {
       stitch: boolean;
     },
   ) => request<Job>(c, '/jobs/from-images', { method: 'POST', ...json(body) }, 330000),
+  /** Server downloads more images into a job; `added` is the page number of each URL. */
+  moreImages: (c: Conn, id: string, body: { page_url: string; image_urls: string[] }) =>
+    request<Job & { added: number[] }>(c, `/jobs/${id}/pages/from-images`, { method: 'POST', ...json(body) }, 330000),
   deleteJob: (c: Conn, id: string) => request<void>(c, `/jobs/${id}`, { method: 'DELETE' }),
   pageText: (c: Conn, id: string, index: number) => request<PageText>(c, `/jobs/${id}/pages/${index}/text`),
   /** Text boxes, ready before the rendered page. */
@@ -166,36 +170,15 @@ async function appendFile(form: FormData, file: UploadFile): Promise<void> {
   form.append('files', { uri: file.uri, name: file.name, type: file.type } as unknown as Blob);
 }
 
-/** Upload with progress. */
-export async function createJob(
-  conn: Conn,
-  input: CreateJobInput,
-  onProgress?: (fraction: number) => void,
-): Promise<Job> {
-  if (!conn.serverUrl) throw new ApiError('Alamat server belum diisi di Pengaturan', 0);
-  if (input.files.length === 0) throw new ApiError('Belum ada file yang dipilih', 0);
-  const form = new FormData();
-  for (const f of input.files) await appendFile(form, f);
-  const fields: Record<string, string | undefined> = {
-    source_lang: input.source_lang,
-    honorifics: input.honorifics,
-    translate_sfx: input.translate_sfx ? 'true' : 'false',
-    instructions: input.instructions,
-    font: input.font,
-    model: input.model,
-    title: input.title,
-    name: input.name,
-    source: input.source ?? 'upload',
-    source_url: input.source_url,
-    stitch: input.stitch ? 'true' : undefined,
-  };
-  for (const [k, v] of Object.entries(fields)) {
-    if (v !== undefined && v !== '') form.append(k, v);
-  }
+/** Files per upload request: small requests survive weak links and proxy limits */
+const UPLOAD_BATCH = 8;
+const UPLOAD_ATTEMPTS = 3;
+const ARCHIVE_RE = /\.(zip|cbz)$/i;
 
-  return new Promise<Job>((resolve, reject) => {
+function sendForm<T>(conn: Conn, path: string, form: FormData, onProgress?: (fraction: number) => void): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open('POST', url(conn, '/jobs'));
+    xhr.open('POST', url(conn, path));
     for (const [k, v] of Object.entries(authHeaders(conn))) xhr.setRequestHeader(k, v);
     xhr.setRequestHeader('Accept', 'application/json');
     xhr.upload.onprogress = (e) => {
@@ -212,7 +195,7 @@ export async function createJob(
         // ignore
       }
       if (xhr.status >= 200 && xhr.status < 300) {
-        resolve(body as Job);
+        resolve(body as T);
       } else {
         const detail = (body as { detail?: unknown } | null)?.detail;
         reject(new ApiError(typeof detail === 'string' ? detail : `HTTP ${xhr.status}`, xhr.status));
@@ -223,6 +206,98 @@ export async function createJob(
     xhr.timeout = 10 * 60 * 1000;
     xhr.send(form);
   });
+}
+
+/** A dropped connection, or a proxy answering for a server that is restarting. */
+const dropped = (e: unknown): boolean => {
+  const status = (e as ApiError).status;
+  return status === 0 || status === 502 || status === 503 || status === 504;
+};
+
+/**
+ * Upload files, again after a dropped connection once the server answers.
+ * `landed` looks for the result of an attempt whose answer was lost.
+ */
+async function sendFiles<T>(
+  conn: Conn,
+  path: string,
+  files: UploadFile[],
+  fields: Record<string, string | undefined>,
+  onProgress?: (fraction: number) => void,
+  landed?: () => Promise<T | null>,
+): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    const form = new FormData();
+    for (const f of files) await appendFile(form, f);
+    for (const [k, v] of Object.entries(fields)) {
+      if (v !== undefined && v !== '') form.append(k, v);
+    }
+    try {
+      return await sendForm<T>(conn, path, form, onProgress);
+    } catch (e) {
+      if (!dropped(e) || attempt >= UPLOAD_ATTEMPTS) throw e;
+      await wait(1500 * attempt);
+      await wakeServer(conn, () => {}, 60000);
+      const done = await landed?.().catch(() => null);
+      if (done) return done;
+    }
+  }
+}
+
+/** More pages for a job; `added` is the page number of each file, in name order. */
+export function addPages(
+  conn: Conn,
+  jobId: string,
+  files: UploadFile[],
+  onProgress?: (fraction: number) => void,
+): Promise<Job & { added: number[] }> {
+  // Safe to resend: the server keeps one page per image
+  return sendFiles(conn, `/jobs/${jobId}/pages`, files, {}, onProgress);
+}
+
+/** Upload with progress. */
+export async function createJob(
+  conn: Conn,
+  input: CreateJobInput,
+  onProgress?: (fraction: number) => void,
+): Promise<Job> {
+  if (!conn.serverUrl) throw new ApiError('Alamat server belum diisi di Pengaturan', 0);
+  if (input.files.length === 0) throw new ApiError('Belum ada file yang dipilih', 0);
+  // A sleeping server drops the first big request
+  await wakeServer(conn, () => {});
+  const fields: Record<string, string | undefined> = {
+    source_lang: input.source_lang,
+    honorifics: input.honorifics,
+    translate_sfx: input.translate_sfx ? 'true' : 'false',
+    instructions: input.instructions,
+    font: input.font,
+    model: input.model,
+    title: input.title,
+    name: input.name,
+    source: input.source ?? 'upload',
+    source_url: input.source_url,
+    stitch: input.stitch ? 'true' : undefined,
+  };
+  // Stitching and archives need everything in one request
+  const whole = input.stitch || input.files.length <= UPLOAD_BATCH || input.files.some((f) => ARCHIVE_RE.test(f.name));
+  // The server orders one request by name; keep that order across requests
+  const files = whole ? input.files : [...input.files].sort((a, b) => naturalCompare(a.name, b.name));
+  const batches: UploadFile[][] = [];
+  for (let k = 0; k < files.length; k += whole ? files.length : UPLOAD_BATCH) {
+    batches.push(files.slice(k, k + (whole ? files.length : UPLOAD_BATCH)));
+  }
+  const progress = (k: number) => (f: number) => onProgress?.((k + f) / batches.length);
+  const sourceUrl = input.source_url;
+  let job = await sendFiles<Job>(conn, '/jobs', batches[0], fields, progress(0), async () => {
+    // The job may exist although its answer never arrived
+    if (!sourceUrl) return null;
+    const found = (await api.jobsBySourceUrl(conn, sourceUrl)).find((j) => j.status !== 'failed');
+    return found ? api.job(conn, found.id) : null;
+  });
+  for (let k = 1; k < batches.length; k++) {
+    job = await addPages(conn, job.id, batches[k], progress(k));
+  }
+  return job;
 }
 
 export function guessMime(name: string, fallback = 'application/octet-stream'): string {
