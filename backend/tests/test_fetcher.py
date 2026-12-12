@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import socket
 import time
@@ -10,12 +11,23 @@ from pathlib import Path
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from app.config import Settings
 from app.db import get_engine
 from app.main import create_app
-from app.services.fetcher.extract import best_from_srcset, extract_image_urls, is_junk_image, pick_static_images
-from app.services.fetcher.guard import BlockedUrlError, GuardedBackend, check_url, is_public_ip
+from app.services.fetcher.extract import (
+    best_from_srcset,
+    extract_image_urls,
+    is_junk_image,
+    pick_static_images,
+)
+from app.services.fetcher.guard import (
+    BlockedUrlError,
+    GuardedBackend,
+    check_url,
+    is_public_ip,
+)
 from tests.test_api import KEY, FakeProcessor, drain
 from tests.test_storage import png_bytes
 
@@ -309,3 +321,21 @@ def test_from_images_rejects_partial_and_internal(link_env: tuple[TestClient, li
     r = client.post("/jobs/from-images", headers=KEY, json={"page_url": PAGE, "image_urls": ["http://127.0.0.1/a.png"]})
     assert r.status_code == 422
     assert client.get("/library", headers=KEY).json()["items"] == []
+
+
+def test_more_images_join_the_same_job(link_env: tuple[TestClient, list[httpx.Request], dict]) -> None:
+    client, requests, _ = link_env
+    shot = io.BytesIO()
+    Image.new("RGB", (40, 60), "navy").save(shot, "PNG")
+    r = client.post("/jobs", headers=KEY, files=[("files", ("0001.png", shot.getvalue()))])
+    job = r.json()
+    # The test CDN serves one picture for every URL: both land on the same new page
+    more = {"page_url": PAGE, "image_urls": [f"{CDN}01.png", f"{CDN}02.png"]}
+    r = client.post(f"/jobs/{job['id']}/pages/from-images", headers=KEY, json=more)
+    assert r.status_code == 201, r.text
+    assert r.json()["added"] == [2, 2] and r.json()["total_pages"] == 2
+    assert all(q.headers["referer"] == PAGE for q in requests)
+    drain(client)
+    assert client.get(f"/jobs/{job['id']}", headers=KEY).json()["done_pages"] == 2
+    blocked = {"page_url": PAGE, "image_urls": ["http://127.0.0.1/a.png"]}
+    assert client.post(f"/jobs/{job['id']}/pages/from-images", headers=KEY, json=blocked).status_code == 422

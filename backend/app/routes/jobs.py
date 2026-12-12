@@ -24,6 +24,7 @@ from app.services.fetcher.guard import BlockedUrlError, check_url
 from app.services.fetcher.runner import LinkFetcher
 from app.services.jobs import (
     JobOptions,
+    append_pages,
     create_job,
     delete_job_data,
     job_options,
@@ -288,6 +289,87 @@ async def create_from_images(
     )
     worker.wake()
     return job_to_dict(session, job, with_pages=True)
+
+
+class MoreImages(BaseModel):
+    """More image URLs for a chapter being read page by page."""
+
+    page_url: str = Field(max_length=MAX_URL_LEN)
+    image_urls: list[str] = Field(min_length=1, max_length=1000)
+
+
+def _append(session: Session, storage: Storage, worker: Worker, settings: Settings, job: Job, pages: list[Any]) -> dict[str, Any]:
+    """Add pages to a job; `added` holds the page number of each one sent."""
+    if job.stage in ("fetching", "downloading"):
+        raise HTTPException(409, "Job is still fetching its pages")
+    current = list(session.exec(select(Page).where(Page.job_id == job.id)))
+    if any(p.spans_json for p in current):
+        raise HTTPException(409, "Stitched jobs cannot take more pages")
+    if len(current) + len(pages) > settings.max_pages_per_job:
+        raise HTTPException(422, f"Too many pages (max {settings.max_pages_per_job})")
+    added = append_pages(session, storage, job, pages)
+    session.commit()
+    session.refresh(job)
+    worker.wake()
+    return {**job_to_dict(session, job, with_pages=True), "added": added}
+
+
+@router.post("/{job_id}/pages", status_code=201)
+async def add_pages_upload(
+    job_id: str,
+    session: DB,
+    storage: ST,
+    worker: WK,
+    settings: CFG,
+    files: Annotated[list[UploadFile], File(description="Images")],
+) -> dict[str, Any]:
+    """Pages the reader reached after the job was made (paged viewers)."""
+    job = load_job(session, job_id)
+    limit = settings.max_upload_mb * 1024 * 1024
+    raw: list[tuple[str, bytes]] = []
+    total = 0
+    for f in files:
+        data = await f.read(limit + 1 - total)
+        total += len(data)
+        if total > limit:
+            raise HTTPException(413, f"Upload exceeds {settings.max_upload_mb} MB")
+        raw.append((f.filename or "page.png", data))
+    try:
+        pages = collect_pages(raw, max_total_bytes=limit, max_pages=settings.max_pages_per_job)
+    except UploadError as e:
+        raise HTTPException(422, str(e)) from e
+    return _append(session, storage, worker, settings, job, pages)
+
+
+@router.post("/{job_id}/pages/from-images", status_code=201)
+async def add_pages_from_images(
+    job_id: str, body: MoreImages, session: DB, storage: ST, worker: WK, settings: CFG, fetcher: FT
+) -> dict[str, Any]:
+    """Same, with the server downloading the images."""
+    job = load_job(session, job_id)
+    if settings.fetch_max_jobs_per_hour <= 0:
+        raise HTTPException(403, "Fetching from links is disabled on this server")
+    try:
+        page_url = check_url(body.page_url.strip())
+        urls = [check_url(u.strip()) for u in body.image_urls]
+    except BlockedUrlError as e:
+        raise HTTPException(422, str(e)) from e
+    limit = settings.max_upload_mb * 1024 * 1024
+    try:
+        files, failed = await fetcher.download_listed(urls, page_url)
+    except TimeoutError as e:
+        raise HTTPException(422, "Site too slow for the server") from e
+    except FetchError as e:
+        raise HTTPException(422, str(e)) from e
+    if failed:
+        raise HTTPException(422, f"Server could not download {len(failed)} of {len(urls)} images")
+    try:
+        pages = await run_in_threadpool(
+            collect_pages, files, max_total_bytes=limit, max_pages=settings.max_pages_per_job
+        )
+    except UploadError as e:
+        raise HTTPException(422, str(e)) from e
+    return _append(session, storage, worker, settings, job, pages)
 
 
 @router.get("/{job_id}")
