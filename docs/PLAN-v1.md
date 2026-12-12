@@ -1,38 +1,38 @@
-# PLAN — Manga Translator Pribadi
+# PLAN: Personal Manga Translator
 
-App pribadi untuk menerjemahkan manga/manhwa/manhua ke Bahasa Indonesia, dengan LLM sebagai mesin terjemahannya. Hanya dipakai sendiri: tanpa sistem akun publik, pembayaran, atau skala besar.
+A personal app to translate manga/manhwa/manhua into Indonesian, with an LLM as the translation engine. For my own use only: no public account system, payments, or large scale.
 
 ---
 
-## 1. Tujuan
+## 1. Goals
 
-- Input: gambar halaman (JPG/PNG/WEBP), arsip chapter (CBZ/ZIP), dan nantinya halaman web langsung.
-- Output: halaman yang sama dengan teks di balon sudah diganti terjemahan Bahasa Indonesia.
-- Bahasa sumber: Jepang, Korea, Mandarin, Inggris.
-- Akses dari HP (Android/iOS) lewat app Expo.
+- Input: page images (JPG/PNG/WEBP), chapter archives (CBZ/ZIP), and later web pages directly.
+- Output: the same pages with the text in the bubbles replaced by the Indonesian translation.
+- Source languages: Japanese, Korean, Chinese, English.
+- Access from the phone (Android/iOS) through an Expo app.
 
-## 2. Arsitektur
+## 2. Architecture
 
 ```
-[Expo App (HP)]  --HTTP-->  [Backend FastAPI]  -->  [Pipeline terjemahan]
+[Expo App (phone)] --HTTP--> [Backend FastAPI]  -->  [Translation pipeline]
                                    |                      |
-                                   |                      +--> Deteksi balon (comic-text-detector)
+                                   |                      +--> Bubble detection (comic-text-detector)
                                    |                      +--> OCR (manga-ocr / PaddleOCR)
-                                   |                      +--> Terjemahan (LLM API: Claude/OpenAI)
-                                   |                      +--> Inpainting (LaMa / isi putih)
-                                   |                      +--> Typesetting (render teks)
+                                   |                      +--> Translation (LLM API: Claude/OpenAI)
+                                   |                      +--> Inpainting (LaMa / white fill)
+                                   |                      +--> Typesetting (text render)
                                    |
-                                   +--> Storage lokal (hasil + cache) + SQLite (library, bookmark)
+                                   +--> Local storage (results + cache) + SQLite (library, bookmarks)
 ```
 
-### Keputusan utama
-- **Basis pipeline:** pakai project open source `manga-image-translator` (zyddnys/manga-image-translator) sebagai engine, jangan membangun deteksi/OCR/inpainting dari nol.
-- **Backend:** Python + FastAPI, membungkus engine di atas dan menambah endpoint, job queue, dan cache.
-- **LLM:** lewat API (Claude atau OpenAI-compatible). Kalau Claude belum didukung langsung oleh engine, tambahkan modul translator custom.
-- **Hosting:** PC sendiri (lebih cepat kalau ada GPU NVIDIA) atau VPS (DigitalOcean). Akses dari HP lewat Tailscale/Cloudflare Tunnel supaya tidak perlu membuka port ke publik.
+### Key decisions
+- **Pipeline base:** use the open source project `manga-image-translator` (zyddnys/manga-image-translator) as the engine; do not build detection/OCR/inpainting from scratch.
+- **Backend:** Python + FastAPI, wrapping the engine above and adding endpoints, a job queue, and a cache.
+- **LLM:** through an API (Claude or OpenAI-compatible). If the engine does not support Claude directly yet, add a custom translator module.
+- **Hosting:** my own PC (faster with an NVIDIA GPU) or a VPS (DigitalOcean). Access from the phone through Tailscale/Cloudflare Tunnel so no port has to be opened to the public.
 - **Mobile:** Expo (React Native) + TypeScript.
 
-## 3. Struktur Repo
+## 3. Repo Structure
 
 ```
 manga-translator/
@@ -40,7 +40,7 @@ manga-translator/
 │   ├── app/
 │   │   ├── main.py            # FastAPI entry
 │   │   ├── routes/            # jobs, library, health
-│   │   ├── pipeline/          # wrapper engine + translator LLM custom
+│   │   ├── pipeline/          # engine wrapper + custom LLM translator
 │   │   ├── services/          # cache, storage, queue
 │   │   └── models.py          # SQLite (SQLModel)
 │   ├── engine/                # manga-image-translator (submodule)
@@ -54,89 +54,89 @@ manga-translator/
 │   ├── lib/api.ts
 │   └── app.json
 ├── PLAN.md
-└── CLAUDE.md                  # aturan kerja untuk Claude Code
+└── CLAUDE.md                  # working rules for Claude Code
 ```
 
-## 4. Kontrak API (v1)
+## 4. API Contract (v1)
 
-| Method | Endpoint | Fungsi |
+| Method | Endpoint | Function |
 |---|---|---|
-| GET | `/health` | Cek server hidup + status GPU |
-| POST | `/jobs` | Upload gambar/CBZ + opsi (bahasa sumber, target, model LLM). Return `job_id` |
-| GET | `/jobs/{id}` | Status (`queued`, `processing`, `done`, `failed`) + progres per halaman |
-| GET | `/jobs/{id}/pages/{n}` | Gambar hasil terjemahan halaman ke-n |
-| GET | `/jobs/{id}/pages/{n}/original` | Gambar asli |
-| GET | `/jobs/{id}/pages/{n}/text` | JSON teks OCR + terjemahan per balon |
-| GET | `/library` | Daftar chapter yang sudah diterjemahkan |
-| DELETE | `/jobs/{id}` | Hapus job + file |
+| GET | `/health` | Check the server is up + GPU status |
+| POST | `/jobs` | Upload images/CBZ + options (source language, target, LLM model). Returns `job_id` |
+| GET | `/jobs/{id}` | Status (`queued`, `processing`, `done`, `failed`) + progress per page |
+| GET | `/jobs/{id}/pages/{n}` | Translated image of page n |
+| GET | `/jobs/{id}/pages/{n}/original` | Original image |
+| GET | `/jobs/{id}/pages/{n}/text` | JSON of OCR text + translation per bubble |
+| GET | `/library` | List of translated chapters |
+| DELETE | `/jobs/{id}` | Delete job + files |
 
-Autentikasi: satu API key statis di header (`X-API-Key`), cukup untuk pemakaian pribadi.
+Authentication: one static API key in a header (`X-API-Key`), enough for personal use.
 
-## 5. Fase Pengerjaan
+## 5. Work Phases
 
-### Fase 0 — Setup & uji engine (1–2 hari)
-- [x] Clone `manga-image-translator` sebagai submodule, jalankan sesuai README-nya.
-- [x] Tes 5–10 halaman (Jepang & Korea) dengan translator bawaan. _(5 halaman sintetis; lihat docs/DOCS.md)_
-- [x] Catat kualitas deteksi, OCR, dan waktu proses per halaman (CPU vs GPU).
+### Phase 0: Setup & engine test (1 to 2 days)
+- [x] Clone `manga-image-translator` as a submodule, run it per its README.
+- [x] Test 5 to 10 pages (Japanese & Korean) with the built-in translator. _(5 synthetic pages; see docs/DOCS.md)_
+- [x] Note detection and OCR quality and processing time per page (CPU vs GPU).
 
-### Fase 1 — Translator LLM (1–2 hari)
-- [x] Buat translator custom yang memanggil Claude API (atau OpenAI-compatible).
-- [x] Kirim **semua teks satu halaman sekaligus** dalam satu request, dengan urutan baca, supaya konteksnya konsisten.
-- [x] Prompt sistem: gaya bahasa santai/natural, pertahankan honorifik (-san, -kun) atau ganti (bisa diatur), jangan terjemahkan SFX kecuali diminta.
-- [x] Output JSON terstruktur (`[{id, translation}]`), dengan validasi dan retry kalau format rusak.
-- [x] Glosarium per judul (nama karakter, istilah) disimpan di SQLite dan disisipkan ke prompt.
+### Phase 1: LLM translator (1 to 2 days)
+- [x] Build a custom translator that calls the Claude API (or OpenAI-compatible).
+- [x] Send **all the text of one page at once** in one request, in reading order, so the context stays consistent.
+- [x] System prompt: casual/natural language style, keep honorifics (-san, -kun) or replace them (configurable), do not translate SFX unless asked.
+- [x] Structured JSON output (`[{id, translation}]`), with validation and retry if the format is broken.
+- [x] Glossary per title (character names, terms) stored in SQLite and inserted into the prompt.
 
-### Fase 2 — Backend FastAPI (2–3 hari)
-- [x] Endpoint sesuai tabel di bagian 4.
-- [x] Job queue sederhana (asyncio + worker tunggal, atau RQ/Celery kalau perlu).
-- [x] Ekstrak CBZ/ZIP, urutkan halaman secara natural (1, 2, 10, bukan 1, 10, 2).
-- [x] Cache berbasis hash gambar, supaya halaman yang sama tidak diterjemahkan dua kali.
-- [x] Dockerfile (+ opsi GPU). _(build belum bisa diuji di sandbox: proxy memblokir apt)_
+### Phase 2: FastAPI backend (2 to 3 days)
+- [x] Endpoints per the table in section 4.
+- [x] Simple job queue (asyncio + single worker, or RQ/Celery if needed).
+- [x] Extract CBZ/ZIP, sort pages naturally (1, 2, 10, not 1, 10, 2).
+- [x] Cache based on image hash, so the same page is not translated twice.
+- [x] Dockerfile (+ GPU option). _(build could not be tested in the sandbox: the proxy blocks apt)_
 
-### Fase 3 — Mobile app Expo (3–5 hari)
-- [x] Layar **Library**: daftar chapter.
-- [x] Layar **Upload**: pilih gambar/CBZ (expo-document-picker / image-picker), pilih bahasa sumber.
-- [x] Layar **Progress**: polling status job.
-- [x] Layar **Reader**: mode vertikal (webtoon) dan horizontal RTL (manga), pinch-zoom, toggle asli/terjemahan.
-- [x] Settings: URL server, API key, bahasa default, model LLM.
-- [x] Share intent: kirim gambar dari app lain langsung ke app ini.
+### Phase 3: Expo mobile app (3 to 5 days)
+- [x] **Library** screen: list of chapters.
+- [x] **Upload** screen: pick images/CBZ (expo-document-picker / image-picker), pick the source language.
+- [x] **Progress** screen: poll the job status.
+- [x] **Reader** screen: vertical mode (webtoon) and horizontal RTL (manga), pinch-zoom, original/translation toggle.
+- [x] Settings: server URL, API key, default language, LLM model.
+- [x] Share intent: send images from other apps straight to this app.
 
-### Fase 4 — Peningkatan kualitas (opsional)
-- [x] Edit terjemahan per balon secara manual dari reader, lalu render ulang.
-- [x] Pilih font komik (mis. Anime Ace, Wild Words, atau font gratis sejenis).
-- [x] Download untuk baca offline.
+### Phase 4: Quality improvements (optional)
+- [x] Edit translations per bubble manually from the reader, then re-render.
+- [x] Pick a comic font (e.g. Anime Ace, Wild Words, or a similar free font).
+- [x] Download for offline reading.
 
-### Fase 5 — Browser bawaan (opsional, paling kompleks)
-- [x] WebView di app + script injeksi untuk mendeteksi `<img>` halaman chapter.
-- [x] Kirim URL/gambar ke backend, lalu ganti gambar di WebView dengan hasilnya.
-- [x] Tangani lazy-load, gambar yang dipotong-potong (sliced webtoon), dan proteksi hotlink (ambil gambar lewat app, bukan lewat server).
+### Phase 5: In-app browser (optional, most complex)
+- [x] WebView in the app + an injected script to detect the chapter page's `<img>`.
+- [x] Send URLs/images to the backend, then replace the images in the WebView with the results.
+- [x] Handle lazy-load, sliced images (sliced webtoon), and hotlink protection (fetch images through the app, not through the server).
 
-## 6. Estimasi Biaya
+## 6. Cost Estimate
 
-- Dengan OCR lokal, yang dikirim ke LLM hanya teks: kira-kira ratusan sampai ~1.500 token per halaman (input + output), jadi biayanya murah untuk pemakaian pribadi.
-- Kalau memakai LLM vision untuk OCR (mengirim gambar), biayanya naik signifikan. Pakai hanya sebagai fallback kalau OCR lokal gagal.
-- Server: PC sendiri gratis; untuk VPS tanpa GPU, prosesnya lambat (bisa puluhan detik per halaman).
+- With local OCR, only text is sent to the LLM: roughly a few hundred to ~1,500 tokens per page (input + output), so the cost is low for personal use.
+- Using a vision LLM for OCR (sending images) raises the cost significantly. Use it only as a fallback when local OCR fails.
+- Server: my own PC is free; on a VPS without a GPU, processing is slow (can be tens of seconds per page).
 
-## 7. Risiko & Catatan
+## 7. Risks & Notes
 
-- **Kualitas OCR** untuk font miring, teks vertikal Jepang, dan teks di luar balon bisa jelek, jadi perlu toggle "lewati teks di luar balon".
-- **Typesetting** balon kecil dengan terjemahan panjang (Indonesia cenderung lebih panjang dari Jepang) butuh auto-shrink font dan hyphenation.
-- **Batas rate API LLM**, sehingga perlu retry dengan backoff.
-- **Pemakaian pribadi saja**, jadi jangan dipublikasikan atau dibagikan hasil terjemahannya (hak cipta).
+- **OCR quality** for slanted fonts, vertical Japanese text, and text outside bubbles can be poor, so a "lewati teks di luar balon" toggle is needed.
+- **Typesetting** small bubbles with long translations (Indonesian tends to be longer than Japanese) needs font auto-shrink and hyphenation.
+- **LLM API rate limits**, so retry with backoff is needed.
+- **Personal use only**, so do not publish or share the translations (copyright).
 
-## 8. Prompt Awal untuk Claude Code
+## 8. Initial Prompt for Claude Code
 
 ```
-Baca PLAN.md di root repo. Kita kerjakan Fase 0 dulu.
+Read PLAN.md in the repo root. We start with Phase 0.
 
-1. Tambahkan zyddnys/manga-image-translator sebagai git submodule di backend/engine.
-2. Baca README engine tersebut, lalu siapkan environment Python (venv) dan
-   install dependencies-nya sesuai instruksi resminya.
-3. Buat script backend/scripts/test_engine.py yang menerjemahkan semua gambar di
-   backend/storage/samples/ ke backend/storage/samples_out/ memakai translator
-   bawaan engine, lalu mencatat waktu proses per halaman.
-4. Buat CLAUDE.md berisi aturan kerja: Python 3.11+, type hints, FastAPI,
-   konfigurasi lewat .env, jangan commit API key, kode harus lengkap (bukan snippet).
+1. Add zyddnys/manga-image-translator as a git submodule in backend/engine.
+2. Read that engine's README, then set up a Python environment (venv) and
+   install its dependencies following its official instructions.
+3. Create the script backend/scripts/test_engine.py that translates every image in
+   backend/storage/samples/ into backend/storage/samples_out/ with the engine's
+   built-in translator, and logs the processing time per page.
+4. Create CLAUDE.md with the working rules: Python 3.11+, type hints, FastAPI,
+   configuration through .env, never commit API keys, code must be complete (not snippets).
 
-Jangan lanjut ke Fase 1 sebelum aku konfirmasi hasil tes Fase 0.
+Do not move on to Phase 1 until I confirm the Phase 0 test results.
 ```

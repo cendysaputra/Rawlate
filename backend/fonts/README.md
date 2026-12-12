@@ -1,7 +1,7 @@
-Font bawaan: Comic Neue (Regular & Bold), lisensi SIL Open Font License 1.1 (lihat OFL.txt).
-Sumber: https://github.com/google/fonts/tree/main/ofl/comicneue. Default typesetter: ComicNeue-Bold.
+Bundled font: Comic Neue (Regular & Bold), licensed under the SIL Open Font License 1.1 (see OFL.txt).
+Source: https://github.com/google/fonts/tree/main/ofl/comicneue. Typesetter default: ComicNeue-Bold.
 
-Taruh font tambahan (.ttf / .otf / .ttc) di folder ini, misalnya font komik gratis
-seperti "Komika", "Bangers", atau "CC Wild Words" (kalau punya lisensinya).
-Nama file tanpa ekstensi akan muncul di GET /fonts dan bisa dipilih per job.
-Font tambahan tidak di-commit.
+Put extra fonts (.ttf / .otf / .ttc) in this folder, for example free comic fonts
+such as "Komika", "Bangers", or "CC Wild Words" (if you have the license).
+The file name without extension will show up in GET /fonts and can be chosen per job.
+Extra fonts are not committed.

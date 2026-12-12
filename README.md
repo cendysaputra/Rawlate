@@ -89,7 +89,7 @@ Rough speed per tall webtoon strip (about 690×3900 px):
 - **CPU (2 vCPU cloud instance):** about 3 minutes. Inpainting takes most of it.
 - **GPU:** seconds per strip. With `ENGINE_BACKEND=modal`, pages run on a Modal GPU instead; see [docs/DOCS.md](docs/DOCS.md).
 
-Translating the text adds 1–3 seconds per page, depending on the provider.
+Translating the text adds 1 to 3 seconds per page, depending on the provider.
 
 **Phone.** Android 7.0 (API 24) or newer. The in-app browser needs the development or release build, not Expo Go.
 
