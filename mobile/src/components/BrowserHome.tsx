@@ -295,7 +295,7 @@ function RowCard({
 const styles = StyleSheet.create({
   pad: { marginHorizontal: 20 },
   topRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  logo: { width: 103, height: 40, marginLeft: -6 },
+  logo: { width: 88, height: 18 },
   sectionLeft: { flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 },
   sectionMark: { width: 5, height: 20, borderRadius: 3 },
   roundBtn: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center' },
