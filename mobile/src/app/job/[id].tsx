@@ -1,11 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, FlatList, Platform, StyleSheet, Text, View } from 'react-native';
-import { File, Paths } from 'expo-file-system';
 import { router, useLocalSearchParams } from 'expo-router';
-import * as Sharing from 'expo-sharing';
 
 import { Badge, Body, Button, Card, Chips, ErrorText, Label, ProgressBar, Screen, statusColor, useColors } from '@/components/ui';
-import { api, authHeaders, LANG_LABELS, STATUS_LABELS, url } from '@/lib/api';
+import { api, LANG_LABELS, STATUS_LABELS } from '@/lib/api';
 import { clockTime } from '@/lib/format';
 import { usePolling } from '@/lib/hooks';
 import { deleteOffline, offlineSupported, readOffline, saveOffline, type OfflineMeta } from '@/lib/offline';
@@ -37,7 +35,6 @@ export default function JobScreen() {
   const [savingOffline, setSavingOffline] = useState<string | null>(null);
   const [fonts, setFonts] = useState<string[]>([]);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [exporting, setExporting] = useState(false);
 
   useEffect(() => {
     readOffline(id).then(setOffline).catch(() => undefined);
@@ -66,36 +63,6 @@ export default function JobScreen() {
       deleteOffline(id);
       router.back();
     });
-  };
-
-  const exportCbz = async () => {
-    if (!job) return;
-    setExporting(true);
-    setActionError(null);
-    try {
-      const filename = `${job.name.replace(/[^\w.-]+/g, '_') || 'chapter'}.cbz`;
-      if (Platform.OS === 'web') {
-        const res = await fetch(url(settings, `/jobs/${id}/download`), { headers: authHeaders(settings) });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const blobUrl = URL.createObjectURL(await res.blob());
-        const a = document.createElement('a');
-        a.href = blobUrl;
-        a.download = filename;
-        a.click();
-        URL.revokeObjectURL(blobUrl);
-      } else {
-        const target = new File(Paths.cache, filename);
-        if (target.exists) target.delete();
-        const file = await File.downloadFileAsync(url(settings, `/jobs/${id}/download`), target, {
-          headers: authHeaders(settings),
-        });
-        await Sharing.shareAsync(file.uri, { mimeType: 'application/vnd.comicbook+zip', dialogTitle: filename });
-      }
-    } catch (e) {
-      setActionError((e as Error).message);
-    } finally {
-      setExporting(false);
-    }
   };
 
   const toggleOffline = async () => {
@@ -159,7 +126,7 @@ export default function JobScreen() {
               {job.fetch_error ? (
                 job.status === 'failed' ? <ErrorText>{job.fetch_error}</ErrorText> : <Body muted>{job.fetch_error}</Body>
               ) : null}
-              {editsPending ? <Body muted>Render ulang setelah edit sedang berjalan…</Body> : null}
+              {editsPending ? <Body muted>Render ulang sedang berjalan…</Body> : null}
               {error ? <ErrorText>{error}</ErrorText> : null}
             </Card>
 
@@ -170,7 +137,6 @@ export default function JobScreen() {
                 disabled={job.done_pages === 0}
                 style={{ flex: 1 }}
               />
-              <Button title="Unduh CBZ" kind="secondary" onPress={exportCbz} loading={exporting} disabled={!finished || !!editsPending} style={{ flex: 1 }} />
             </View>
             <View style={styles.actions}>
               {offlineSupported ? (
@@ -222,14 +188,6 @@ export default function JobScreen() {
               ) : null}
             </View>
             {item.status === 'failed' ? <Button title="Ulangi" small kind="secondary" onPress={() => retry(item)} /> : null}
-            {item.status === 'done' ? (
-              <Button
-                title="Edit"
-                small
-                kind="secondary"
-                onPress={() => router.push({ pathname: '/edit/[id]/[index]', params: { id, index: String(item.index) } })}
-              />
-            ) : null}
           </Card>
         )}
       />

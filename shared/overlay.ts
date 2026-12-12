@@ -9,7 +9,12 @@ export interface OverlayRegion {
   bg?: number[];
   /** Source glyph size */
   size?: number;
+  /** Plain bubble: a solid box blends in */
   bubble?: boolean;
+  /** Textured background: the source text to hide, in image pixels */
+  cover?: [number, number, number, number];
+  /** Colors around the cover: top, right, bottom, left */
+  edges?: number[][];
 }
 
 export interface PageOverlay {
@@ -39,6 +44,19 @@ function color(v: unknown): number[] | undefined {
   return out;
 }
 
+/** Cover and edge colors; both or neither. */
+function softFill(item: Record<string, unknown>): Pick<OverlayRegion, 'cover' | 'edges'> {
+  if (!Array.isArray(item.cover) || item.cover.length !== 4 || !Array.isArray(item.edges) || item.edges.length !== 4) {
+    return {};
+  }
+  const cover = item.cover.map(num);
+  const edges = item.edges.map(color);
+  if (cover.some((v) => v === null) || edges.some((c) => !c)) return {};
+  const [x1, y1, x2, y2] = cover as number[];
+  if (x2 <= x1 || y2 <= y1) return {};
+  return { cover: [x1, y1, x2, y2], edges: edges as number[][] };
+}
+
 /** Validate a server overlay. */
 export function parseOverlay(raw: unknown): PageOverlay | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -53,6 +71,7 @@ export function parseOverlay(raw: unknown): PageOverlay | null {
     if (box.some((v) => v === null)) continue;
     const [x1, y1, x2, y2] = box as number[];
     if (x2 <= x1 || y2 <= y1) continue;
+    const soft = softFill(item);
     regions.push({
       box: [x1, y1, x2, y2],
       text: item.text.slice(0, MAX_TEXT),
@@ -60,6 +79,7 @@ export function parseOverlay(raw: unknown): PageOverlay | null {
       bg: color(item.bg),
       size: num(item.size) ?? undefined,
       bubble: item.bubble === true,
+      ...soft,
     });
   }
   let spans: PageOverlay['spans'] = null;
@@ -93,7 +113,12 @@ export function groupOverlay(overlay: PageOverlay, position: number): OverlayGro
       group = { image, w: overlay.w, regions: [] };
       groups.set(image, group);
     }
-    group.regions.push({ ...region, box: [x1, y1 + dy, x2, y2 + dy] });
+    const moved: OverlayRegion = { ...region, box: [x1, y1 + dy, x2, y2 + dy] };
+    if (region.cover) {
+      const [cx1, cy1, cx2, cy2] = region.cover;
+      moved.cover = [cx1, cy1 + dy, cx2, cy2 + dy];
+    }
+    group.regions.push(moved);
   }
   return [...groups.values()];
 }
@@ -109,10 +134,15 @@ interface Layer {
 
 /** On-screen text never smaller than this */
 const MIN_SCREEN_PX = 9;
+/** Rim fade of a soft fill, share of its short side */
+const SOFT_BLUR = 0.1;
 const FONT = '"Comic Neue","Comic Sans MS","Chalkboard SE",system-ui,sans-serif';
 
 const rgb = (c: number[] | undefined, fallback: string, alpha = 1): string =>
   c ? `rgba(${c[0]},${c[1]},${c[2]},${alpha})` : fallback;
+
+/** How far two colors are apart. */
+const across = (a: number[], b: number[]): number => a.reduce((sum, v, i) => sum + Math.abs(v - b[i]), 0);
 
 export interface OverlayHost {
   /** Draw regions over an image; `key` groups them for removal. */
@@ -130,7 +160,7 @@ export function createOverlayHost(win: Window, doc: Document): OverlayHost {
   let timer = 0;
 
   const fit = (box: HTMLDivElement, scale: number): void => {
-    const span = box.firstElementChild as HTMLElement | null;
+    const span = box.lastElementChild as HTMLElement | null;
     if (!span) return;
     const width = box.clientWidth;
     const height = box.clientHeight;
@@ -153,6 +183,9 @@ export function createOverlayHost(win: Window, doc: Document): OverlayHost {
         const extra = span.offsetHeight - height;
         box.style.top = `${parseFloat(box.style.top) - extra / 2}px`;
         box.style.height = `${span.offsetHeight}px`;
+        // The fill stays over the source text
+        const fill = span.previousElementSibling as HTMLElement | null;
+        if (fill) fill.style.top = `${parseFloat(fill.style.top) + extra / 2}px`;
       }
     }
   };
@@ -179,7 +212,7 @@ export function createOverlayHost(win: Window, doc: Document): OverlayHost {
   const start = (): void => {
     if (root) return;
     root = doc.createElement('div');
-    root.setAttribute('data-panelingo-overlay', '');
+    root.setAttribute('data-rawlate-overlay', '');
     root.style.cssText =
       'all:initial;position:absolute;left:0;top:0;width:0;height:0;pointer-events:none;z-index:900;';
     doc.documentElement.appendChild(root);
@@ -225,17 +258,41 @@ export function createOverlayHost(win: Window, doc: Document): OverlayHost {
         const box = doc.createElement('div');
         box.dataset.key = key;
         if (region.size) box.dataset.size = String(region.size);
+        const soft = region.cover && region.edges;
         const radius = Math.round(Math.min(x2 - x1, y2 - y1) * (region.bubble ? 0.28 : 0.12));
         box.style.cssText =
           'all:initial;position:absolute;display:flex;align-items:center;justify-content:center;' +
           'box-sizing:border-box;overflow:visible;pointer-events:none;' +
           `left:${x1}px;top:${y1}px;width:${x2 - x1}px;height:${y2 - y1}px;border-radius:${radius}px;` +
-          `background:${rgb(region.bg, '#fff', region.bubble ? 1 : 0.88)};`;
+          `background:${soft ? 'transparent' : rgb(region.bg, '#fff', region.bubble ? 1 : 0.88)};`;
+        let halo = '';
+        if (region.cover && region.edges) {
+          // Patch in the surrounding colors along their stronger slope, faded at the rim,
+          // over the source text only
+          const [cx1, cy1, cx2, cy2] = region.cover;
+          const [top, right, bottom, left] = region.edges;
+          const blur = Math.max(2, Math.round(Math.min(cx2 - cx1, cy2 - cy1) * SOFT_BLUR));
+          const fill = doc.createElement('div');
+          fill.style.cssText =
+            'all:initial;position:absolute;pointer-events:none;' +
+            `left:${cx1 - x1 - blur}px;top:${cy1 - y1 - blur}px;` +
+            `width:${cx2 - cx1 + 2 * blur}px;height:${cy2 - cy1 + 2 * blur}px;` +
+            `border-radius:${2 * blur}px;filter:blur(${blur}px);` +
+            `background:${
+              across(left, right) > across(top, bottom)
+                ? `linear-gradient(to right,${rgb(left, '#fff')},${rgb(right, '#fff')})`
+                : `linear-gradient(to bottom,${rgb(top, '#fff')},${rgb(bottom, '#fff')})`
+            };`;
+          box.appendChild(fill);
+          // Text may run past the patch: outline it in the patch color
+          const c = rgb(region.bg, '#fff');
+          halo = `position:relative;text-shadow:0 0 .08em ${c},0 0 .16em ${c},0 0 .28em ${c},0 0 .45em ${c};`;
+        }
         const span = doc.createElement('span');
         span.textContent = region.text;
         span.style.cssText =
           'all:initial;display:block;max-width:100%;text-align:center;' +
-          `font-family:${FONT};font-weight:700;line-height:1.15;color:${rgb(region.fg, '#000')};`;
+          `font-family:${FONT};font-weight:700;line-height:1.15;color:${rgb(region.fg, '#000')};${halo}`;
         box.appendChild(span);
         layer.el.appendChild(box);
         layer.pending.push(box);

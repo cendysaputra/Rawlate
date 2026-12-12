@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Panelingo",
+    "name": "Rawlate",
     "slug": "panelingo",
     "owner": "cendysaputra-team",
     "version": "1.0.0",
@@ -9,13 +9,14 @@
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.panelingo.app",
+      "bundleIdentifier": "com.rawlate.app",
       "infoPlist": {
         "NSAppTransportSecurity": {
           "NSAllowsArbitraryLoads": true
         },
         "NSPhotoLibraryUsageDescription": "Pilih halaman manga dari galeri untuk diterjemahkan."
-      }
+      },
+      "buildNumber": "1"
     },
     "android": {
       "adaptiveIcon": {
@@ -24,7 +25,8 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.panelingo.app"
+      "package": "com.rawlate.app",
+      "versionCode": 1
     },
     "web": {
       "favicon": "./assets/favicon.png",
@@ -72,14 +74,26 @@
         {
           "android": {
             "usesCleartextTraffic": true,
-            "buildArchs": ["arm64-v8a"],
+            "buildArchs": [
+              "arm64-v8a"
+            ],
             "enableMinifyInReleaseBuilds": true,
             "enableShrinkResourcesInReleaseBuilds": true
           }
         }
-      ]
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash.png",
+          "imageWidth": 220,
+          "resizeMode": "contain",
+          "backgroundColor": "#ffffff"
+        }
+      ],
+      "expo-font"
     ],
-    "scheme": "panelingo",
+    "scheme": "rawlate",
     "experiments": {
       "typedRoutes": false
     },

@@ -57,3 +57,33 @@ test('group overlay: stitched strip maps back to source images', () => {
     ],
   });
 });
+
+test('parse overlay: soft fill needs a cover and four edge colors', () => {
+  const edges = [[10, 10, 10], [20, 20, 20], [30, 30, 30], [40, 40, 400]];
+  const base = { box: [10, 10, 90, 200], text: 'Halo' };
+  const parsed = overlay.parseOverlay({
+    index: 1,
+    w: 800,
+    h: 1200,
+    regions: [
+      { ...base, cover: [40, 10, 60, 200], edges },
+      { ...base, cover: [40, 10, 60, 200] },
+      { ...base, cover: [60, 10, 40, 200], edges },
+      { ...base, cover: [40, 10, 60, 200], edges: edges.slice(1) },
+    ],
+  });
+  assert.deepEqual(parsed.regions[0].cover, [40, 10, 60, 200]);
+  assert.deepEqual(parsed.regions[0].edges[3], [40, 40, 255]);
+  for (const r of parsed.regions.slice(1)) assert.ok(r.cover === undefined && r.edges === undefined);
+});
+
+test('group overlay: the cover moves with its box', () => {
+  const spans = [
+    [2, 200, 0, 100],
+    [3, 0, 100, 300],
+  ];
+  const soft = { ...region(150, 250), cover: [40, 160, 60, 240], edges: [[0, 0, 0], [0, 0, 0], [9, 9, 9], [9, 9, 9]] };
+  const [group] = overlay.groupOverlay({ index: 1, w: 690, h: 400, regions: [soft], spans }, 0);
+  assert.deepEqual(group.regions[0].box, [10, 50, 90, 150]);
+  assert.deepEqual(group.regions[0].cover, [40, 60, 60, 140]);
+});

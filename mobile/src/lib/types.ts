@@ -57,20 +57,6 @@ export interface Job {
   cover?: string;
 }
 
-export interface Region {
-  id: number;
-  text: string;
-  translation: string;
-}
-
-export interface PageText {
-  index: number;
-  status: JobStatus;
-  edited: boolean;
-  rerender_pending: boolean;
-  regions: Region[];
-}
-
 export interface Health {
   status: string;
   version: string;

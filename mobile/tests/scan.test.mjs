@@ -107,3 +107,9 @@ test('stacked pages still follow the screen', () => {
   const picked = scan.pickChapterImages(pages).map((k) => pages[k].src);
   assert.deepEqual(picked, ['https://s.test/ch/1.jpg', 'https://s.test/ch/2.jpg', 'https://s.test/ch/3.jpg']);
 });
+
+test('pages on one row follow the page order, ltr or rtl', () => {
+  const page = (src, left) => ({ src, w: 800, h: 1200, width: 400, top: 100, left });
+  const items = [page('https://c.test/a.jpg', 400), page('https://c.test/b.jpg', 0)];
+  assert.deepEqual(scan.pickChapterImages(items).map((k) => items[k].src.slice(-5)), ['a.jpg', 'b.jpg']);
+});

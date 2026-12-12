@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import secrets
 import threading
 import time
@@ -24,6 +25,8 @@ MAX_TRACKED_CLIENTS = 10_000
 # Multipart overhead
 BODY_OVERHEAD_BYTES = 1024 * 1024
 SMALL_BODY_BYTES = 1024 * 1024
+# New job, or more pages for one
+UPLOAD_PATH_RE = re.compile(r"/jobs(/[^/]+/pages)?")
 
 
 def key_status(settings: Settings, provided: str | None) -> KeyStatus:
@@ -141,7 +144,7 @@ class ApiGuard:
                 await reject(401, "Missing or invalid X-API-Key")
                 return
 
-        uploads = method == "POST" and scope["path"].rstrip("/") == "/jobs"
+        uploads = method == "POST" and UPLOAD_PATH_RE.fullmatch(scope["path"].rstrip("/")) is not None
         limit = self.settings.max_upload_mb * 1024 * 1024 + BODY_OVERHEAD_BYTES if uploads else SMALL_BODY_BYTES
         too_large = f"Request body exceeds the limit ({limit // (1024 * 1024)} MB)"
         declared = headers.get("content-length", "")

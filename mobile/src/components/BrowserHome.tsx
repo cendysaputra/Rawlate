@@ -1,14 +1,13 @@
 import { useState, type ReactNode } from 'react';
-import { Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
 
 import { SiteIcon } from './SiteIcon';
-import { BrandView, useColors, WEB_THUMB } from './ui';
+import { BrandView, useColors } from './ui';
 import { hostOf, QUICK_SITES, type SiteEntry, type SiteKind } from '@/lib/browserData';
-import { useSettings } from '@/lib/settings';
 
 type Filter = 'semua' | SiteKind;
 
@@ -51,7 +50,6 @@ export function BrowserHome({
   placeholder?: string;
 }) {
   const c = useColors();
-  const { settings, update } = useSettings();
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<Filter>('semua');
   const sites = QUICK_SITES.filter((s) => filter === 'semua' || s.kind === filter);
@@ -67,15 +65,15 @@ export function BrowserHome({
           source={require('../../assets/images/logo.png')}
           style={styles.logo}
           contentFit="contain"
-          accessibilityLabel="Panelingo"
+          accessibilityLabel="Rawlate"
         />
         <Pressable
           onPress={() => router.navigate('/settings')}
           hitSlop={10}
           accessibilityLabel="Pengaturan"
-          style={[styles.roundBtn, { backgroundColor: c.card }]}
+          style={styles.roundBtn}
         >
-          <Ionicons name="options-outline" size={19} color={c.text} />
+          <Ionicons name="options-outline" size={27} color={c.text} />
         </Pressable>
       </View>
 
@@ -159,34 +157,21 @@ export function BrowserHome({
       {bookmarks.length > 0 ? (
         <>
           <SectionHead title="Bookmark" />
-          <View style={styles.pad}>
-            {bookmarks.map((b) => (
-              <RowCard
-                key={b.url}
-                url={b.url}
-                image={b.image}
-                title={b.title}
-                sub={hostOf(b.url)}
-                onPress={() => onOpen(b.url)}
-              />
+          <View style={[styles.pad, styles.outlineCard, { borderColor: c.border, backgroundColor: c.surface }]}>
+            {bookmarks.map((b, k) => (
+              <View key={b.url} style={k > 0 ? [styles.divider, { borderColor: c.border }] : undefined}>
+                <RowCard
+                  url={b.url}
+                  image={b.image}
+                  title={b.title}
+                  sub={hostOf(b.url)}
+                  onPress={() => onOpen(b.url)}
+                />
+              </View>
             ))}
           </View>
         </>
       ) : null}
-
-      <View style={[styles.pad, styles.toggleCard, { backgroundColor: c.card }]}>
-        <View style={{ flex: 1 }}>
-          <Text style={{ color: c.text, fontWeight: '500', fontSize: 15 }}>Terjemah otomatis</Text>
-          <Text style={{ color: c.muted, fontSize: 12, marginTop: 2 }}>Saat chapter dibuka</Text>
-        </View>
-        <Switch
-          value={settings.autoTranslate}
-          onValueChange={(v) => update({ autoTranslate: v })}
-          trackColor={{ true: c.brand, false: c.border }}
-          thumbColor={settings.autoTranslate ? c.accent : '#ffffff'}
-          {...WEB_THUMB}
-        />
-      </View>
 
     </ScrollView>
   );
@@ -272,7 +257,7 @@ function RowCard({
         {image ? (
           <Image source={{ uri: image }} style={StyleSheet.absoluteFill} contentFit="cover" />
         ) : (
-          <SiteIcon url={url} size={30} />
+          <SiteIcon url={url} size={58} />
         )}
       </View>
       <View style={{ flex: 1, gap: 3 }}>
@@ -295,7 +280,7 @@ function RowCard({
 const styles = StyleSheet.create({
   pad: { marginHorizontal: 20 },
   topRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  logo: { width: 103, height: 40, marginLeft: -6 },
+  logo: { width: 88, height: 18 },
   sectionLeft: { flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 },
   sectionMark: { width: 5, height: 20, borderRadius: 3 },
   roundBtn: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center' },
@@ -350,5 +335,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   tag: { alignSelf: 'flex-start', borderRadius: 9, paddingHorizontal: 7, paddingVertical: 2, marginTop: 2 },
-  toggleCard: { marginTop: 22, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16, borderRadius: 20 },
+  // Line only, white inside; same radius as the other cards
+  outlineCard: { borderWidth: 1, borderRadius: 20, paddingHorizontal: 12, paddingVertical: 4 },
+  divider: { borderTopWidth: StyleSheet.hairlineWidth },
 });

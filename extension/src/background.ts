@@ -407,7 +407,9 @@ async function translate(run: Run, scan: Scanned): Promise<void> {
       if (!prefetch) {
         setState(run, {
           phase: 'error',
-          message: 'Gambar tidak bisa diambil. Beri izin akses ke host gambar lalu coba lagi.',
+          message: failedHosts.length
+            ? `Gambar dari ${failedHosts.slice(0, 2).join(', ')} tidak bisa diambil. Klik ikon Rawlate di toolbar, pilih Izinkan gambar, lalu Coba lagi.`
+            : 'Gambar tidak bisa diambil. Klik ikon Rawlate di toolbar, pilih Izinkan gambar, lalu Coba lagi.',
           blockedHosts: failedHosts,
         });
       }

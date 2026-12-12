@@ -1,271 +1,278 @@
-# Dokumentasi Panelingo
+# Rawlate Documentation
 
-Satu berkas untuk semua catatan teknis: backend, penerjemah LLM, app, keamanan, hasil uji, dan rencana lanjutan. Rencana per fase ada di [`PLAN.md`](../PLAN.md).
+One file for all technical notes: backend, LLM translator, app, security, test results, and future plans. The per-phase plan is in [`PLAN.md`](../PLAN.md).
 
-## 1. Menjalankan
+## 1. Running
 
 Backend:
 ```bash
 cd backend && source .venv/bin/activate
 pip install -r engine/requirements.txt -r requirements.txt
-cp .env.example .env          # isi API_KEY dan kunci LLM
+cp .env.example .env          # fill in API_KEY and the LLM key
 uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
-Dengan Docker:
+With Docker:
 ```bash
 cd backend
 docker compose up --build                                                   # CPU
 docker compose -f docker-compose.yml -f docker-compose.gpu.yml up --build   # GPU NVIDIA
 ```
-App (butuh development build, bukan Expo Go):
+App (needs a development build, not Expo Go):
 ```bash
 cd mobile && npm install
 npx expo run:android
 ```
-HP dan PC harus satu jaringan. Isi Pengaturan → alamat backend `http://<IP-PC>:8000` dan `API_KEY`.
+The phone and the PC must be on the same network. In Settings, fill in the backend address `http://<IP-PC>:8000` and the `API_KEY`.
 
-Model engine (deteksi, OCR, inpainting) diunduh otomatis ke `backend/engine/models` saat pertama jalan (beberapa GB). `HF_HUB_DISABLE_XET=1` disetel supaya unduhan HuggingFace lewat HTTPS biasa.
+Engine models (detection, OCR, inpainting) are downloaded automatically to `backend/engine/models` on the first run (several GB). `HF_HUB_DISABLE_XET=1` is set so HuggingFace downloads go over plain HTTPS.
 
-## 2. Penerjemah LLM
+## 2. LLM translator
 
-Kode: `app/pipeline/llm_translator.py`, `app/pipeline/prompt.py`, pemilihan provider di `app/config.py`.
+Code: `app/pipeline/llm_translator.py`, `app/pipeline/prompt.py`, provider selection in `app/config.py`.
 
-- Semua teks satu halaman dikirim dalam satu request sebagai JSON `[{id, text}]`, sesuai urutan baca dari engine.
-- Prompt mengatur gaya santai, honorifik (`keep`/`adapt`), dan SFX. SFX yang dilewati dikembalikan sebagai string kosong sehingga teks aslinya dibiarkan di gambar.
-- Output divalidasi: JSON valid, tidak ada id hilang, dobel, atau asing. Kalau gagal, request diulang dengan catatan error (`LLM_MAX_RETRIES`).
-- Glosarium per judul (SQLite) disisipkan ke prompt.
+- All text on one page is sent in a single request as JSON `[{id, text}]`, in the reading order from the engine.
+- The prompt sets a casual style, honorifics (`keep`/`adapt`), and SFX. Skipped SFX are returned as empty strings, so the original text stays in the image.
+- Output is validated: valid JSON, with no missing, duplicate, or unknown ids. On failure, the request is repeated with an error note (`LLM_MAX_RETRIES`).
+- The per-title glossary (SQLite) is inserted into the prompt.
 
-### Provider dan model
+### Providers and models
 
-| `LLM_PROVIDER` | Protokol | Base URL bawaan |
+| `LLM_PROVIDER` | Protocol | Default base URL |
 |---|---|---|
-| `claude` (bawaan) | Anthropic Messages | bawaan SDK |
-| `openai` | Chat Completions | bawaan SDK, atau `LLM_BASE_URL` untuk server lain |
+| `claude` (default) | Anthropic Messages | SDK default |
+| `openai` | Chat Completions | SDK default, or `LLM_BASE_URL` for another server |
 | `openrouter` | Chat Completions | `https://openrouter.ai/api/v1` |
 | `gemini` | Chat Completions | `https://generativelanguage.googleapis.com/v1beta/openai/` |
 | `deepseek` | Chat Completions | `https://api.deepseek.com` |
 | `groq` | Chat Completions | `https://api.groq.com/openai/v1` |
 | `mistral` | Chat Completions | `https://api.mistral.ai/v1` |
 | `xai` | Chat Completions | `https://api.x.ai/v1` |
-| `ollama` | Chat Completions | `http://localhost:11434/v1` (tanpa kunci) |
+| `ollama` | Chat Completions | `http://localhost:11434/v1` (no key) |
 
-Variabel `.env`:
-- `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY`: provider bawaan, nama model menurut provider itu, dan kuncinya.
-- `LLM_BASE_URL`: untuk server OpenAI-compatible lain (`LLM_PROVIDER=openai`), atau menimpa URL bawaan.
-- `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENAI_API_BASE`: kunci khusus provider. Kalau diisi, sebuah job boleh memilih provider itu walau bukan bawaan.
-- `LLM_ALLOWED_MODELS`: daftar model yang boleh diminta per job (dipisah koma). Kosong berarti bebas.
-- `LLM_EFFORT`: hanya untuk Claude.
+`.env` variables:
+- `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY`: the default provider, the model name as that provider names it, and its key.
+- `LLM_BASE_URL`: for another OpenAI-compatible server (`LLM_PROVIDER=openai`), or to override the default URL.
+- `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENAI_API_BASE`: provider-specific keys. If set, a job may choose that provider even if it is not the default.
+- `LLM_ALLOWED_MODELS`: models that may be requested per job (comma-separated). Empty means any.
+- `LLM_EFFORT`: Claude only.
 
-Model per job diisi di Pengaturan app: `nama-model` (provider bawaan) atau `provider:nama-model`, misalnya `claude:claude-haiku-5-5`. Awalan hanya dianggap provider kalau namanya dikenal, jadi id seperti `llama3:8b` tetap utuh. Kunci dan base URL selalu dari `.env`; app tidak bisa mengirim URL.
+The per-job model is set in the app's Settings: `nama-model` (default provider) or `provider:nama-model`, for example `claude:claude-haiku-5-5`. A prefix is treated as a provider only if the name is known, so ids like `llama3:8b` stay intact. Keys and base URLs always come from `.env`; the app cannot send a URL.
 
-Penyesuaian otomatis:
-- Claude: request memakai adaptive thinking, effort, structured output, dan server-side fallback. Kalau model menolak parameter itu (400), request diulang dalam bentuk polos dan seterusnya memakai bentuk polos.
-- OpenAI-compatible: memakai `response_format=json_object`. Kalau server menolaknya, request diulang tanpa itu.
-- Parser menerima output yang dibungkus code fence, tag `<think>`, atau kalimat pembuka.
+Automatic adjustments:
+- Claude: requests use adaptive thinking, effort, structured output, and server-side fallback. If the model rejects those parameters (400), the request is repeated in plain form, and plain form is used from then on.
+- OpenAI-compatible: uses `response_format=json_object`. If the server rejects it, the request is repeated without it.
+- The parser accepts output wrapped in a code fence, `<think>` tags, or an opening sentence.
 
 ## 3. Backend API
 
-Semua endpoint kecuali `/health` wajib header `X-API-Key`.
+All endpoints except `/health` require the `X-API-Key` header.
 
-| Endpoint | Fungsi |
+| Endpoint | Function |
 |---|---|
-| `GET /health` | Status server. Detail (LLM, GPU, antrean) hanya dengan kunci yang benar. |
-| `POST /jobs` | Unggah gambar atau CBZ/ZIP, buat job. |
-| `POST /jobs/from-url` | Body JSON `{url, source_lang?, honorifics?, translate_sfx?, title?, name?, stitch?, …}`. Server mengambil chapter sendiri (cadangan tanpa app/ekstensi). Balas 202 dengan `stage: "fetching"`; link yang sudah pernah diterjemahkan dipakai ulang (`reused: true`). |
-| `POST /jobs/from-images` | Body JSON `{page_url, image_urls[], source_lang?, honorifics?, translate_sfx?, font?, model?, name?, stitch?}`. Server mengunduh gambar yang sudah ditemukan app (Referer = `page_url`), jadi HP tidak perlu upload. Balas 201 seperti `POST /jobs`; 422 kalau ada gambar yang gagal diunduh (app lalu upload sendiri). Dimatikan bersama link kalau `FETCH_MAX_JOBS_PER_HOUR=0`. |
-| `GET`/`DELETE /jobs/{id}` | Detail atau hapus job. |
-| `GET /jobs/{id}/pages/{n}` (+ `/original`, `/text`) | Hasil, gambar asli, teks balon. |
-| `GET /jobs/{id}/pages/{n}/overlay` | Kotak teks terjemahan (`w`, `h`, `regions[]` berisi `box`, `text`, `fg`, `bg`; `spans` untuk strip webtoon). 409 kalau belum siap. |
-| `PUT /jobs/{id}/pages/{n}/text` | Edit balon, render ulang tanpa LLM. |
-| `POST /jobs/{id}/pages/{n}/retry` | Ulangi halaman gagal. |
-| `POST /jobs/{id}/font` | Ganti font, render ulang. |
-| `GET /jobs/{id}/download` | Unduh CBZ. |
-| `GET /library`, `GET /fonts` | Daftar chapter, daftar font. |
-| `/titles`, `/titles/{id}/glossary` | Judul dan glosarium. |
+| `GET /health` | Server status. Details (LLM, GPU, queue) only with the correct key. |
+| `POST /jobs` | Upload images or a CBZ/ZIP, create a job. |
+| `POST /jobs/from-url` | JSON body `{url, source_lang?, honorifics?, translate_sfx?, title?, name?, stitch?, …}`. The server fetches the chapter itself (fallback without the app/extension). Replies 202 with `stage: "fetching"`; a link that was translated before is reused (`reused: true`). |
+| `POST /jobs/from-images` | JSON body `{page_url, image_urls[], source_lang?, honorifics?, translate_sfx?, font?, model?, name?, stitch?}`. The server downloads the images the app already found (Referer = `page_url`), so the phone does not need to upload. Replies 201 like `POST /jobs`; 422 if any image fails to download (the app then uploads them itself). Disabled together with links when `FETCH_MAX_JOBS_PER_HOUR=0`. |
+| `POST /jobs/{id}/pages` | Add pages to an existing job (image upload). Returns the job + `added[]`: the page number of each image, in file name order. Images already in the job are not added again, so resending is safe. Jobs from webtoon stitching are rejected (409). |
+| `POST /jobs/{id}/pages/from-images` | Same, with JSON body `{page_url, image_urls[]}`; the server downloads the images. |
+| `GET`/`DELETE /jobs/{id}` | Job details or delete the job. |
+| `GET /jobs/{id}/pages/{n}` (+ `/original`, `/text`) | Result, original image, bubble text. |
+| `GET /jobs/{id}/pages/{n}/overlay` | Translated text boxes (`w`, `h`, `regions[]` with `box`, `text`, `fg`, `bg`; on textured or gradient backgrounds there is also `cover`, the original text area that gets covered, and `edges`, the colors around it: top, right, bottom, left; `spans` for webtoon strips). 409 if not ready yet. |
+| `PUT /jobs/{id}/pages/{n}/text` | Change a bubble's translation, re-render without the LLM. Not used by the app. |
+| `POST /jobs/{id}/pages/{n}/retry` | Retry a failed page. |
+| `POST /jobs/{id}/font` | Change the font, re-render. |
+| `GET /jobs/{id}/download` | Download CBZ. Not used by the app. |
+| `GET /library`, `GET /fonts` | Chapter list, font list. |
+| `/titles`, `/titles/{id}/glossary` | Titles and glossary. |
 
-- **Antrean** (`app/services/worker.py`): satu worker membaca antrean dari SQLite, jadi antrean selamat saat restart. Satu halaman gagal tidak menghentikan halaman lain.
-- **Dua tahap** (`FAST_OVERLAY=true`, bawaan): worker lebih dulu menjalankan deteksi, OCR, dan LLM untuk semua halaman, lalu menyimpan kotak teks per halaman (`pages[].overlay: true`). Baru setelah itu halaman dirender (inpainting + typeset) memakai terjemahan yang sudah tersimpan, tanpa memanggil LLM lagi. Browser di app menempel kotak teks itu di atas gambar asli sambil menunggu hasil render, lalu menggantinya. Halaman tanpa teks langsung selesai di tahap pertama. Harganya: deteksi dan OCR jalan dua kali per halaman. `FAST_OVERLAY=false` kembali ke satu tahap.
-- **Unggahan** (`app/services/storage.py`): berkas tersembunyi dan `__MACOSX` dibuang, urutan natural (`1, 2, 10`), batas ukuran dan jumlah halaman.
-- **Cache**: kunci = hash gambar + opsi + glosarium + font + provider + model. Halaman yang sama dengan opsi sama tidak dikirim ke LLM lagi.
-- **Webtoon** (`app/services/webtoon.py`): potongan berlebar sama disambung lalu dipotong ulang di celah panel.
-- **Tahap job**: `GET /jobs/{id}` dan `/library` memuat `stage` (`fetching`, `downloading`, `translating`, `done`, `failed`) dan `fetch_error` (alasan link gagal, atau jumlah gambar yang dilewati).
-- **URL sumber** dinormalisasi (tanpa `#fragment`, `utm_*`, slash akhir; host huruf kecil) sebelum disimpan dan dicari, jadi chapter yang sama dari app, ekstensi, atau link memakai hasil yang sama. Hash route (`#/chapter/5`, `#!/chapter/5`) tetap dipertahankan karena menandai chapter yang berbeda. Aturan TS dan Python dijaga sama lewat `shared/fixtures/urls/normalize.json`.
+- **Queue** (`app/services/worker.py`): one worker reads the queue from SQLite, so the queue survives a restart. One failed page does not stop the other pages.
+- **Two stages** (`FAST_OVERLAY=true`, default): the worker first runs detection, OCR, and the LLM for all pages, then saves the text boxes per page (`pages[].overlay: true`). Only after that are pages rendered (inpainting + typeset) using the saved translations, without calling the LLM again. The app's browser places those text boxes over the original image while waiting for the render, then replaces them. Plain bubbles are covered with a box in the bubble's color. Textured backgrounds, gradients, or artwork are covered only in the original text area, with the surrounding color fading at the edges, and the translated text gets an outline. Pages with no text finish in the first stage. The cost: detection and OCR run twice per page. `FAST_OVERLAY=false` goes back to a single stage.
+- **Uploads** (`app/services/storage.py`): hidden files and `__MACOSX` are dropped, natural ordering (`1, 2, 10`), limits on size and page count.
+- **Cache**: key = image hash + options + glossary + font + provider + model. The same page with the same options is not sent to the LLM again.
+- **Webtoon** (`app/services/webtoon.py`): slices of the same width are stitched, then re-cut at panel gaps.
+- **Job stage**: `GET /jobs/{id}` and `/library` include `stage` (`fetching`, `downloading`, `translating`, `done`, `failed`) and `fetch_error` (why a link failed, or how many images were skipped).
+- **Source URLs** are normalized (no `#fragment`, `utm_*`, or trailing slash; lowercase host) before they are saved and looked up, so the same chapter from the app, the extension, or a link uses the same result. Hash routes (`#/chapter/5`, `#!/chapter/5`) are kept because they mark different chapters. The TS and Python rules are kept identical through `shared/fixtures/urls/normalize.json`.
 
-### Ambil dari link (`app/services/fetcher/`)
+### Fetch from a link (`app/services/fetcher/`)
 
-Cadangan untuk versi web tanpa ekstensi. Banyak situs memblokir IP datacenter atau memuat gambar lewat JavaScript; untuk situs seperti itu pesan galatnya menyarankan app atau ekstensi.
+Fallback for the web version without the extension. Many sites block datacenter IPs or load images through JavaScript; for those sites the error message suggests the app or the extension.
 
-- `guard.py`: hanya `http`/`https` port 80/443, tanpa user:pass, tolak `localhost`/`*.internal`/nama satu label. IP dicek **saat koneksi dibuka** (backend jaringan httpcore khusus), jadi redirect dan DNS rebinding ke IP privat, loopback, link-local (metadata cloud), CGNAT, atau jaringan privat Railway (IPv6 ULA) ditolak. Proxy dari environment diabaikan.
-- `client.py`: redirect diikuti manual (maks 5, tiap tujuan dicek ulang), batas ukuran HTML (`FETCH_MAX_HTML_MB`) dan gambar, timeout (`FETCH_TIMEOUT_SECONDS`), User-Agent browser (`FETCH_USER_AGENT`), cookie per job, `Referer` = URL chapter, unduh paralel terbatas (`FETCH_CONCURRENCY`) dengan jeda kecil per host, retry dengan backoff untuk 429/5xx, cek magic bytes.
-- `extract.py`: port dari `shared/scan.ts` (atribut lazy, `srcset` terbesar, `<noscript>`, URL gambar di `<script>`, buang logo/iklan, kelompok gambar sefolder terbesar, minimal 2). Diuji dengan fixture HTML yang sama dengan app/ekstensi.
-- `runner.py`: satu fetch per situs sekaligus; gambar yang gagal dilewati; hasil diserahkan ke pipeline biasa (sambung webtoon → antrean). Batas `FETCH_MAX_JOBS_PER_HOUR` (0 = fitur mati). Satu job link dibatasi `FETCH_TOTAL_SECONDS` (bawaan 300; situs yang mengirim data sangat lambat tidak menahan job selamanya), dan paling banyak `FETCH_PARALLEL_JOBS` job link berjalan bersamaan (bawaan 2, menjaga memori). Parsing HTML, validasi, dan penyimpanan berjalan di thread terpisah supaya API tetap responsif. Fetch yang terputus karena restart ditandai gagal.
+- `guard.py`: only `http`/`https` on port 80/443, no user:pass, rejects `localhost`/`*.internal`/single-label names. The IP is checked **when the connection is opened** (a custom httpcore network backend), so redirects and DNS rebinding to private IPs, loopback, link-local (cloud metadata), CGNAT, or the Railway private network (IPv6 ULA) are rejected. Proxies from the environment are ignored.
+- `client.py`: redirects followed manually (max 5, each target checked again), size limits for HTML (`FETCH_MAX_HTML_MB`) and images, timeout (`FETCH_TIMEOUT_SECONDS`), browser User-Agent (`FETCH_USER_AGENT`), per-job cookies, `Referer` = chapter URL, limited parallel downloads (`FETCH_CONCURRENCY`) with a small delay per host, retry with backoff for 429/5xx, magic bytes check.
+- `extract.py`: port of `shared/scan.ts` (lazy attributes, largest `srcset`, `<noscript>`, image URLs in `<script>`, drop logos/ads, largest group of images from the same folder, at least 2). Tested with the same HTML fixtures as the app/extension.
+- `runner.py`: one fetch per site at a time; failed images are skipped; the result is handed to the normal pipeline (webtoon stitching → queue). Limit `FETCH_MAX_JOBS_PER_HOUR` (0 = feature off). One link job is limited by `FETCH_TOTAL_SECONDS` (default 300; a site that sends data very slowly does not hold a job forever), and at most `FETCH_PARALLEL_JOBS` link jobs run at the same time (default 2, to save memory). HTML parsing, validation, and saving run in a separate thread so the API stays responsive. A fetch cut off by a restart is marked failed.
 
-### Kuota LLM dan server
+### LLM and server quota
 
-- `DAILY_PAGE_LIMIT` (0 = tanpa batas): jumlah halaman per hari yang dikirim ke LLM. Kalau tercapai, halaman baru **ditahan** (job tetap "Diproses", tidak gagal) sampai hari kuota berganti pada `DAILY_RESET_HOUR_UTC` (bawaan 8 = tengah malam waktu Pasifik, saat kuota harian Gemini gratis direset). Respons job memuat `quota_wait_until`; app dan ekstensi menampilkan jam lanjutnya. Halaman dari cache, halaman tanpa teks, dan render ulang setelah edit tidak dihitung dan tidak ditahan (halaman yang hasilnya sudah ada di cache tetap selesai walau kuota habis). Retry manual pada halaman mengulang hitungan penundaan 429.
-- Contoh: kuota Gemini Flash Lite gratis (cek angkanya di Google AI Studio) dikurangi cadangan untuk retry, mis. `DAILY_PAGE_LIMIT=400` kalau kuotanya 500 request/hari.
-- Halaman tanpa teks tidak dikirim ke LLM (dicek di `LLMTranslator.translate_page`).
-- 429 dari LLM: translator mencoba lagi beberapa kali dalam satu request (5–40 detik). Kalau masih 429, halaman **tertunda** (kembali ke antrean dengan pesan "Tertunda…") dan dicoba lagi otomatis setelah 1, 2, 4 … maks 60 menit; setelah 24 kali baru ditandai gagal.
-- `/health` (dengan kunci) melaporkan `quota` (terpakai/batas/jam reset) dan `storage` (sisa disk, `low` kalau < 500 MB atau < 10%, ukuran folder model, apakah model ada di volume). App (Pengaturan) dan ekstensi (tes koneksi) memberi peringatan kalau ruang hampir penuh.
-- **Lokasi model engine**: engine mengunduh model saat pertama dipakai ke `backend/engine/models` (di image: `/app/engine/models`), yaitu di luar volume. Setiap container baru (redeploy) mengunduh ulang, dan halaman pertama setelahnya lambat. `ENGINE_MODEL_DIR=/app/storage/models` menyimpannya di volume Railway. Ukuran sebenarnya terlihat di `/health` → `storage.models_mb` setelah satu chapter diterjemahkan; pindahkan ke volume kalau sisa volume 5 GB masih cukup setelah dikurangi ukuran itu.
+- `DAILY_PAGE_LIMIT` (0 = no limit): the number of pages per day sent to the LLM. When it is reached, new pages are **held** (the job stays "Diproses" (Processing), it does not fail) until the quota day changes at `DAILY_RESET_HOUR_UTC` (default 8 = midnight Pacific time, when the free Gemini daily quota resets). The job response includes `quota_wait_until`; the app and the extension show when it resumes. Pages from the cache, pages with no text, and re-renders after an edit are not counted and not held (a page whose result is already in the cache still finishes even when the quota is used up). A manual retry on a page resets the 429 delay count.
+- Example: the free Gemini Flash Lite quota (check the number in Google AI Studio) minus a reserve for retries, e.g. `DAILY_PAGE_LIMIT=400` if the quota is 500 requests/day.
+- Pages with no text are not sent to the LLM (checked in `LLMTranslator.translate_page`).
+- 429 from the LLM: the translator retries several times within one request (5 to 40 seconds). If it still gets 429, the page is **deferred** (back in the queue with the message "Tertunda…" (Deferred)) and retried automatically after 1, 2, 4 … up to 60 minutes; only after 24 attempts is it marked failed.
+- `/health` (with the key) reports `quota` (used/limit/reset hour) and `storage` (free disk, `low` if < 500 MB or < 10%, model folder size, whether the models are on the volume). The app (Settings) and the extension (connection test) warn when space is nearly full.
+- **Engine model location**: the engine downloads models on first use to `backend/engine/models` (in the image: `/app/engine/models`), which is outside the volume. Every new container (redeploy) downloads them again, and the first page after that is slow. `ENGINE_MODEL_DIR=/app/storage/models` stores them on the Railway volume. The actual size shows in `/health` → `storage.models_mb` after one chapter is translated; move them to the volume if the remaining space on the 5 GB volume is still enough after subtracting that size.
 
-### Engine di GPU Modal (`app/pipeline/modal_engine.py`)
+### Engine on Modal GPU (`app/pipeline/modal_engine.py`)
 
-Antrean, cache, kuota, dan penyimpanan tetap di server ini. Setiap halaman dikirim ke container GPU di Modal yang menjalankan deteksi, OCR, panggilan LLM, dan inpainting, lalu hasilnya dikembalikan. Tidak ada deploy terpisah: app Modal dijalankan dari server saat halaman pertama masuk dan berhenti saat server berhenti.
+The queue, cache, quota, and storage stay on this server. Each page is sent to a GPU container on Modal that runs detection, OCR, the LLM call, and inpainting, and the result is sent back. There is no separate deploy: the Modal app is started from the server when the first page comes in and stops when the server stops.
 
-1. Daftar di modal.com, lalu buat token di Settings → API Tokens.
-2. Isi variabel server (di Railway: tab Variables, sekaligus supaya cukup satu redeploy): `ENGINE_BACKEND=modal`, `MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET`.
-3. Halaman pertama setelah itu lama (sekitar 10 menit) karena Modal membangun image, lalu mengunduh model ke volume Modal `panelingo-models`. Setelah itu container menyala dalam hitungan detik dan tetap hidup `MODAL_IDLE_SECONDS` (bawaan 120) setelah halaman terakhir.
+1. Sign up at modal.com, then create a token in Settings → API Tokens.
+2. Set the server variables (on Railway: the Variables tab, all at once so one redeploy is enough): `ENGINE_BACKEND=modal`, `MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET`.
+3. The first page after that takes long (about 10 minutes) because Modal builds the image, then downloads the models to the Modal volume `rawlate-models`. After that the container starts in seconds and stays up for `MODAL_IDLE_SECONDS` (default 120) after the last page.
 
-- `MODAL_GPU` (bawaan `T4`, paling murah). Biaya per detik GPU menyala; cek di dashboard Modal.
-- Variabel LLM (`LLM_*`, `ANTHROPIC_API_KEY`, `OPENAI_*`) diteruskan ke container sebagai Modal Secret. `API_KEY` dan token Modal tidak ikut dikirim.
-- Kalau Modal tidak bisa dihubungi (token salah, gangguan), halaman memakai engine lokal selama 5 menit lalu Modal dicoba lagi. `MODAL_FALLBACK_LOCAL=false` membuat halaman gagal saja.
-- Kesalahan halaman itu sendiri (JSON LLM salah, 429) tidak memicu fallback; tampil sebagai `EngineError: …` atau ditunda seperti biasa.
-- `/health` (dengan kunci) → `engine.backend` menunjukkan `modal` atau `local`.
-- Kembali ke CPU: `ENGINE_BACKEND=local`.
+- `MODAL_GPU` (default `T4`, the cheapest). Billed per second while the GPU is on; check the Modal dashboard.
+- LLM variables (`LLM_*`, `ANTHROPIC_API_KEY`, `OPENAI_*`) are passed to the container as a Modal Secret. `API_KEY` and the Modal token are not sent.
+- If Modal cannot be reached (wrong token, outage), pages use the local engine for 5 minutes, then Modal is tried again. `MODAL_FALLBACK_LOCAL=false` makes the page fail instead.
+- Errors in the page itself (bad LLM JSON, 429) do not trigger the fallback; they show as `EngineError: …` or are deferred as usual.
+- `/health` (with the key) → `engine.backend` shows `modal` or `local`.
+- Back to CPU: `ENGINE_BACKEND=local`.
 
-### Ukuran dan penyimpanan
+### Size and storage
 
-- Hasil terjemahan disimpan sebagai WebP (`RESULT_FORMAT=webp`, `RESULT_QUALITY=90`), kira-kira sepertiga ukuran PNG. Pilihan lain: `jpeg`, atau `png` untuk hasil tanpa kompresi lossy.
-- Resolusi hasil selalu sama dengan gambar asli (lebar × tinggi piksel); kompresi hanya mengubah ukuran berkas. Strip yang lebih tinggi dari 16.383 px otomatis memakai JPEG.
-- Potongan webtoon yang disambung ulang disimpan sebagai JPEG kalau sumbernya JPEG/WebP.
-- Menghapus chapter juga menghapus berkas cache yang tidak dipakai chapter lain.
-- `JOB_RETENTION_DAYS=30` menghapus otomatis chapter yang sudah selesai dan tidak berubah selama 30 hari. Bawaan `0` (tidak pernah dihapus).
-- Gambar dilayani dengan `Cache-Control: immutable` (URL berversi), jadi app tidak mengunduh ulang halaman yang sama.
-- App: berkas sementara dibersihkan saat app dibuka; Pengaturan → Penyimpanan → **Hapus cache gambar**.
-- Build Android rilis memakai minify + shrink resources. Untuk APK pribadi yang lebih kecil, bangun satu arsitektur saja: `npx expo run:android --variant release -- -PreactNativeArchitectures=arm64-v8a`.
-- Versi web (`npx expo export -p web`): sekitar 1 MB terkirim (gzip), dipecah per layar.
+- Translation results are stored as WebP (`RESULT_FORMAT=webp`, `RESULT_QUALITY=90`), roughly a third of the PNG size. Other options: `jpeg`, or `png` for results without lossy compression.
+- The result resolution is always the same as the original image (width × height in pixels); compression only changes the file size. Strips taller than 16,383 px use JPEG automatically.
+- Re-stitched webtoon slices are stored as JPEG if the source is JPEG/WebP.
+- Deleting a chapter also deletes cache files not used by other chapters.
+- `JOB_RETENTION_DAYS=30` automatically deletes chapters that are finished and unchanged for 30 days. Default `0` (never deleted).
+- Images are served with `Cache-Control: immutable` (versioned URLs), so the app does not download the same page again.
+- App: temporary files are cleaned when the app opens; Settings → Storage → **Hapus cache gambar** (Clear image cache).
+- The Android release build uses minify + shrink resources. For a smaller personal APK, build a single architecture: `npx expo run:android --variant release -- -PreactNativeArchitectures=arm64-v8a`.
+- Web version (`npx expo export -p web`): about 1 MB transferred (gzip), split per screen.
 
-## 4. Keamanan
+## 4. Security
 
-- `app/security.py` (`ApiGuard`) memeriksa kunci sebelum body dibaca, jadi unggahan tanpa kunci tidak pernah ditulis ke disk.
-- Kunci dibandingkan dalam waktu konstan. Kunci kosong atau masih nilai contoh ditolak (503).
-- Terlalu banyak kunci salah dari satu klien (`AUTH_MAX_FAILURES` per 5 menit) diblokir sementara (429).
-- Ukuran request dibatasi saat streaming: `MAX_UPLOAD_MB` untuk unggahan, 1 MB untuk endpoint lain.
-- Hanya JPEG/PNG/WEBP/BMP/GIF (dan AVIF kalau Pillow mendukungnya) yang didekode; batas piksel dan batas ekstraksi arsip berlaku untuk seluruh unggahan.
-- `/docs` dan `/openapi.json` mati kecuali `ENABLE_DOCS=true`.
-- API key backend tidak pernah masuk ke halaman situs di WebView atau ke content script ekstensi; pesan dari halaman divalidasi sebelum dipakai.
-- Jangan buka backend ke internet tanpa HTTPS. Pakai VPN (mis. Tailscale) atau reverse proxy dengan TLS.
+- `app/security.py` (`ApiGuard`) checks the key before the body is read, so uploads without a key are never written to disk.
+- Keys are compared in constant time. An empty key or one still set to the example value is rejected (503).
+- Too many wrong keys from one client (`AUTH_MAX_FAILURES` per 5 minutes) are blocked temporarily (429).
+- Request size is limited while streaming: `MAX_UPLOAD_MB` for uploads (`POST /jobs` and `POST /jobs/{id}/pages`), 1 MB for other endpoints.
+- The app uploads in batches, 8 files per request to the same job, and repeats requests whose connection dropped once the server answers again (max 3 times). CBZ/ZIP and stitched webtoons are still one request.
+- Only JPEG/PNG/WEBP/BMP/GIF (and AVIF if Pillow supports it) are decoded; the pixel limit and the archive extraction limit apply to the whole upload.
+- `/docs` and `/openapi.json` are off unless `ENABLE_DOCS=true`.
+- The backend API key never reaches site pages in the WebView or the extension's content script; messages from the page are validated before use.
+- Do not expose the backend to the internet without HTTPS. Use a VPN (e.g. Tailscale) or a reverse proxy with TLS.
 
 ## 5. App (`mobile/`)
 
 Expo SDK 58, expo-router, TypeScript.
 
-| Layar | Isi |
+| Screen | Contents |
 |---|---|
-| Browser (awal) | Bilah URL, riwayat, bookmark, situs populer; WebView dengan tombol terjemah otomatis/manual. Versi web: tempel link chapter, server yang mengambil (`POST /jobs/from-url`). |
-| Pustaka | Semua chapter, filter Diproses/Selesai/Offline. |
-| Unggah | Galeri atau berkas, bahasa, honorifik, SFX, sambung webtoon, judul, instruksi, font. |
-| Pengaturan | URL server, API key, model LLM, default terjemahan, mode reader, glosarium. |
-| Chapter | Progres per halaman, ulangi, baca, unduh CBZ, simpan offline, ganti font, hapus. |
-| Reader | Webtoon, manga (kanan→kiri), buku (kiri→kanan), zoom, toggle asli/terjemahan. |
-| Edit balon | Teks asli dan terjemahan per balon; simpan lalu render ulang. |
+| Browser (start) | URL bar, history, bookmarks, popular sites; WebView with the **Terjemahkan halaman ini** (Translate this page) button. Web version: paste a chapter link, the server fetches it (`POST /jobs/from-url`). |
+| Library | All chapters, filter Diproses/Selesai/Offline (Processing/Done/Offline). |
+| Upload | Gallery or files, language, honorifics, SFX, webtoon stitching, title, instructions, font. |
+| Settings | Server URL, API key, LLM model, translation defaults, reader mode, glossary. |
+| Chapter | Per-page progress, retry, read, save offline, change font, delete. |
+| Reader | Webtoon, manga (right→left), book (left→right), zoom, original/translation toggle. |
 
-Cara kerja browser:
-1. Skrip (`src/lib/browserScript.ts`, dibangun dari `shared/scan.ts`) menggulir halaman supaya gambar lazy-load termuat, lalu mengumpulkan gambar chapter. Yang digulir: jendela plus kotak scroll terbesar di halaman (vertikal maupun menyamping, termasuk kanan-ke-kiri; snap scroll dimatikan sementara). Di tiap langkah skrip menunggu gambar yang masih spinner (maks 3 detik per gambar), dan halaman yang di-unload situs saat keluar layar dipasang lagi dari URL yang sempat termuat. Halaman yang berjajar ke samping diurutkan menurut urutan DOM.
-2. Kalau URL sudah pernah diterjemahkan, hasil lama dipakai.
-3. Kalau belum, gambar diunduh oleh app dengan header `Referer` halaman. Kalau ditolak, byte diambil dari dalam halaman. Gambar dikirim ke backend sebagai job `source=browser`.
-4. Tiap halaman yang selesai langsung menggantikan gambar di situs. **Lihat asli** mengembalikannya.
-5. Untuk webtoon terpotong, hasil disisipkan setelah semua halaman selesai.
+How the browser works:
+1. The script (`src/lib/browserScript.ts`, built from `shared/scan.ts`) scrolls the page so lazy-load images load, then collects the chapter images. It scrolls the window and the largest scroll box in the page (vertical or sideways, including right-to-left; scroll snapping is switched off meanwhile). At each step it waits for on-screen images that still show a spinner (up to 3 s each), and pages the site unloads off screen are put back from the URL they loaded with. Pages laid out side by side are ordered by DOM order.
+2. If the URL was translated before, the old result is used.
+3. If not, the app downloads the images with the page's `Referer` header. If that is refused, the bytes are taken from inside the page. The images are sent to the backend as a `source=browser` job.
+4. Each finished page replaces the image on the site right away. **Lihat asli** (View original) restores it.
+5. For sliced webtoons, the results are inserted after all pages finish.
+6. **Paged viewers** (manga that you swipe or click to change pages): after translation starts, the script watches the images on screen. Newly shown pages are sent automatically to the same job (`POST /jobs/{id}/pages`) and replaced in place, as long as the page address stays the same (query and hash may change). Pages already opened are not sent again. Viewers that redraw on one shared canvas are not detected yet.
+7. Pages laid out in one row are ordered from the right if the viewer is `direction: rtl`.
 
-Gambar atau CBZ yang di-share dari app lain masuk ke layar Unggah; link dibuka di Browser.
+Images or CBZ files shared from other apps go to the Upload screen; links open in the Browser.
 
-Terjemah otomatis berlaku per situs: tekan pil **ID** di bilah bawah browser untuk menyalakan/mematikan situs yang sedang dibuka. Sakelar di beranda browser mematikan semuanya sekaligus. Setelah chapter selesai, tombol **Berikutnya →** muncul kalau link chapter berikutnya ditemukan. Kalau server baru bangun dari sleep, panel menampilkan "Server sedang bangun…" dan menunggu sampai 90 detik.
 
-Build APK pribadi (browser bawaan butuh build native, tidak jalan di Expo Go):
+Translation results do not leave the app: screenshots, screen recording, and the recent apps preview are blocked (`expo-screen-capture`; Android and iOS 13+), the app has no download or share button, and translated images in the Browser cannot be saved with a long press. Offline copies are kept in the app's private storage. This does not apply to the web app and the extension, because browsers cannot block screenshots.
+
+When the app opens, the splash screen shows the logo (`expo-splash-screen`, `assets/splash.png`) until the first screen is ready.
+
+Personal APK build (the built-in browser and screenshot blocking need a native build, they do not work in Expo Go):
 
 ```bash
 cd mobile
-npx eas-cli@latest login                                 # sekali, akun Expo milik sendiri
-npx eas-cli@latest build -p android --profile preview    # APK, unduh dari link yang diberikan
-# atau lokal (butuh Android SDK + JDK 17): npx expo run:android --variant release
+npx eas-cli@latest login                                 # once, with your own Expo account
+npx eas-cli@latest build -p android --profile preview    # APK, download it from the link shown
+# or locally (needs Android SDK + JDK 17): npx expo run:android --variant release
 ```
 
-Pasang APK di HP (izinkan "instal dari sumber tidak dikenal"), buka Pengaturan, isi alamat server dan API key.
+Install the APK on the phone (allow "install from unknown sources"), open Settings, fill in the server address and API key.
 
-Logika pindai dipakai bersama app dan ekstensi: `shared/scan.ts`. Setelah mengubahnya, jalankan `npm run build:scan` di `mobile/` (membuat ulang `src/lib/scanRuntime.generated.ts`); `npm test` gagal kalau file itu basi. Fixture pola situs ada di `shared/fixtures/`.
+The scan logic is shared by the app and the extension: `shared/scan.ts`. After changing it, run `npm run build:scan` in `mobile/` (regenerates `src/lib/scanRuntime.generated.ts`); `npm test` fails if that file is stale. Site pattern fixtures are in `shared/fixtures/`.
 
-## 5a. Ekstensi browser (`extension/`)
+## 5a. Browser extension (`extension/`)
 
-Manifest V3, TypeScript, dibangun dengan esbuild. Satu sumber untuk Chrome/Edge dan Firefox.
+Manifest V3, TypeScript, built with esbuild. One source for Chrome/Edge and Firefox.
 
 ```bash
 cd extension && npm install
-npm run build        # dist/chrome dan dist/firefox
+npm run build        # dist/chrome and dist/firefox
 npm run typecheck && npm test
 ```
 
-Pasang di Chrome/Edge (pribadi, tanpa Web Store):
-1. Buka `chrome://extensions`, nyalakan **Developer mode**.
-2. **Load unpacked** → pilih `extension/dist/chrome`.
-3. Halaman Pengaturan terbuka otomatis: isi alamat server (mis. URL Railway) dan API key, tekan **Simpan**. Chrome meminta izin ke alamat server; izinkan. Pesan "Terhubung · provider model" berarti siap.
-4. Setelah `npm run build` ulang, tekan tombol muat ulang ekstensi di `chrome://extensions`.
+Install in Chrome/Edge (personal, no Web Store):
+1. Open `chrome://extensions`, turn on **Developer mode**.
+2. **Load unpacked** → choose `extension/dist/chrome`.
+3. The Settings page opens automatically: fill in the server address (e.g. the Railway URL) and API key, press **Simpan** (Save). Chrome asks for permission to the server address; allow it. The message "Terhubung · provider model" (Connected · provider model) means it is ready.
+4. After running `npm run build` again, press the extension's reload button in `chrome://extensions`.
 
-Pasang di Firefox (desktop dan Android), pribadi lewat AMO *unlisted* (tidak tampil di toko):
-1. Buat kunci API di addons.mozilla.org → Developer Hub → *Manage API Keys* (sekali).
-2. `cd extension && npm run build:firefox`, lalu
-   `WEB_EXT_API_KEY=... WEB_EXT_API_SECRET=... npm run sign:firefox` (jangan simpan kunci ini di repo). Hasilnya `.xpi` di `dist/signed/`.
-3. Desktop: `about:addons` → ikon roda → *Install Add-on From File…* → pilih `.xpi`.
-4. Android (Firefox 128+): *Settings → About Firefox*, ketuk logo 5 kali untuk menyalakan menu debug, lalu *Settings → Install add-on from file* dan pilih `.xpi` yang sudah disalin ke HP.
-5. Uji cepat tanpa tanda tangan (desktop, hilang saat browser ditutup): `about:debugging` → *This Firefox* → *Load Temporary Add-on* → `dist/firefox/manifest.json`.
+Install in Firefox (desktop and Android), personally through AMO *unlisted* (not shown in the store):
+1. Create an API key at addons.mozilla.org → Developer Hub → *Manage API Keys* (once).
+2. `cd extension && npm run build:firefox`, then
+   `WEB_EXT_API_KEY=... WEB_EXT_API_SECRET=... npm run sign:firefox` (do not keep these keys in the repo). The result is a `.xpi` in `dist/signed/`.
+3. Desktop: `about:addons` → gear icon → *Install Add-on From File…* → choose the `.xpi`.
+4. Android (Firefox 128+): *Settings → About Firefox*, tap the logo 5 times to turn on the debug menu, then *Settings → Install add-on from file* and choose the `.xpi` copied to the phone.
+5. Quick test without signing (desktop, gone when the browser closes): `about:debugging` → *This Firefox* → *Load Temporary Add-on* → `dist/firefox/manifest.json`.
 
-Di Firefox, hasil dipasang sebagai `data:` URL (halaman Firefox tidak bisa memuat `blob:` buatan content script).
+In Firefox, results are applied as `data:` URLs (Firefox pages cannot load `blob:` URLs created by a content script).
 
-Pakai:
-- Buka chapter, klik ikon Panelingo → **Terjemahkan halaman ini**. Tombol melayang di kanan bawah menampilkan progres, **Lihat asli**/**Tampilkan terjemahan**, dan **Chapter berikutnya** kalau link-nya ditemukan.
-- **Terjemah otomatis di situs ini** (popup) meminta izin untuk situs itu saja, lalu setiap halaman chapter di situs itu langsung diterjemahkan.
-- Kalau gambar ada di host lain yang menolak permintaan, popup menampilkan **Izinkan gambar dari …**; klik, lalu terjemahan diulang. Opsi **Izinkan semua situs** ada di Pengaturan (tidak wajib).
-- **Judul seri** di popup disimpan per situs dan dipakai untuk glosarium.
-- Server Railway yang tidur: ekstensi menunggu sampai 90 detik dengan status "Server sedang bangun…".
+Usage:
+- Open a chapter, click the Rawlate icon → **Terjemahkan halaman ini**. The floating button at the bottom right shows progress, **Lihat asli**/**Tampilkan terjemahan** (Show translation), and **Chapter berikutnya** (Next chapter) if its link is found.
+- **Terjemah otomatis di situs ini** (Auto-translate on this site, in the popup) asks for permission for that site only, then every chapter page on that site is translated right away.
+- If the images are on another host that refuses the request, the popup shows **Izinkan gambar dari …** (Allow images from …); click it, and the translation is repeated. The **Izinkan semua situs** (Allow all sites) option is in Settings (optional).
+- **Judul seri** (Series title) in the popup is saved per site and used for the glossary.
+- A sleeping Railway server: the extension waits up to 90 seconds with the status "Server sedang bangun…" (Server is waking up…).
 
-Cara kerja dan keamanan:
-- Content script hanya disuntikkan saat tombol ditekan (`activeTab`) atau di situs yang dipilih untuk otomatis; tidak ada izin `<all_urls>` permanen.
-- API key hanya dibaca oleh background (service worker). Content script tidak pernah membacanya; hasil dikirim ke halaman sebagai gambar lalu dipasang sebagai `blob:` URL.
-- Background mengunduh gambar dengan `Referer` halaman (aturan `declarativeNetRequest` sesi, hanya untuk request ekstensi). Kalau gagal, gambar diambil dari dalam halaman (fetch dengan cookie halaman, lalu canvas). Gambar yang tetap gagal dilewati.
-- Pesan dari content script divalidasi (tipe, ukuran, hanya URL `http(s)` dan `data:`).
-- Chapter berikutnya di latar (opsi, mati secara bawaan): setelah chapter selesai dan tab sedang dilihat, HTML chapter berikutnya diambil sekali, gambar diekstrak tanpa render (`extractImageUrlsFromHtml`), lalu dikirim sebagai job. Saat dibuka, hasilnya dipakai ulang.
+How it works and security:
+- The content script is injected only when the button is pressed (`activeTab`) or on sites chosen for auto mode; there is no permanent `<all_urls>` permission.
+- The API key is read only by the background (service worker). The content script never reads it; results are sent to the page as images and applied as `blob:` URLs.
+- The background downloads images with the page's `Referer` (session `declarativeNetRequest` rules, only for extension requests). If that fails, images are taken from inside the page (fetch with the page's cookies, then canvas). Images that still fail are skipped.
+- Messages from the content script are validated (type, size, only `http(s)` and `data:` URLs).
+- Next chapter in the background (option, off by default): after a chapter finishes and the tab is being viewed, the next chapter's HTML is fetched once, images are extracted without rendering (`extractImageUrlsFromHtml`), then sent as a job. When it is opened, the result is reused.
 
-Uji end-to-end (backend dengan prosesor tiruan, situs uji dengan hotlink protection, Chromium dari Playwright):
+End-to-end test (backend with a fake processor, test site with hotlink protection, Chromium from Playwright):
 
 ```bash
-pip install playwright && playwright install chromium   # sekali
+pip install playwright && playwright install chromium   # once
 cd extension && npm run build && cd ..
 backend/.venv/Scripts/python extension/e2e/run_e2e.py   # Linux/macOS: backend/.venv/bin/python
 ```
 
-## 6. Catatan uji
+## 6. Test notes
 
-Tes unit: `python -m pytest` di `backend/` (butuh submodule `engine` dan OpenCV untuk tes typesetter), `npm test` di `mobile/` dan `extension/` (Node 22+).
+Unit tests: `python -m pytest` in `backend/` (needs the `engine` submodule and OpenCV for the typesetter tests), `npm test` in `mobile/` and `extension/` (Node 22+).
 
-- Engine di CPU 4 core: sekitar 17 detik per halaman Jepang (sampel sintetis). OCR 48px akurat untuk Jepang dan Korea; `mocr` tidak cocok untuk Korea.
-- Translator bawaan engine (NLLB) kualitasnya rendah dan melewati teks Korea; karena itu dipakai LLM.
-- Render bawaan engine membuat teks Latin vertikal; dipakai arah horizontal dan typesetter sendiri (`app/pipeline/typeset.py`).
+- Engine on a 4-core CPU: about 17 seconds per Japanese page (synthetic sample). The 48px OCR is accurate for Japanese and Korean; `mocr` is not suitable for Korean.
+- The engine's built-in translator (NLLB) has low quality and skips Korean text; that is why the LLM is used.
+- The engine's built-in renderer makes Latin text vertical; horizontal direction and a custom typesetter (`app/pipeline/typeset.py`) are used instead.
 
-Sudah teruji otomatis (tanpa perangkat):
-- ekstensi Chrome end-to-end dengan backend tiruan dan situs uji ber-hotlink-protection (`extension/e2e/run_e2e.py`): pindai, unduh dengan Referer, konversi AVIF, ganti gambar, Lihat asli, API key tidak masuk halaman;
-- versi web: tempel link → server mengambil → chapter selesai; link internal ditolak;
-- bundle Android dan web (`npx expo export`).
+Already tested automatically (without a device):
+- Chrome extension end-to-end with a fake backend and a hotlink-protected test site (`extension/e2e/run_e2e.py`): scan, download with Referer, AVIF conversion, image replacement, Lihat asli, API key not exposed to the page;
+- web version: paste link → server fetches → chapter done; internal links rejected;
+- Android and web bundles (`npx expo export`).
 
-Belum teruji:
-- app di HP sungguhan (WebView native, share, offline, gestur);
-- ekstensi di situs manga sungguhan, di Firefox desktop/Android, dan tanda tangan AMO;
-- jalur tempel link terhadap situs sungguhan dari IP Railway;
-- API LLM asli (uji memakai klien tiruan);
-- build Docker;
-- halaman manga asli dan GPU.
+Not yet tested:
+- the app on a real phone (native WebView, share, offline, gestures);
+- the extension on real manga sites, on Firefox desktop/Android, and AMO signing;
+- the paste-link path against real sites from a Railway IP;
+- real LLM APIs (tests use a fake client);
+- the Docker build;
+- real manga pages and GPU.
 
-## 7. Rencana lanjutan
+## 7. Future plans
 
-Belum dikerjakan.
+Not done yet.
 
-### Login Google
-Tujuan: akses per akun saat backend dibuka ke internet.
-- Backend: verifikasi ID token Google (`google-auth`), `ALLOWED_EMAILS` di `.env`, token sesi sendiri yang bisa dicabut; `X-API-Key` tetap sebagai opsi lokal.
-- App: tombol masuk (`@react-native-google-signin/google-signin`), token di `expo-secure-store`, tidak pernah masuk ke WebView.
-- Disiapkan pemilik: project Google Cloud, OAuth consent screen (External, Testing), Client ID Android/iOS/Web.
+### Google login
+Goal: per-account access when the backend is exposed to the internet.
+- Backend: verify Google ID tokens (`google-auth`), `ALLOWED_EMAILS` in `.env`, its own revocable session tokens; `X-API-Key` stays as a local option.
+- App: sign-in button (`@react-native-google-signin/google-signin`), token in `expo-secure-store`, never passed to the WebView.
+- Prepared by the owner: Google Cloud project, OAuth consent screen (External, Testing), Android/iOS/Web Client IDs.
 
 ### Hosting: Oracle Cloud Always Free
-- VM ARM Ampere A1 (sampai 4 OCPU / 24 GB), tidak tidur. Kebutuhan backend sekitar 3–6 GB RAM.
-- Dockerfile disesuaikan untuk aarch64; HTTPS lewat Caddy + domain gratis; firewall hanya 80/443 + SSH.
-- Login Google dipasang sebelum backend dibuka ke internet.
-- Cadangan: Hugging Face Spaces (tidur saat tidak dipakai). Railway dan Render gratis tidak cukup.
+- ARM Ampere A1 VM (up to 4 OCPU / 24 GB), does not sleep. The backend needs about 3 to 6 GB RAM.
+- Dockerfile adjusted for aarch64; HTTPS through Caddy + a free domain; firewall only 80/443 + SSH.
+- Google login is set up before the backend is exposed to the internet.
+- Fallback: Hugging Face Spaces (sleeps when not in use). Free Railway and Render are not enough.

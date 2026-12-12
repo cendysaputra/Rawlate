@@ -14,6 +14,10 @@ export { extFromMime, groupOverlay, looksLikeSlicedWebtoon, normalizeSourceUrl, 
 
 export type PageMessage =
   | { type: 'scan'; id: number; images: ScannedImage[]; pageUrl: string; title: string; userAgent: string; nextUrl?: string }
+  /** A paged viewer moved on: pages on screen that were not scanned */
+  | { type: 'fresh' }
+  /** Those pages; `i` is their slot in the page runtime */
+  | { type: 'more'; id: number; images: ScannedImage[]; pageUrl: string }
   | { type: 'fetched'; req: number; dataUrl?: string; error?: string }
   | { type: 'replaced'; count: number }
   | { type: 'error'; id: number; message: string }
@@ -45,10 +49,12 @@ export const runMeta = () => `(function () {
 
 // Runtime is installed by a scan; later calls only use it
 const ifReady = (call: string, otherwise = '') =>
-  `if (window.__panelingo) { window.__panelingo.${call}; } ${otherwise ? `else { ${otherwise} }` : ''} true;`;
+  `if (window.__rawlate) { window.__rawlate.${call}; } ${otherwise ? `else { ${otherwise} }` : ''} true;`;
 
-export const runScan = (id: number) => `${BOOTSTRAP}; window.__panelingo.scan(${id}); true;`;
+export const runScan = (id: number) => `${BOOTSTRAP}; window.__rawlate.scan(${id}); true;`;
 export const runCancelScan = () => ifReady('scanId = -1');
+/** Scan again without scrolling, for pages a paged viewer showed since. */
+export const runMore = (id: number) => ifReady(`more(${id})`);
 export const runFetch = (i: number, req: number) =>
   ifReady(
     `fetchImage(${i}, ${req})`,
@@ -74,7 +80,20 @@ export function parsePageMessage(raw: string): PageMessage | null {
   }
   if (!m || typeof m !== 'object') return null;
   const str = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max) : '');
+  const scanned = (list: unknown[]): ScannedImage[] => {
+    const images: ScannedImage[] = [];
+    for (const it of list.slice(0, MAX_SCAN_IMAGES) as Record<string, unknown>[]) {
+      if (!it || !Number.isInteger(it.i) || (it.i as number) < 0 || typeof it.src !== 'string') continue;
+      images.push({ i: it.i as number, src: it.src, w: Number(it.w) || 0, h: Number(it.h) || 0 });
+    }
+    return images;
+  };
   switch (m.type) {
+    case 'fresh':
+      return { type: 'fresh' };
+    case 'more':
+      if (!Array.isArray(m.images) || !isHttpUrl(m.pageUrl)) return null;
+      return { type: 'more', id: Number(m.id) || 0, images: scanned(m.images), pageUrl: m.pageUrl };
     case 'fetched':
       if (!Number.isInteger(m.req)) return null;
       return {
@@ -95,15 +114,10 @@ export function parsePageMessage(raw: string): PageMessage | null {
       if (!Array.isArray(m.images) || !isHttpUrl(m.pageUrl)) {
         return { type: 'error', id: Number(m.id) || 0, message: 'Halaman ini tidak bisa dipindai.' };
       }
-      const images: ScannedImage[] = [];
-      for (const it of m.images.slice(0, MAX_SCAN_IMAGES) as Record<string, unknown>[]) {
-        if (!it || !Number.isInteger(it.i) || typeof it.src !== 'string') continue;
-        images.push({ i: it.i as number, src: it.src, w: Number(it.w) || 0, h: Number(it.h) || 0 });
-      }
       return {
         type: 'scan',
         id: Number(m.id) || 0,
-        images,
+        images: scanned(m.images),
         pageUrl: m.pageUrl,
         title: str(m.title, 300),
         userAgent: str(m.userAgent, 400),

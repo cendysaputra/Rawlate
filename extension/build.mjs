@@ -12,11 +12,11 @@ export function manifest(target) {
   const icons = { 16: 'icons/16.png', 32: 'icons/32.png', 48: 'icons/48.png', 128: 'icons/128.png' };
   const m = {
     manifest_version: 3,
-    name: 'Panelingo',
+    name: 'Rawlate',
     version: pkg.version,
-    description: 'Terjemahkan manga, manhwa, dan manhua langsung di halaman lewat server Panelingo sendiri.',
+    description: 'Terjemahkan manga, manhwa, dan manhua langsung di halaman lewat server Rawlate sendiri.',
     icons,
-    action: { default_title: 'Panelingo', default_popup: 'popup.html', default_icon: icons },
+    action: { default_title: 'Rawlate', default_popup: 'popup.html', default_icon: icons },
     options_ui: { page: 'options.html', open_in_tab: true },
     permissions: ['storage', 'activeTab', 'scripting', 'declarativeNetRequestWithHostAccess'],
     optional_host_permissions: ['http://*/*', 'https://*/*'],
@@ -25,7 +25,7 @@ export function manifest(target) {
     m.background = { scripts: ['background.js'] };
     m.browser_specific_settings = {
       gecko: {
-        id: 'panelingo@cendys.com',
+        id: 'rawlate@cendys.com',
         strict_min_version: '128.0',
         data_collection_permissions: { required: ['none'] },
       },

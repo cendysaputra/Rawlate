@@ -76,7 +76,7 @@ class Settings(BaseSettings):
 
     # Storage
     storage_dir: Path = BACKEND_DIR / "storage"
-    database_url: str = Field(default="", description="Empty: <storage_dir>/panelingo.db")
+    database_url: str = Field(default="", description="Empty: <storage_dir>/rawlate.db")
     result_format: Literal["webp", "jpeg", "png"] = Field(default="webp", description="Result image format")
     result_quality: int = Field(default=90, ge=40, le=100, description="WebP/JPEG quality")
     job_retention_days: int = Field(default=0, ge=0, description="Delete finished jobs after N days; 0 keeps them")
@@ -115,7 +115,11 @@ class Settings(BaseSettings):
         if not self.storage_dir.is_absolute():
             self.storage_dir = (BACKEND_DIR / self.storage_dir).resolve()
         if not self.database_url:
-            self.database_url = f"sqlite:///{self.storage_dir / 'panelingo.db'}"
+            database = self.storage_dir / "rawlate.db"
+            legacy = self.storage_dir / "panelingo.db"
+            if not database.exists() and legacy.exists():
+                database = legacy  # keep the database made before the rename to Rawlate
+            self.database_url = f"sqlite:///{database}"
         return self
 
     # API key

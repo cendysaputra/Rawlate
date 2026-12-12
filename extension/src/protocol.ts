@@ -2,7 +2,7 @@
 
 import type { ScannedImage } from '../../shared/scan';
 
-export const PORT_NAME = 'panelingo-page';
+export const PORT_NAME = 'rawlate-page';
 export const MAX_IMAGES = 500;
 const MAX_DATA_URL = 40 * 1024 * 1024;
 
@@ -126,4 +126,17 @@ export function base64Bytes(b64: string): Uint8Array<ArrayBuffer> {
   const bytes = new Uint8Array(bin.length);
   for (let k = 0; k < bin.length; k++) bytes[k] = bin.charCodeAt(k);
   return bytes;
+}
+
+// Host permission patterns for image hosts, one per scheme: each requested pattern
+// must sit inside a single optional_host_permissions entry, so a wildcard-scheme
+// pattern is refused by Chrome.
+export function hostPermissionOrigins(hosts: string[]): string[] {
+  const out = new Set<string>();
+  for (const h of hosts) {
+    if (!/^[a-z0-9.-]+(:\d+)?$/i.test(h)) continue;
+    out.add(`https://${h}/*`);
+    out.add(`http://${h}/*`);
+  }
+  return [...out];
 }

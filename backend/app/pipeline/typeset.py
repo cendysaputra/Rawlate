@@ -468,26 +468,95 @@ def collect_blocks(img: np.ndarray, regions: list[Any]) -> list[Block]:
 OVERLAY_PAD = 0.08  # box padding
 OVERLAY_PAD_LONG = 0.1  # padding along a text column
 MIN_CONTRAST = 90  # text vs fill
+FLAT_TOLERANCE = 20  # flat fill: bubble pixels around the text this close to its color
+FLAT_SHARE = 0.85  # flat fill: share of those pixels
+COVERS_TEXT = 0.95  # bubble share of the text box
+EDGE_STRIP = 0.2  # sampled strip around the text, share of its short side
+EDGE_TRIM = 0.1  # darkest and lightest share dropped from a strip
 
 
 def _luma(color: tuple[int, int, int]) -> float:
     return 0.299 * color[0] + 0.587 * color[1] + 0.114 * color[2]
 
 
-def _overlay_box(block: Block, shape: tuple[int, int]) -> tuple[int, int, int, int]:
-    """Box that hides the source text."""
+def _cover_box(block: Block, shape: tuple[int, int]) -> tuple[int, int, int, int]:
+    """Source text with padding."""
     h, w = shape
-    x1 = min(b[0] for b in block.boxes)
-    y1 = min(b[1] for b in block.boxes)
-    x2 = max(b[2] for b in block.boxes)
-    y2 = max(b[3] for b in block.boxes)
+    x1, y1, x2, y2 = _text_bounds(block)
     # Detected boxes often stop short of a column's last glyphs: pad the long side more
     short, long_ = min(x2 - x1, y2 - y1), max(x2 - x1, y2 - y1)
     pad_s = int(short * OVERLAY_PAD) + 2
     pad_l = max(pad_s, int(long_ * OVERLAY_PAD_LONG) + 2)
     pad_x, pad_y = (pad_s, pad_l) if y2 - y1 >= x2 - x1 else (pad_l, pad_s)
-    x1, y1, x2, y2 = x1 - pad_x, y1 - pad_y, x2 + pad_x, y2 + pad_y
+    return max(0, x1 - pad_x), max(0, y1 - pad_y), min(w, x2 + pad_x), min(h, y2 + pad_y)
+
+
+def _bubble_covers_text(block: Block) -> bool:
+    """False for a band of a gradient, or a bubble found on part of the text."""
     if block.bubble is None:
+        return False
+    x1, y1, x2, y2 = _text_bounds(block)
+    return float(block.bubble.mask[y1:y2, x1:x2].mean()) >= COVERS_TEXT
+
+
+def _is_flat(img: np.ndarray, block: Block, cover: tuple[int, int, int, int]) -> bool:
+    """One plain color around the text: a solid box blends in."""
+    if block.bubble is None or not _bubble_covers_text(block):
+        return False
+    h, w = img.shape[:2]
+    tx1, ty1, tx2, ty2 = _text_bounds(block)
+    t = max(4, int(min(tx2 - tx1, ty2 - ty1) * EDGE_STRIP))
+    x1, y1 = max(0, cover[0] - t), max(0, cover[1] - t)
+    x2, y2 = min(w, cover[2] + t), min(h, cover[3] + t)
+    ring = block.bubble.mask[y1:y2, x1:x2].copy()
+    ring[ty1 - y1 : ty2 - y1, tx1 - x1 : tx2 - x1] = False
+    if not ring.any():
+        return True
+    diff = np.abs(img[y1:y2, x1:x2].astype(np.int16) - np.array(block.bubble.color)).max(axis=2)
+    return float((diff[ring] <= FLAT_TOLERANCE).mean()) >= FLAT_SHARE
+
+
+def _strip_color(strip: np.ndarray) -> tuple[int, int, int] | None:
+    """Tone of a strip: mean without its darkest and lightest pixels (ink, outlines)."""
+    px = strip.reshape(-1, 3).astype(np.float32)
+    if len(px) == 0:
+        return None
+    order = np.argsort(px @ np.array([0.299, 0.587, 0.114], dtype=np.float32))
+    cut = int(len(px) * EDGE_TRIM)
+    kept = px[order[cut : len(px) - cut]] if len(px) > 2 * cut else px
+    r, g, b = (round(float(v)) for v in kept.mean(axis=0))
+    return r, g, b
+
+
+def _edge_colors(
+    img: np.ndarray, cover: tuple[int, int, int, int], fallback: tuple[int, int, int]
+) -> list[tuple[int, int, int]]:
+    """Colors just outside the cover: top, right, bottom, left."""
+    h, w = img.shape[:2]
+    x1, y1, x2, y2 = cover
+    t = max(3, int(min(x2 - x1, y2 - y1) * EDGE_STRIP))
+    strips = [
+        img[max(0, y1 - t) : y1, x1:x2],
+        img[y1:y2, x2 : min(w, x2 + t)],
+        img[y2 : min(h, y2 + t), x1:x2],
+        img[y1:y2, max(0, x1 - t) : x1],
+    ]
+    found = [_strip_color(s) for s in strips]
+    known = [c for c in found if c is not None]
+    if not known:
+        return [fallback] * 4
+    # Page edge: mirror the opposite side
+    return [c or found[(i + 2) % 4] or known[0] for i, c in enumerate(found)]
+
+
+def _overlay_box(block: Block, shape: tuple[int, int], in_bubble: bool | None = None) -> tuple[int, int, int, int]:
+    """Box for the translated text; always holds the source text."""
+    h, w = shape
+    if in_bubble is None:
+        in_bubble = block.bubble is not None
+    tx1, ty1, tx2, ty2 = _text_bounds(block)
+    x1, y1, x2, y2 = _cover_box(block, shape)
+    if not in_bubble or block.bubble is None:
         # Widen vertical boxes
         bw, bh = x2 - x1, y2 - y1
         target_w = max(bw, int(bh * 0.75))
@@ -512,30 +581,43 @@ def _overlay_box(block: Block, shape: tuple[int, int]) -> tuple[int, int, int, i
                 x2, y2 = max(x2, int(cx + hw)), max(y2, int(cy + hh))
                 break
         x1, y1, x2, y2 = max(x1, bx1), max(y1, by1), min(x2, bx2), min(y2, by2)
+        # Never cut into the source text
+        x1, y1, x2, y2 = min(x1, tx1), min(y1, ty1), max(x2, tx2), max(y2, ty2)
     x1, y1 = max(0, x1), max(0, y1)
     x2, y2 = min(w, x2), min(h, y2)
     return x1, y1, max(x2, x1 + 1), max(y2, y1 + 1)
 
 
 def overlay_regions(img: np.ndarray, regions: list[Any]) -> dict[str, Any]:
-    """Text boxes for a client-side overlay (no inpainting)."""
+    """Text boxes for a client-side overlay (no inpainting).
+
+    A plain bubble gets a solid box. Anything else (gradient, screentone,
+    artwork) gets a `cover` over the source text and the colors around it
+    (`edges`), so the client can fade a matching patch in.
+    """
     h, w = img.shape[:2]
     out: list[dict[str, Any]] = []
     for block in collect_blocks(img, regions):
-        bg = block.bubble.color if block.bubble is not None else block.bg
+        cover = _cover_box(block, (h, w))
+        flat = _is_flat(img, block, cover)
+        item: dict[str, Any] = {"text": block.text, "size": round(block.font_size, 1), "bubble": flat}
+        if flat:
+            assert block.bubble is not None
+            bg = block.bubble.color
+            item["box"] = list(_overlay_box(block, (h, w)))
+        else:
+            edges = _edge_colors(img, cover, block.bg)
+            r, g, b = (round(sum(c[i] for c in edges) / 4) for i in range(3))
+            bg = (r, g, b)
+            item["box"] = list(_overlay_box(block, (h, w), in_bubble=_bubble_covers_text(block)))
+            item["cover"] = list(cover)
+            item["edges"] = [list(c) for c in edges]
         fg = block.fg
         if abs(_luma(fg) - _luma(bg)) < MIN_CONTRAST:
             fg = (0, 0, 0) if _luma(bg) > 127 else (255, 255, 255)
-        out.append(
-            {
-                "box": list(_overlay_box(block, (h, w))),
-                "text": block.text,
-                "fg": list(fg),
-                "bg": list(bg),
-                "size": round(block.font_size, 1),
-                "bubble": block.bubble is not None,
-            }
-        )
+        item["fg"] = list(fg)
+        item["bg"] = list(bg)
+        out.append(item)
     return {"w": w, "h": h, "regions": out}
 
 

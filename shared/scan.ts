@@ -41,6 +41,8 @@ const MIN_W = 200;
 const MIN_H = 150;
 /** Width vs chapter column. */
 const MIN_WIDTH_SHARE = 0.4;
+/** On-screen page vs viewport, either side. */
+const VISIBLE_SHARE = 0.4;
 
 // Ads, logos, icons
 const JUNK_RE =
@@ -409,9 +411,9 @@ export type PageImage = HTMLImageElement | HTMLCanvasElement | HTMLElement;
 export const isCanvas = (el: Element): el is HTMLCanvasElement => el.tagName === 'CANVAS';
 export const isImg = (el: Element): el is HTMLImageElement => el.tagName === 'IMG';
 
-const BG_SRC = 'panelingoBg';
-const BG_W = 'panelingoBgW';
-const BG_H = 'panelingoBgH';
+const BG_SRC = 'rawlateBg';
+const BG_W = 'rawlateBgW';
+const BG_H = 'rawlateBgH';
 
 /** First url() of an element's background image. */
 export function backgroundUrl(el: Element, win: Window): string | null {
@@ -594,7 +596,7 @@ export async function scanDocument(win: Window, doc: Document, opts: ScanOptions
   });
   observer.observe(doc.body, { childList: true, subtree: true });
   doc.querySelectorAll('img').forEach((i) => resolveLazy(i, base));
-  const scrollers = findScrollers(win, doc);
+  const scrollers = opts.noScroll ? [] : findScrollers(win, doc);
   const restore = scrollers.map((sc) => freeze(win, doc, sc));
   const waited = new Set<HTMLImageElement>();
   // Real page sources as they load; some readers swap pages back to a spinner off screen
@@ -618,7 +620,7 @@ export async function scanDocument(win: Window, doc: Document, opts: ScanOptions
   } finally {
     observer.disconnect();
     doc.removeEventListener('load', onLoad, true);
-    if (!opts.noScroll) restore.forEach((undo) => undo());
+    restore.forEach((undo) => undo());
   }
   // The site may unload pages a moment after the scroll back: keep putting them back for a bit
   const putBack = (): void =>
@@ -682,7 +684,7 @@ export async function scanDocument(win: Window, doc: Document, opts: ScanOptions
   }
   // Viewers that show pages as CSS backgrounds (e.g. descrambled blob: images)
   const backed = Array.from(doc.body.querySelectorAll<HTMLElement>('*')).filter((el) => {
-    if (el.tagName === 'IMG' || el.tagName === 'CANVAS' || el.dataset.panelingoOverlay !== undefined) return false;
+    if (el.tagName === 'IMG' || el.tagName === 'CANVAS' || el.dataset.rawlateOverlay !== undefined) return false;
     const r = el.getBoundingClientRect();
     return r.width >= MIN_W / 2 && r.height >= MIN_H / 2 && backgroundUrl(el, win) !== null;
   });
@@ -734,8 +736,8 @@ export function findNextChapter(doc: Document, pageUrl: string): string | null {
   return pickNextChapter([...head, ...anchors], pageUrl);
 }
 
-const ORIGINAL = 'panelingoOriginal';
-const HIDDEN = 'panelingoHidden';
+const ORIGINAL = 'rawlateOriginal';
+const HIDDEN = 'rawlateHidden';
 
 // Canvas pixels before we drew the translation
 const canvasOriginals = new WeakMap<HTMLCanvasElement, HTMLCanvasElement>();
@@ -784,13 +786,50 @@ export function swapImage(img: PageImage, url: string): void {
   img.src = url;
 }
 
+/** A viewer put another page into a swapped image: drop our marks, keep what it shows. */
+export function forgetSwap(img: PageImage): void {
+  if (isCanvas(img)) {
+    canvasOriginals.delete(img);
+    return;
+  }
+  delete img.dataset[ORIGINAL];
+  const pic = img.parentElement;
+  if (isImg(img) && pic && pic.tagName === 'PICTURE') {
+    pic.querySelectorAll('source').forEach((s) => delete s.dataset[ORIGINAL]);
+  }
+}
+
+/**
+ * Page-sized images and canvases on screen right now. Cheap (no scrolling,
+ * no waiting): used to notice a paged viewer moving to another page.
+ */
+export function visiblePages(win: Window, doc: Document): PageImage[] {
+  const vw = win.innerWidth;
+  const vh = win.innerHeight;
+  const els: PageImage[] = [...Array.from(doc.images), ...Array.from(doc.querySelectorAll('canvas'))];
+  return els.filter((el) => {
+    const r = el.getBoundingClientRect();
+    if (r.width < vw * VISIBLE_SHARE && r.height < vh * VISIBLE_SHARE) return false;
+    if (r.bottom <= 0 || r.top >= vh) return false;
+    // A neighbouring slide peeking in is not the current page
+    const cx = (r.left + r.right) / 2;
+    if (cx < 0 || cx > vw) return false;
+    const style = win.getComputedStyle(el);
+    if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) return false;
+    const s = pageSource(el, 0);
+    if (s.w < MIN_W || s.h < MIN_H) return false;
+    if (!isImg(el)) return true;
+    return el.complete && !isJunkImage(s.src, `${el.id} ${typeof el.className === 'string' ? el.className : ''} ${el.alt}`);
+  });
+}
+
 /** Insert stitched result. */
 export function insertImage(imgs: PageImage[], inserted: HTMLImageElement[], index: number, url: string): void {
   const first = imgs[0];
   if (!first || !first.parentNode) return;
   const last = inserted[inserted.length - 1];
   // New pass: first strip, or index went back
-  const newPass = !last || index <= Number(last.dataset.panelingoIndex ?? -1);
+  const newPass = !last || index <= Number(last.dataset.rawlateIndex ?? -1);
   if (newPass) {
     inserted.splice(0).forEach((el) => el.remove());
     imgs.forEach((im) => {
@@ -800,7 +839,7 @@ export function insertImage(imgs: PageImage[], inserted: HTMLImageElement[], ind
   }
   const doc = first.ownerDocument;
   const el = doc.createElement('img');
-  el.dataset.panelingoIndex = String(index);
+  el.dataset.rawlateIndex = String(index);
   el.src = url;
   el.style.cssText = `display:block;width:100%;max-width:${pageSource(first, 0).w || 900}px;height:auto;margin:0 auto;`;
   const anchor = inserted.length ? inserted[inserted.length - 1].nextSibling : first;

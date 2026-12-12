@@ -79,6 +79,36 @@ def add_pages(session: Session, storage: Storage, job: Job, pages: list[PageFile
     job.total_pages = len(pages)
 
 
+def append_pages(session: Session, storage: Storage, job: Job, pages: list[PageFile]) -> list[int]:
+    """Add pages after the job's last one and requeue it (no commit).
+
+    Returns the page number of each input; an image the job already has
+    keeps its page.
+    """
+    rows = list(session.exec(select(Page).where(Page.job_id == job.id)))
+    by_hash = {p.image_hash: p.index for p in rows}
+    last = max((p.index for p in rows), default=0)
+    out: list[int] = []
+    for page in pages:
+        digest = sha256(page.data)
+        if digest not in by_hash:
+            last += 1
+            session.add(
+                Page(
+                    job_id=job.id,
+                    index=last,
+                    original_name=page.name,
+                    original_path=storage.save_original(job.id, last, page),
+                    image_hash=digest,
+                )
+            )
+            by_hash[digest] = last
+        out.append(by_hash[digest])
+    session.flush()
+    refresh_job_status(session, job)
+    return out
+
+
 def job_options(job: Job) -> JobOptions:
     return JobOptions.model_validate_json(job.options_json)
 

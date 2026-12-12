@@ -1,6 +1,6 @@
-# Panelingo backend
-# CPU: docker build --build-arg TORCH_VARIANT=cpu -t panelingo-backend .
-# GPU: docker build -t panelingo-backend .
+# Rawlate backend
+# CPU: docker build --build-arg TORCH_VARIANT=cpu -t rawlate-backend .
+# GPU: docker build -t rawlate-backend .
 #
 # The engine (zyddnys/manga-image-translator) is fetched at the commit pinned
 # by the backend/engine submodule, so the image also builds on hosts that do

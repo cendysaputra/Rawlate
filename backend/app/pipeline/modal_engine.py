@@ -25,8 +25,8 @@ from app.pipeline.schemas import TranslationOptions
 
 logger = logging.getLogger(__name__)
 
-APP_NAME = "panelingo-engine"
-VOLUME_NAME = "panelingo-models"
+APP_NAME = "rawlate-engine"
+VOLUME_NAME = "rawlate-models"
 # Same engine commit as backend/Dockerfile (ENGINE_REF) and the backend/engine submodule
 ENGINE_REPO = "https://github.com/zyddnys/manga-image-translator.git"
 ENGINE_REF = "89d7a8ead7fc6f9b21236a6c51d3854ccfe0acbf"

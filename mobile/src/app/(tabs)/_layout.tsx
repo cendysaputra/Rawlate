@@ -1,23 +1,10 @@
 import type { ComponentProps } from 'react';
-import { Pressable, View, type ColorValue } from 'react-native';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import { Pressable, type ColorValue } from 'react-native';
 import { Tabs } from 'expo-router/tabs';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { TabIcon, type TabIconName } from '@/components/TabIcon';
 import { useColors } from '@/components/ui';
-
-type IconName = ComponentProps<typeof Ionicons>['name'];
-
-function Icon({ name, focused, color }: { name: string; focused: boolean; color: ColorValue }) {
-  const c = useColors();
-  const full = (focused ? name : `${name}-outline`) as IconName;
-  return (
-    <View style={{ alignItems: 'center' }}>
-      <View style={{ height: 3, width: 20, borderRadius: 2, marginBottom: 5, backgroundColor: focused ? c.brand : 'transparent' }} />
-      <Ionicons name={full} size={22} color={color as string} />
-    </View>
-  );
-}
 
 /** Tab button without ripple. */
 function TabButton(props: ComponentProps<typeof Pressable> & Record<string, unknown>) {
@@ -30,9 +17,9 @@ export default function TabsLayout() {
   const insets = useSafeAreaInsets();
   // Stay above Android nav bar
   const barSize = insets.bottom > 0 ? { height: 64 + insets.bottom, paddingBottom: insets.bottom } : { height: 64 };
-  const icon = (name: string) =>
-    function TabIcon({ color, focused }: { color: ColorValue; focused: boolean }) {
-      return <Icon name={name} focused={focused} color={color} />;
+  const icon = (name: TabIconName) =>
+    function Icon({ color, focused }: { color: ColorValue; focused: boolean }) {
+      return <TabIcon name={name} focused={focused} color={color} />;
     };
   return (
     <Tabs
@@ -51,9 +38,9 @@ export default function TabsLayout() {
         sceneStyle: { backgroundColor: c.bg },
       }}
     >
-      <Tabs.Screen name="index" options={{ title: 'Browser', headerShown: false, tabBarIcon: icon('compass') }} />
+      <Tabs.Screen name="index" options={{ title: 'Browser', headerShown: false, tabBarIcon: icon('browser') }} />
       <Tabs.Screen name="library" options={{ title: 'Pustaka', tabBarIcon: icon('library') }} />
-      <Tabs.Screen name="upload" options={{ title: 'Unggah', tabBarIcon: icon('add-circle') }} />
+      <Tabs.Screen name="upload" options={{ title: 'Unggah', tabBarIcon: icon('upload') }} />
       <Tabs.Screen name="settings" options={{ title: 'Pengaturan', tabBarIcon: icon('settings') }} />
     </Tabs>
   );

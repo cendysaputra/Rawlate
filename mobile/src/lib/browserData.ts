@@ -16,13 +16,39 @@ const HISTORY_MAX = 100;
 /** Quick links. */
 export type SiteKind = 'manhwa' | 'manga' | 'manhua';
 
-export const QUICK_SITES: { title: string; url: string; kind: SiteKind }[] = [
-  { title: 'Webtoon', url: 'https://www.webtoons.com', kind: 'manhwa' },
-  { title: 'Naver Comic', url: 'https://comic.naver.com', kind: 'manhwa' },
-  { title: 'Kakao Page', url: 'https://page.kakao.com', kind: 'manhwa' },
+// `icon`: what the site's own <link rel="icon"> points at; most have no /favicon.ico
+export const QUICK_SITES: { title: string; url: string; kind: SiteKind; icon?: string }[] = [
+  {
+    title: 'Webtoon',
+    url: 'https://www.webtoons.com',
+    kind: 'manhwa',
+    icon: 'https://webtoons-static.pstatic.net/image/favicon/android_192x192.png',
+  },
+  {
+    title: 'Naver Comic',
+    url: 'https://comic.naver.com',
+    kind: 'manhwa',
+    icon: 'https://shared-comic.pstatic.net/favicon/favicon_192x192.ico',
+  },
+  {
+    title: 'Kakao Page',
+    url: 'https://page.kakao.com',
+    kind: 'manhwa',
+    icon: 'https://page.kakaocdn.net/pageweb/shared/favicon/ico_web_square_192.png',
+  },
   { title: 'Pixiv Comic', url: 'https://comic.pixiv.net', kind: 'manga' },
-  { title: 'Shonen Jump+', url: 'https://shonenjumpplus.com', kind: 'manga' },
-  { title: 'Bilibili Comics', url: 'https://manga.bilibili.com', kind: 'manhua' },
+  {
+    title: 'Shonen Jump+',
+    url: 'https://shonenjumpplus.com',
+    kind: 'manga',
+    icon: 'https://cdn-ak.shonenjumpplus.com/images/apple-touch-icon.png',
+  },
+  {
+    title: 'Bilibili Comics',
+    url: 'https://manga.bilibili.com',
+    kind: 'manhua',
+    icon: 'https://i0.hdslb.com/bfs/activity-plat/static/20250402/1e16455b3e0f77ddb2522c3ae2aba5d9/MLIQlScSGl.ico',
+  },
 ];
 
 export function hostOf(url: string): string {
@@ -31,6 +57,12 @@ export function hostOf(url: string): string {
   } catch {
     return url;
   }
+}
+
+/** Icon of a built-in source, for any page on it. */
+export function siteIconOf(url: string): string | undefined {
+  const host = hostOf(url);
+  return QUICK_SITES.find((s) => hostOf(s.url) === host)?.icon;
 }
 
 /** History and bookmarks. */

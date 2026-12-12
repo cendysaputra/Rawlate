@@ -17,10 +17,10 @@ import { PORT_NAME, type BgToPage, type PageToBg, type TabCommand, type TabState
 declare const __FIREFOX__: boolean;
 
 const AUTO_MIN_IMAGES = 2;
-const g = globalThis as unknown as { __panelingoExt?: boolean };
+const g = globalThis as unknown as { __rawlateExt?: boolean };
 
-if (!g.__panelingoExt) {
-  g.__panelingoExt = true;
+if (!g.__rawlateExt) {
+  g.__rawlateExt = true;
   main();
 }
 
@@ -88,7 +88,7 @@ function main(): void {
     if (!host.isConnected) document.documentElement.appendChild(host);
     const s = state;
     const progress = s.total ? (s.done ?? 0) / s.total : 0;
-    let text = 'Panelingo';
+    let text = 'Rawlate';
     let btn = 'Terjemahkan';
     switch (s.phase) {
       case 'waking':

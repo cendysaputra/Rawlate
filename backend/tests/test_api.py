@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import os
 import zipfile
 from collections.abc import Iterator
 from pathlib import Path
@@ -629,3 +630,44 @@ def test_stitched_strips_keep_source_spans(fast_env: tuple[TestClient, OverlayPr
     drain(client)
     boxes = client.get(f"/jobs/{job['id']}/pages/1/overlay", headers=KEY).json()
     assert boxes["spans"] == [[0, 0, 0, 300], [1, 0, 300, 300], [2, 0, 600, 300]]
+
+
+def test_append_pages_to_a_finished_job(env: tuple[TestClient, FakeProcessor]) -> None:
+    client, proc = env
+    job = upload(client, [("0001.png", png_bytes("white")), ("0002.png", png_bytes("black"))])
+    jid = job["id"]
+    drain(client)
+    assert client.get(f"/jobs/{jid}", headers=KEY).json()["status"] == "done"
+
+    # Page 2 again and a new page: only the new one is added
+    more = [("files", ("0003.png", png_bytes("black"))), ("files", ("0004.png", png_bytes("red")))]
+    r = client.post(f"/jobs/{jid}/pages", headers=KEY, files=more)
+    assert r.status_code == 201, r.text
+    data = r.json()
+    assert data["added"] == [2, 3] and data["total_pages"] == 3 and data["status"] == "processing"
+    assert [p["status"] for p in data["pages"]] == ["done", "done", "queued"]
+
+    done = len(proc.calls)
+    drain(client)
+    assert len(proc.calls) == done + 1
+    data = client.get(f"/jobs/{jid}", headers=KEY).json()
+    assert data["status"] == "done" and data["done_pages"] == 3
+    assert client.get(f"/jobs/{jid}/pages/3", headers=KEY).status_code == 200
+    assert client.post("/jobs/nope/pages", headers=KEY, files=more).status_code == 404
+    # Above the small-body limit of other routes
+    noise = Image.frombytes("RGB", (800, 800), os.urandom(800 * 800 * 3))
+    buf = io.BytesIO()
+    noise.save(buf, "PNG")
+    assert len(buf.getvalue()) > 1024 * 1024
+    r = client.post(f"/jobs/{jid}/pages", headers=KEY, files=[("files", ("0005.png", buf.getvalue()))])
+    assert r.status_code == 201 and r.json()["added"] == [4]
+
+
+def test_append_pages_respects_limits(env: tuple[TestClient, FakeProcessor]) -> None:
+    client, _ = env
+    job = upload(client, [("0001.png", png_bytes("white"))])
+    client.app_state.settings.max_pages_per_job = 2  # type: ignore[attr-defined]
+    more = [("files", (f"000{i}.png", png_bytes(c))) for i, c in ((2, "black"), (3, "red"))]
+    assert client.post(f"/jobs/{job['id']}/pages", headers=KEY, files=more).status_code == 422
+    bad = [("files", ("0002.txt", b"x"))]
+    assert client.post(f"/jobs/{job['id']}/pages", headers=KEY, files=bad).status_code == 422

@@ -65,7 +65,7 @@ class Worker:
 
     def start(self) -> None:
         self.recover()
-        self._thread = threading.Thread(target=self._run, name="panelingo-worker", daemon=True)
+        self._thread = threading.Thread(target=self._run, name="rawlate-worker", daemon=True)
         self._thread.start()
 
     def stop(self, timeout: float = 5.0) -> None:
