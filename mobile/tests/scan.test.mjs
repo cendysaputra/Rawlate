@@ -85,3 +85,11 @@ test('static extraction edge cases', () => {
   assert.equal(scan.isJunkImage('https://s.test/manga/ad-astra/ch1/01.jpg'), false);
   assert.equal(scan.isJunkImage('https://s.test/ads/123.jpg'), true);
 });
+
+test('pages on one row: left to right, or right to left in an rtl viewer', () => {
+  const page = (src, left, rtl) => ({ src, w: 800, h: 1200, width: 400, top: 100, left, rtl });
+  const row = (rtl) => [page('https://c.test/a.jpg', 400, rtl), page('https://c.test/b.jpg', 0, rtl)];
+  const order = (items) => scan.pickChapterImages(items).map((k) => items[k].src.slice(-5));
+  assert.deepEqual(order(row(false)), ['b.jpg', 'a.jpg']);
+  assert.deepEqual(order(row(true)), ['a.jpg', 'b.jpg']);
+});

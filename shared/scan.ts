@@ -22,6 +22,8 @@ export interface Candidate {
   hidden?: boolean;
   /** id/class/alt text */
   hint?: string;
+  /** Right-to-left layout: pages on one row run from the right */
+  rtl?: boolean;
 }
 
 export const LAZY_ATTRS = [
@@ -40,6 +42,8 @@ const MIN_W = 200;
 const MIN_H = 150;
 /** Width vs chapter column. */
 const MIN_WIDTH_SHARE = 0.4;
+/** On-screen page vs viewport, either side. */
+const VISIBLE_SHARE = 0.4;
 
 // Ads, logos, icons
 const JUNK_RE =
@@ -87,7 +91,7 @@ export function pickChapterImages(items: Candidate[]): number[] {
   const column = bestCount > 1 ? bestKey * 20 : Math.max(...ok.map(({ c }) => c.width));
   return ok
     .filter(({ c }) => c.width >= column * MIN_WIDTH_SHARE)
-    .sort((a, b) => a.c.top - b.c.top || a.c.left - b.c.left)
+    .sort((a, b) => a.c.top - b.c.top || (a.c.rtl && b.c.rtl ? b.c.left - a.c.left : a.c.left - b.c.left))
     .map(({ idx }) => idx);
 }
 
@@ -490,6 +494,7 @@ export async function scanDocument(win: Window, doc: Document, opts: ScanOptions
       left: rect.left,
       hidden: style.display === 'none' || style.visibility === 'hidden' || rect.width === 0,
       hint: `${img.id} ${typeof img.className === 'string' ? img.className : ''} ${img.alt}`.slice(0, 200),
+      rtl: style.direction === 'rtl',
     };
   });
   const groups: PageImage[][] = [pickChapterImages(candidates).map((k) => all[k])];
@@ -505,6 +510,7 @@ export async function scanDocument(win: Window, doc: Document, opts: ScanOptions
       left: rect.left,
       hidden: style.display === 'none' || style.visibility === 'hidden' || rect.width === 0,
       hint: `${el.id} ${typeof el.className === 'string' ? el.className : ''} ${hint}`.slice(0, 200),
+      rtl: style.direction === 'rtl',
     };
   };
   // Viewers that draw pages into canvases
@@ -616,6 +622,43 @@ export function swapImage(img: PageImage, url: string): void {
     });
   }
   img.src = url;
+}
+
+/** A viewer put another page into a swapped image: drop our marks, keep what it shows. */
+export function forgetSwap(img: PageImage): void {
+  if (isCanvas(img)) {
+    canvasOriginals.delete(img);
+    return;
+  }
+  delete img.dataset[ORIGINAL];
+  const pic = img.parentElement;
+  if (isImg(img) && pic && pic.tagName === 'PICTURE') {
+    pic.querySelectorAll('source').forEach((s) => delete s.dataset[ORIGINAL]);
+  }
+}
+
+/**
+ * Page-sized images and canvases on screen right now. Cheap (no scrolling,
+ * no waiting): used to notice a paged viewer moving to another page.
+ */
+export function visiblePages(win: Window, doc: Document): PageImage[] {
+  const vw = win.innerWidth;
+  const vh = win.innerHeight;
+  const els: PageImage[] = [...Array.from(doc.images), ...Array.from(doc.querySelectorAll('canvas'))];
+  return els.filter((el) => {
+    const r = el.getBoundingClientRect();
+    if (r.width < vw * VISIBLE_SHARE && r.height < vh * VISIBLE_SHARE) return false;
+    if (r.bottom <= 0 || r.top >= vh) return false;
+    // A neighbouring slide peeking in is not the current page
+    const cx = (r.left + r.right) / 2;
+    if (cx < 0 || cx > vw) return false;
+    const style = win.getComputedStyle(el);
+    if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) return false;
+    const s = pageSource(el, 0);
+    if (s.w < MIN_W || s.h < MIN_H) return false;
+    if (!isImg(el)) return true;
+    return el.complete && !isJunkImage(s.src, `${el.id} ${typeof el.className === 'string' ? el.className : ''} ${el.alt}`);
+  });
 }
 
 /** Insert stitched result. */

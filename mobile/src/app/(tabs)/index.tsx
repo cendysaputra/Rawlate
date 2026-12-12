@@ -8,7 +8,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { BrowserHome } from '@/components/BrowserHome';
 import { Body, Button, ErrorText, BrandView, ProgressBar, Toggle, useColors } from '@/components/ui';
 import { WebViewCompat, type WebView, type WebViewMessageEvent, type WebViewNavigation } from '@/components/WebViewCompat';
-import { api, ApiError, authHeaders, createJob, pageImageUrl, resultType, wakeServer } from '@/lib/api';
+import { addPages, api, ApiError, authHeaders, createJob, pageImageUrl, resultType, wakeServer } from '@/lib/api';
 import { isAutoSite, siteKey, toggleAutoSite } from '@/lib/autoSites';
 import { clockTime } from '@/lib/format';
 import { hostOf, useBrowserData } from '@/lib/browserData';
@@ -22,6 +22,7 @@ import {
   runCancelScan,
   runFetch,
   runMeta,
+  runMore,
   runOverlay,
   runReplace,
   runRestore,
@@ -47,6 +48,21 @@ type Phase =
 /** Chapter image threshold. */
 const AUTO_MIN_IMAGES = 2;
 const ACTIVE = new Set(['queued', 'processing']);
+/** A job reopened in a paged viewer: ask the server which pages these few images are */
+const ATTACH_MAX = 8;
+
+const isStitched = (job: Job) => !!job.pages?.some((p) => p.name.startsWith('strip-'));
+
+/** Same page of the site, whatever the query or hash says. */
+function samePath(a: string, b: string): boolean {
+  try {
+    const x = new URL(a);
+    const y = new URL(b);
+    return x.origin === y.origin && x.pathname === y.pathname;
+  } catch {
+    return false;
+  }
+}
 
 const SEARCH_URL = 'https://www.google.com/search?q=';
 
@@ -152,6 +168,17 @@ function NativeBrowser() {
   const navRef = useRef(nav);
   navRef.current = nav;
   const lastAutoUrl = useRef<string | null>(null);
+  /** Slot in the page -> job page number (unstitched jobs) */
+  const slots = useRef(new Map<number, number>());
+  /** Image source -> job page number: a page shown again needs no upload */
+  const pageOfSrc = useRef(new Map<string, number>());
+  /** Slots showing the translation / its text boxes */
+  const shownSlots = useRef(new Set<number>());
+  const boxedSlots = useRef(new Set<number>());
+  /** Job that takes the pages a paged viewer shows next */
+  const follow = useRef<{ jobId: string; pageUrl: string; userAgent: string; run: number } | null>(null);
+  const monitoring = useRef(false);
+  const moreQueue = useRef<Promise<void>>(Promise.resolve());
   const configured = isConfigured(settings);
 
   const inject = (js: string) => webRef.current?.injectJavaScript(js);
@@ -205,7 +232,11 @@ function NativeBrowser() {
     });
 
   /** Download page image. */
-  const saveImage = async (img: ScannedImage, dir: Directory, scan: Scan): Promise<UploadFile> => {
+  const saveImage = async (
+    img: ScannedImage,
+    dir: Directory,
+    scan: Pick<Scan, 'pageUrl' | 'userAgent'>,
+  ): Promise<UploadFile> => {
     const base = String(img.i + 1).padStart(4, '0');
     if (/^https?:/i.test(img.src)) {
       try {
@@ -255,48 +286,149 @@ function NativeBrowser() {
     inject(runReplace(mode, k, `data:${mime};base64,${b64}`, total));
   };
 
-  /** Watch job, swap images. */
+  const notePage = (img: ScannedImage, page: number) => {
+    slots.current.set(img.i, page);
+    if (img.src && !img.src.startsWith('canvas:')) pageOfSrc.current.set(img.src, page);
+  };
+
+  /** Send pages to the followed job and learn their page numbers. */
+  const addMore = async (images: ScannedImage[], token: number): Promise<Job | null> => {
+    const f = follow.current;
+    if (!f) return null;
+    const need: ScannedImage[] = [];
+    for (const img of images) {
+      const page = pageOfSrc.current.get(img.src);
+      if (page !== undefined) slots.current.set(img.i, page);
+      else need.push(img);
+    }
+    if (!need.length) return null;
+    let res: (Job & { added: number[] }) | null = null;
+    if (need.every((img) => /^https?:\/\//i.test(img.src))) {
+      try {
+        res = await api.moreImages(settings, f.jobId, { page_url: f.pageUrl, image_urls: need.map((img) => img.src) });
+      } catch (e) {
+        // Site refused the server: upload instead
+        if (e instanceof ApiError && [401, 404, 409].includes(e.status)) throw e;
+      }
+      if (token !== run.current) return null;
+    }
+    if (!res) {
+      const dir = new Directory(Paths.cache, 'browser', String(Date.now()));
+      dir.create({ intermediates: true });
+      try {
+        const files: UploadFile[] = [];
+        for (const img of need) {
+          files.push(await saveImage(img, dir, f));
+          if (token !== run.current) return null;
+        }
+        res = await addPages(settings, f.jobId, files);
+      } finally {
+        if (dir.exists) dir.delete();
+      }
+      if (token !== run.current) return null;
+    }
+    const added = res.added;
+    need.forEach((img, k) => {
+      if (added[k]) notePage(img, added[k]);
+    });
+    return res;
+  };
+
+  /** Map the scanned images to the job's pages, then watch it. */
+  const begin = async (job: Job, scan: Scan, token: number) => {
+    const pages = job.pages ?? [];
+    slots.current.clear();
+    pageOfSrc.current.clear();
+    shownSlots.current.clear();
+    boxedSlots.current.clear();
+    const stitched = isStitched(job);
+    follow.current = stitched ? null : { jobId: job.id, pageUrl: scan.pageUrl, userAgent: scan.userAgent, run: token };
+    if (!stitched && pages.length === scan.images.length) {
+      scan.images.forEach((img, k) => notePage(img, pages[k].index));
+    } else if (!stitched && scan.images.length < pages.length && scan.images.length <= ATTACH_MAX) {
+      // A chapter read page by page before: the server knows these images
+      try {
+        job = (await addMore(scan.images, token)) ?? job;
+      } catch {
+        // shown the old way below
+      }
+      if (token !== run.current) return;
+    }
+    if (!slots.current.size) follow.current = null; // results replace the chapter: nothing to follow
+    await monitor(job, scan.images.length, token);
+  };
+
   const monitor = async (initial: Job, scannedCount: number, token: number) => {
+    monitoring.current = true;
+    try {
+      await watchJob(initial, scannedCount, token);
+    } finally {
+      if (token === run.current) monitoring.current = false;
+    }
+  };
+
+  /** Watch job, swap images. */
+  const watchJob = async (initial: Job, scannedCount: number, token: number) => {
     let job = initial;
-    const replaced = new Set<number>();
-    const overlaid = new Set<number>();
+    const shown = shownSlots.current;
+    const boxed = boxedSlots.current;
     for (;;) {
       if (token !== run.current) return;
       const pages = job.pages ?? [];
-      const stitched = pages.some((p) => p.name.startsWith('strip-'));
-      const mode: 'swap' | 'insert' = !stitched && pages.length === scannedCount ? 'swap' : 'insert';
-      const finished = !ACTIVE.has(job.status) && !pages.some((p) => p.rerender_pending);
+      const byIndex = new Map(pages.map((p) => [p.index, p]));
+      // Each slot has its page: swap in place. Otherwise the results replace the chapter.
+      const paged = slots.current.size > 0;
+      const placed = [...slots.current];
+      // Pages sent after this job state was read
+      const waiting = placed.some(([slot, index]) => {
+        const p = byIndex.get(index);
+        return !shown.has(slot) && (!p || ACTIVE.has(p.status));
+      });
+      const finished = !ACTIVE.has(job.status) && !pages.some((p) => p.rerender_pending) && !waiting;
       // Text boxes first, while pages render
-      for (let k = 0; k < pages.length && !finished; k++) {
-        const p = pages[k];
-        if (!p.overlay || p.status === 'done' || overlaid.has(p.index)) continue;
-        try {
-          const boxes = parseOverlay(await api.pageOverlay(settings, job.id, p.index));
-          if (token !== run.current) return;
-          // Without spans the page must be the k-th image
-          if (boxes && (boxes.spans || (!stitched && pages.length === scannedCount))) {
-            inject(runOverlay(groupOverlay(boxes, k), String(p.index)));
+      if (paged) {
+        for (const [slot, index] of placed) {
+          const p = byIndex.get(index);
+          if (finished || !p || !p.overlay || p.status === 'done' || boxed.has(slot) || shown.has(slot)) continue;
+          try {
+            const boxes = parseOverlay(await api.pageOverlay(settings, job.id, p.index));
+            if (token !== run.current) return;
+            if (boxes && !boxes.spans) inject(runOverlay(groupOverlay(boxes, slot), String(p.index)));
+            boxed.add(slot);
+          } catch {
+            if (token !== run.current) return; // retried on the next poll
           }
-          overlaid.add(p.index);
-        } catch {
-          if (token !== run.current) return; // retried on the next poll
+        }
+      } else {
+        for (let k = 0; k < pages.length && !finished; k++) {
+          const p = pages[k];
+          if (!p.overlay || p.status === 'done' || boxed.has(k)) continue;
+          try {
+            const boxes = parseOverlay(await api.pageOverlay(settings, job.id, p.index));
+            if (token !== run.current) return;
+            // Strips carry their source images
+            if (boxes && boxes.spans) inject(runOverlay(groupOverlay(boxes, k), String(p.index)));
+            boxed.add(k);
+          } catch {
+            if (token !== run.current) return; // retried on the next poll
+          }
         }
       }
       try {
-        if (mode === 'swap') {
-          for (let k = 0; k < pages.length; k++) {
-            const p = pages[k];
-            if (p.status !== 'done' || replaced.has(p.index)) continue;
-            await injectResult(job, p.index, p.version, 'swap', k, pages.length, token);
+        if (paged) {
+          for (const [slot, index] of placed) {
+            const p = byIndex.get(index);
+            if (!p || p.status !== 'done' || shown.has(slot)) continue;
+            await injectResult(job, p.index, p.version, 'swap', slot, 0, token);
             if (token !== run.current) return;
-            replaced.add(p.index);
+            shown.add(slot);
           }
         } else if (finished) {
           for (let k = 0; k < pages.length; k++) {
             if (pages[k].status !== 'done') continue;
             await injectResult(job, pages[k].index, pages[k].version, 'insert', k, pages.length, token);
             if (token !== run.current) return;
-            replaced.add(pages[k].index);
+            shown.add(k);
           }
         }
       } catch (e) {
@@ -305,10 +437,10 @@ function NativeBrowser() {
       }
       if (token !== run.current) return;
       if (finished) {
-        setPhase({ kind: 'done', job, showing: replaced.size > 0, scanned: scannedCount });
+        setPhase({ kind: 'done', job, showing: shown.size > 0, scanned: scannedCount });
         return;
       }
-      setPhase({ kind: 'translating', job, replaced: replaced.size, overlaid: overlaid.size });
+      setPhase({ kind: 'translating', job, replaced: shown.size, overlaid: boxed.size });
       // Poll faster until every page has its text
       await sleep(pages.some((p) => !p.overlay && p.status !== 'done') ? 1500 : 2500);
       if (token !== run.current) return;
@@ -320,6 +452,23 @@ function NativeBrowser() {
         await sleep(4000);
       }
     }
+  };
+
+  /** A paged viewer showed pages that were not scanned: add them to the job. */
+  const onMorePages = (images: ScannedImage[], pageUrl: string) => {
+    const f = follow.current;
+    const token = run.current;
+    if (!f || f.run !== token || !samePath(pageUrl, f.pageUrl) || !images.length) return;
+    moreQueue.current = moreQueue.current.then(async () => {
+      if (token !== run.current) return;
+      try {
+        const job = await addMore(images, token);
+        if (token !== run.current || monitoring.current) return;
+        void monitor(job ?? (await api.job(settings, f.jobId)), slots.current.size, token);
+      } catch (e) {
+        if (token === run.current) setError(`Halaman baru gagal dikirim: ${(e as Error).message}`);
+      }
+    });
   };
 
   /** Reuse or upload. */
@@ -336,7 +485,7 @@ function NativeBrowser() {
       const sourceUrl = normalizeSourceUrl(scan.pageUrl);
       const existing = (await api.jobsBySourceUrl(settings, sourceUrl)).find((j) => j.status !== 'failed');
       if (existing) {
-        await monitor(await api.job(settings, existing.id), scan.images.length, token);
+        await begin(await api.job(settings, existing.id), scan, token);
         return;
       }
       const options = {
@@ -358,7 +507,7 @@ function NativeBrowser() {
             ...options,
           });
           if (token !== run.current) return;
-          await monitor(job, scan.images.length, token);
+          await begin(job, scan, token);
           return;
         } catch (e) {
           if (token !== run.current) return;
@@ -384,7 +533,7 @@ function NativeBrowser() {
             if (token === run.current) setPhase({ kind: 'uploading', progress: p });
           },
         );
-        await monitor(job, scan.images.length, token);
+        await begin(job, scan, token);
       } finally {
         if (dir.exists) dir.delete();
       }
@@ -409,6 +558,19 @@ function NativeBrowser() {
       const resolve = pendingFetch.current.get(msg.req);
       pendingFetch.current.delete(msg.req);
       resolve?.(msg);
+      return;
+    }
+    if (msg.type === 'fresh') {
+      const f = follow.current;
+      const p = phaseRef.current;
+      // Only while translations are on screen
+      if (f && f.run === run.current && (p.kind === 'translating' || (p.kind === 'done' && p.showing))) {
+        inject(runMore(++scanSeq.current));
+      }
+      return;
+    }
+    if (msg.type === 'more') {
+      if (msg.id === scanSeq.current) onMorePages(msg.images, msg.pageUrl);
       return;
     }
     if (msg.type === 'meta') {
@@ -566,6 +728,9 @@ function NativeBrowser() {
             onShow={(job) => {
               const token = ++run.current;
               const p = phaseRef.current;
+              shownSlots.current.clear();
+              boxedSlots.current.clear();
+              if (follow.current) follow.current.run = token;
               void monitor(job, p.kind === 'done' ? p.scanned : job.total_pages, token);
             }}
             nextUrl={nextUrl}

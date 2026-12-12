@@ -73,6 +73,8 @@ Semua endpoint kecuali `/health` wajib header `X-API-Key`.
 | `POST /jobs` | Unggah gambar atau CBZ/ZIP, buat job. |
 | `POST /jobs/from-url` | Body JSON `{url, source_lang?, honorifics?, translate_sfx?, title?, name?, stitch?, …}`. Server mengambil chapter sendiri (cadangan tanpa app/ekstensi). Balas 202 dengan `stage: "fetching"`; link yang sudah pernah diterjemahkan dipakai ulang (`reused: true`). |
 | `POST /jobs/from-images` | Body JSON `{page_url, image_urls[], source_lang?, honorifics?, translate_sfx?, font?, model?, name?, stitch?}`. Server mengunduh gambar yang sudah ditemukan app (Referer = `page_url`), jadi HP tidak perlu upload. Balas 201 seperti `POST /jobs`; 422 kalau ada gambar yang gagal diunduh (app lalu upload sendiri). Dimatikan bersama link kalau `FETCH_MAX_JOBS_PER_HOUR=0`. |
+| `POST /jobs/{id}/pages` | Tambah halaman ke job yang sudah ada (unggah gambar). Jawaban job + `added[]`: nomor halaman tiap gambar, urut nama file. Gambar yang sudah ada di job tidak ditambah lagi, jadi aman dikirim ulang. Job hasil sambung webtoon ditolak (409). |
+| `POST /jobs/{id}/pages/from-images` | Sama, body JSON `{page_url, image_urls[]}`; server yang mengunduh gambarnya. |
 | `GET`/`DELETE /jobs/{id}` | Detail atau hapus job. |
 | `GET /jobs/{id}/pages/{n}` (+ `/original`, `/text`) | Hasil, gambar asli, teks balon. |
 | `GET /jobs/{id}/pages/{n}/overlay` | Kotak teks terjemahan (`w`, `h`, `regions[]` berisi `box`, `text`, `fg`, `bg`; di latar bertekstur atau bergradasi ada juga `cover`, area teks asli yang ditutup, dan `edges`, warna di sekelilingnya: atas, kanan, bawah, kiri; `spans` untuk strip webtoon). 409 kalau belum siap. |
@@ -141,7 +143,8 @@ Antrean, cache, kuota, dan penyimpanan tetap di server ini. Setiap halaman dikir
 - `app/security.py` (`ApiGuard`) memeriksa kunci sebelum body dibaca, jadi unggahan tanpa kunci tidak pernah ditulis ke disk.
 - Kunci dibandingkan dalam waktu konstan. Kunci kosong atau masih nilai contoh ditolak (503).
 - Terlalu banyak kunci salah dari satu klien (`AUTH_MAX_FAILURES` per 5 menit) diblokir sementara (429).
-- Ukuran request dibatasi saat streaming: `MAX_UPLOAD_MB` untuk unggahan, 1 MB untuk endpoint lain.
+- Ukuran request dibatasi saat streaming: `MAX_UPLOAD_MB` untuk unggahan (`POST /jobs` dan `POST /jobs/{id}/pages`), 1 MB untuk endpoint lain.
+- App mengunggah bertahap, 8 file per request ke job yang sama, dan mengulang request yang koneksinya putus setelah server menjawab lagi (maks 3 kali). CBZ/ZIP dan webtoon yang disambung tetap satu request.
 - Hanya JPEG/PNG/WEBP/BMP/GIF (dan AVIF kalau Pillow mendukungnya) yang didekode; batas piksel dan batas ekstraksi arsip berlaku untuk seluruh unggahan.
 - `/docs` dan `/openapi.json` mati kecuali `ENABLE_DOCS=true`.
 - API key backend tidak pernah masuk ke halaman situs di WebView atau ke content script ekstensi; pesan dari halaman divalidasi sebelum dipakai.
@@ -167,6 +170,8 @@ Cara kerja browser:
 3. Kalau belum, gambar diunduh oleh app dengan header `Referer` halaman. Kalau ditolak, byte diambil dari dalam halaman. Gambar dikirim ke backend sebagai job `source=browser`.
 4. Tiap halaman yang selesai langsung menggantikan gambar di situs. **Lihat asli** mengembalikannya.
 5. Untuk webtoon terpotong, hasil disisipkan setelah semua halaman selesai.
+6. **Viewer per halaman** (manga yang digeser atau diklik untuk pindah halaman): setelah terjemahan dimulai, skrip memantau gambar di layar. Halaman yang baru muncul otomatis dikirim ke job yang sama (`POST /jobs/{id}/pages`) dan diganti di tempat, selama alamat halamannya sama (query dan hash boleh berubah). Halaman yang pernah dibuka tidak dikirim ulang. Viewer yang menggambar ulang di satu canvas yang sama belum terdeteksi.
+7. Halaman yang berjajar dalam satu baris diurutkan dari kanan kalau viewer-nya `direction: rtl`.
 
 Gambar atau CBZ yang di-share dari app lain masuk ke layar Unggah; link dibuka di Browser.
 

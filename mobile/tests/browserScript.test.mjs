@@ -66,3 +66,20 @@ test('extension from mime or url', () => {
   assert.equal(extFromMime(undefined, 'https://s.test/a.JPEG?x=1'), 'jpg');
   assert.equal(extFromMime('application/octet-stream', ''), 'jpg');
 });
+
+test('page message: pages a paged viewer showed later', () => {
+  assert.deepEqual(parse({ type: 'fresh', extra: 1 }), { type: 'fresh' });
+  const more = parse({
+    type: 'more',
+    id: 7,
+    pageUrl: 'https://site.test/ch/1',
+    images: [{ i: 3, src: 'https://cdn.test/4.png', w: 800, h: 1200 }, { i: -1, src: 'x' }, { i: 4 }],
+  });
+  assert.deepEqual(more, {
+    type: 'more',
+    id: 7,
+    pageUrl: 'https://site.test/ch/1',
+    images: [{ i: 3, src: 'https://cdn.test/4.png', w: 800, h: 1200 }],
+  });
+  assert.equal(parse({ type: 'more', id: 7, pageUrl: 'javascript:1', images: [] }), null);
+});
