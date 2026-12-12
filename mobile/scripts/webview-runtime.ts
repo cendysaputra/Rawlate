@@ -3,15 +3,19 @@
 
 import { createOverlayHost, type OverlayGroup } from '../../shared/overlay';
 import {
+  currentPage,
   forgetSwap,
   insertImage,
   isImg,
+  pageCounter,
   pageSource,
   readImageInPage,
   restoreImages,
   scanDocument,
+  signature,
   swapImage,
   visiblePages,
+  type PageCounter,
   type PageImage,
   type ScannedImage,
 } from '../../shared/scan';
@@ -51,6 +55,8 @@ function blobToDataUrl(blob: Blob): Promise<string> {
 }
 
 const WATCH_MS = 900;
+/** Page-by-page viewers: how often we look at the page on screen */
+const PAGED_MS = 300;
 
 if (!w.__rawlate) {
   const boxes = createOverlayHost(window, document);
@@ -82,6 +88,63 @@ if (!w.__rawlate) {
     return el.currentSrc || el.src;
   };
 
+  // Page-by-page viewer whose pages we turned through at scan time: the job has
+  // a copy of every page; each translation goes onto the screen when its page shows.
+  let paged = false;
+  let pagedShowing = true;
+  let pagedUrls: (string | undefined)[] = [];
+  let pagedTimer = 0;
+  let counter: PageCounter | null = null;
+  /** What we drew into an element: the translation and how it looked after */
+  let drawn = new WeakMap<Element, { url: string; at: number; sig?: string }>();
+  /** Last look at each element, to wait for the viewer to finish drawing */
+  let steady = new WeakMap<Element, string>();
+
+  const showPaged = (): void => {
+    counter = pageCounter(document, counter);
+    if (!counter) return;
+    const el = currentPage(window, document);
+    if (!el) return;
+    const sig = signature(el, document);
+    const mark = drawn.get(el);
+    if (mark) {
+      // Our drawing still on screen
+      if (mark.sig === undefined) {
+        if (Date.now() - mark.at > 250) mark.sig = sig;
+        return;
+      }
+      if (sig === mark.sig) {
+        if (pagedShowing && mark.url === pagedUrls[counter.k - 1]) return;
+        // Translations off, or another page's translation: put the original back
+        restoreImages([el], []);
+        drawn.delete(el);
+        steady.set(el, '');
+        return;
+      }
+      // The viewer drew another page into it
+      forgetSwap(el);
+      drawn.delete(el);
+    }
+    const url = pagedShowing ? pagedUrls[counter.k - 1] : undefined;
+    // Wait until the viewer has finished drawing this page
+    const before = steady.get(el);
+    steady.set(el, sig);
+    if (!url || sig !== before) return;
+    swapImage(el, url);
+    drawn.set(el, { url, at: Date.now() });
+  };
+
+  const startPaged = (on: boolean): void => {
+    paged = on;
+    pagedShowing = true;
+    pagedUrls = [];
+    counter = null;
+    drawn = new WeakMap();
+    steady = new WeakMap();
+    window.clearInterval(pagedTimer);
+    pagedTimer = on ? window.setInterval(showPaged, PAGED_MS) : 0;
+  };
+
   /** Not scanned yet, or the viewer loaded another page into it. */
   const isFresh = (el: PageImage): boolean => {
     const slot = slotOf.get(el);
@@ -106,7 +169,7 @@ if (!w.__rawlate) {
 
   // A paged viewer shows the next page after a swipe or tap: tell the app
   const watch = (): void => {
-    if (scanning) return;
+    if (scanning || paged) return;
     const fresh = visiblePages(window, document).filter(
       (el) => P.inserted.indexOf(el as HTMLImageElement) < 0 && isFresh(el) && ignored.get(el) !== (current(el) ?? ''),
     );
@@ -128,8 +191,10 @@ if (!w.__rawlate) {
       const cancelled = () => P.scanId !== id;
       scanning = true;
       try {
-        const r = await scanDocument(window, document, { skip: P.inserted, cancelled });
+        startPaged(false);
+        const r = await scanDocument(window, document, { skip: P.inserted, cancelled, flipPages: true });
         if (cancelled()) return;
+        startPaged(r.paged);
         P.imgs = [];
         keys = [];
         slotOf = new Map();
@@ -154,6 +219,8 @@ if (!w.__rawlate) {
       }
     },
     async more(id) {
+      // Every page is already in the job
+      if (paged) return send({ type: 'more', id, pageUrl: location.href, images: [] });
       P.scanId = id;
       const cancelled = () => P.scanId !== id;
       scanning = true;
@@ -183,7 +250,11 @@ if (!w.__rawlate) {
       }
     },
     replace(mode, index, url, total) {
-      if (mode === 'swap') {
+      if (paged && mode === 'swap') {
+        pagedUrls[index] = url;
+        pagedShowing = true;
+        showPaged();
+      } else if (mode === 'swap') {
         const img = P.imgs[index];
         // Skip a slot whose element moved on to another page
         if (img && slotOf.get(img) === index && !isFresh(img)) {
@@ -198,12 +269,19 @@ if (!w.__rawlate) {
       if (index === total - 1) send({ type: 'replaced', count: total });
     },
     overlay(groups, key) {
+      // Copies are not on screen; their translations arrive as images
+      if (paged) return;
       groups.forEach((group) => {
         const img = P.imgs[group.image];
         if (img && slotOf.get(img) === group.image && !isFresh(img)) boxes.add(img, group, key);
       });
     },
     restore() {
+      if (paged) {
+        pagedShowing = false;
+        showPaged();
+        return;
+      }
       boxes.clear();
       restoreImages(P.imgs, P.inserted);
       ours = new WeakMap();

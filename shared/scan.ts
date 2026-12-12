@@ -403,6 +403,8 @@ export interface ScanOptions {
   cancelled?: () => boolean;
   /** Skip auto scroll. */
   noScroll?: boolean;
+  /** Page-by-page viewer ("3/50"): turn every page and keep a copy of each. */
+  flipPages?: boolean;
 }
 
 /** A chapter page on screen: an image, or a canvas the site's viewer draws into. */
@@ -453,6 +455,8 @@ export interface ScanResult {
   pageUrl: string;
   title: string;
   nextUrl: string | null;
+  /** Pages are copies taken while turning a page-by-page viewer (see flipThrough). */
+  paged: boolean;
 }
 
 /** Something that scrolls the chapter: the window or a box inside the page. */
@@ -583,6 +587,170 @@ async function loadLeftovers(win: Window, doc: Document, opts: ScanOptions, wait
   }
 }
 
+// ---------- Page-by-page viewers ----------
+
+/** A "3 / 50" page counter. */
+export interface PageCounter {
+  el: Element;
+  k: number;
+  n: number;
+}
+
+const COUNTER_RE = /^\s*(\d+)\s*\/\s*(\d+)\s*$/;
+/** Copy marker on a page we turned to */
+export const SNAPSHOT = 'rawlateSnapshot';
+
+function parseCounter(el: Element): PageCounter | null {
+  if (el.children.length) return null;
+  const m = (el.textContent ?? '').match(COUNTER_RE);
+  if (!m) return null;
+  const k = Number(m[1]);
+  const n = Number(m[2]);
+  return n >= 2 && n <= 2000 && k >= 1 && k <= n ? { el, k, n } : null;
+}
+
+/** The viewer's page counter, re-read from the same element when it is still there. */
+export function pageCounter(doc: Document, known?: PageCounter | null): PageCounter | null {
+  if (known?.el.isConnected) {
+    const again = parseCounter(known.el);
+    if (again) return again;
+  }
+  for (const el of Array.from(doc.body.querySelectorAll('*'))) {
+    if ((el as HTMLElement).dataset?.rawlateOverlay !== undefined) continue;
+    const c = parseCounter(el);
+    if (c) return c;
+  }
+  return null;
+}
+
+/** The page on screen: the biggest visible page-sized image or canvas. */
+export function currentPage(win: Window, doc: Document): PageImage | null {
+  let best: PageImage | null = null;
+  let bestArea = 0;
+  for (const el of visiblePages(win, doc)) {
+    const r = el.getBoundingClientRect();
+    if (r.width * r.height > bestArea) {
+      best = el;
+      bestArea = r.width * r.height;
+    }
+  }
+  return best;
+}
+
+/** Tiny thumbnail of what an element shows, to notice it change. */
+export function signature(el: PageImage, doc: Document): string {
+  const c = doc.createElement('canvas');
+  c.width = 12;
+  c.height = 12;
+  const ctx = c.getContext('2d');
+  try {
+    if (!ctx || (!isCanvas(el) && !isImg(el))) throw new Error('no pixels');
+    ctx.drawImage(el, 0, 0, 12, 12);
+    return Array.from(ctx.getImageData(0, 0, 12, 12).data).join(',');
+  } catch {
+    const src = pageSource(el, 0);
+    return `${src.src} ${src.w}x${src.h}`;
+  }
+}
+
+function pressKey(doc: Document, key: 'ArrowLeft' | 'ArrowRight'): void {
+  // Viewers listen on their focused element
+  const active = doc.activeElement;
+  const target = active && active !== doc.documentElement ? active : doc.body;
+  const keyCode = key === 'ArrowLeft' ? 37 : 39;
+  for (const type of ['keydown', 'keyup']) {
+    target.dispatchEvent(new KeyboardEvent(type, { key, code: key, keyCode, bubbles: true, cancelable: true }));
+  }
+}
+
+/** Press and wait for the counter to move; the new counter, or null when it stayed. */
+async function turn(doc: Document, key: 'ArrowLeft' | 'ArrowRight', from: PageCounter, ms = 2000): Promise<PageCounter | null> {
+  pressKey(doc, key);
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    await sleep(80);
+    const now = pageCounter(doc, from);
+    if (now && now.k !== from.k) return now;
+  }
+  return null;
+}
+
+/** Wait until the page on screen is drawn: different from the last page and steady. */
+async function settledPage(win: Window, doc: Document, previous: string, ms: number): Promise<PageImage | null> {
+  const end = Date.now() + ms;
+  let last = '';
+  let el: PageImage | null = null;
+  while (Date.now() < end) {
+    el = currentPage(win, doc);
+    const sig = el ? signature(el, doc) : '';
+    if (el && sig === last && sig !== previous) return el;
+    last = sig;
+    await sleep(150);
+  }
+  return el;
+}
+
+/**
+ * Turn a page-by-page viewer through every page with its arrow keys and keep
+ * a copy of each one (it reuses a few canvases, so only copies survive).
+ * Ends back on the page the reader was on. Null when the viewer does not turn.
+ */
+export async function flipThrough(
+  win: Window,
+  doc: Document,
+  counter: PageCounter,
+  opts: ScanOptions = {},
+): Promise<HTMLImageElement[] | null> {
+  const start = counter.k;
+  let at: PageCounter = counter;
+  // Which arrow goes forward (right-to-left manga often uses the left one)
+  let forward: 'ArrowLeft' | 'ArrowRight' = 'ArrowLeft';
+  let moved = await turn(doc, 'ArrowLeft', at);
+  if (!moved) {
+    forward = 'ArrowRight';
+    moved = await turn(doc, 'ArrowRight', at);
+  }
+  if (!moved) return null;
+  if (moved.k < at.k) forward = forward === 'ArrowLeft' ? 'ArrowRight' : 'ArrowLeft';
+  at = moved;
+  const back = forward === 'ArrowLeft' ? 'ArrowRight' : 'ArrowLeft';
+  const goTo = async (k: number): Promise<void> => {
+    for (let guard = 0; at.k !== k && guard < at.n + 5; guard++) {
+      if (opts.cancelled?.()) return;
+      const next = await turn(doc, at.k > k ? back : forward, at);
+      if (!next) return;
+      at = next;
+    }
+  };
+  const copies: HTMLImageElement[] = [];
+  try {
+    await goTo(1);
+    if (at.k !== 1) return null;
+    let previous = '';
+    for (;;) {
+      if (opts.cancelled?.()) return null;
+      const el = await settledPage(win, doc, previous, 4000);
+      if (!el) break;
+      previous = signature(el, doc);
+      const blob = isCanvas(el) ? await encode(el) : await readImageInPage(el);
+      if (!blob) break;
+      const copy = doc.createElement('img');
+      copy.dataset[SNAPSHOT] = String(at.k);
+      copy.src = URL.createObjectURL(blob);
+      await copy.decode().catch(() => undefined);
+      copies.push(copy);
+      opts.onProgress?.(at.k);
+      if (at.k >= at.n) break;
+      const next = await turn(doc, forward, at);
+      if (!next || next.k !== at.k + 1) break;
+      at = next;
+    }
+  } finally {
+    await goTo(start);
+  }
+  return copies.length >= 2 ? copies : null;
+}
+
 /** Scroll, load, pick. */
 export async function scanDocument(win: Window, doc: Document, opts: ScanOptions = {}): Promise<ScanResult> {
   const base = win.location.href;
@@ -709,13 +877,25 @@ export async function scanDocument(win: Window, doc: Document, opts: ScanOptions
       const r = el.getBoundingClientRect();
       return sum + r.width * r.height;
     }, 0);
-  const imgs = groups.reduce((best, g) => (area(g) > area(best) ? g : best));
+  let imgs = groups.reduce((best, g) => (area(g) > area(best) ? g : best));
+  let paged = false;
+  if (opts.flipPages && !opts.noScroll && imgs.length <= 3) {
+    const counter = pageCounter(doc);
+    if (counter && counter.n > imgs.length) {
+      const copies = await flipThrough(win, doc, counter, opts);
+      if (copies && copies.length > imgs.length) {
+        imgs = copies;
+        paged = true;
+      }
+    }
+  }
   return {
     imgs,
     images: imgs.map((el, i) => ({ i, ...pageSource(el, i) })),
     pageUrl: win.location.href,
     title: doc.title,
     nextUrl: findNextChapter(doc, win.location.href),
+    paged,
   };
 }
 
