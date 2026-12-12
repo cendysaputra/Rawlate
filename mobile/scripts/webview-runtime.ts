@@ -37,6 +37,12 @@ function blobToDataUrl(blob: Blob): Promise<string> {
 
 if (!w.__panelingo) {
   const boxes = createOverlayHost(window, document);
+  // Translated images: no long-press save, drag, or selection
+  const guard = document.createElement('style');
+  guard.textContent =
+    '[data-panelingo-original],[data-panelingo-index]{-webkit-touch-callout:none!important;' +
+    '-webkit-user-drag:none!important;-webkit-user-select:none!important;user-select:none!important;}';
+  document.documentElement.appendChild(guard);
   const P: Runtime = {
     imgs: [],
     inserted: [],

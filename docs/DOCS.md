@@ -79,7 +79,7 @@ Semua endpoint kecuali `/health` wajib header `X-API-Key`.
 | `PUT /jobs/{id}/pages/{n}/text` | Edit balon, render ulang tanpa LLM. |
 | `POST /jobs/{id}/pages/{n}/retry` | Ulangi halaman gagal. |
 | `POST /jobs/{id}/font` | Ganti font, render ulang. |
-| `GET /jobs/{id}/download` | Unduh CBZ. |
+| `GET /jobs/{id}/download` | Unduh CBZ. Tidak dipakai app. |
 | `GET /library`, `GET /fonts` | Daftar chapter, daftar font. |
 | `/titles`, `/titles/{id}/glossary` | Judul dan glosarium. |
 
@@ -157,7 +157,7 @@ Expo SDK 58, expo-router, TypeScript.
 | Pustaka | Semua chapter, filter Diproses/Selesai/Offline. |
 | Unggah | Galeri atau berkas, bahasa, honorifik, SFX, sambung webtoon, judul, instruksi, font. |
 | Pengaturan | URL server, API key, model LLM, default terjemahan, mode reader, glosarium. |
-| Chapter | Progres per halaman, ulangi, baca, unduh CBZ, simpan offline, ganti font, hapus. |
+| Chapter | Progres per halaman, ulangi, baca, simpan offline, ganti font, hapus. |
 | Reader | Webtoon, manga (kanan→kiri), buku (kiri→kanan), zoom, toggle asli/terjemahan. |
 | Edit balon | Teks asli dan terjemahan per balon; simpan lalu render ulang. |
 
@@ -172,7 +172,9 @@ Gambar atau CBZ yang di-share dari app lain masuk ke layar Unggah; link dibuka d
 
 Terjemah otomatis berlaku per situs: tekan pil **ID** di bilah bawah browser untuk menyalakan/mematikan situs yang sedang dibuka. Sakelar di beranda browser mematikan semuanya sekaligus. Setelah chapter selesai, tombol **Berikutnya →** muncul kalau link chapter berikutnya ditemukan. Kalau server baru bangun dari sleep, panel menampilkan "Server sedang bangun…" dan menunggu sampai 90 detik.
 
-Build APK pribadi (browser bawaan butuh build native, tidak jalan di Expo Go):
+Hasil terjemahan tidak keluar dari app: screenshot, rekam layar, dan pratinjau di daftar app terbaru diblokir (`expo-screen-capture`; Android dan iOS 13+), app tidak punya tombol unduh atau bagikan, dan gambar terjemahan di Browser tidak bisa disimpan lewat tekan lama. Salinan offline disimpan di penyimpanan privat app. Ini tidak berlaku untuk web app dan ekstensi, karena browser tidak bisa memblokir screenshot.
+
+Build APK pribadi (browser bawaan dan blokir screenshot butuh build native, tidak jalan di Expo Go):
 
 ```bash
 cd mobile

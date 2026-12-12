@@ -1,5 +1,7 @@
+import { useEffect } from 'react';
 import { Platform } from 'react-native';
 import { Stack } from 'expo-router';
+import * as ScreenCapture from 'expo-screen-capture';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
@@ -36,6 +38,12 @@ function RootStack() {
 cleanTempFiles();
 
 export default function RootLayout() {
+  // Translated pages stay in the app: no screenshots, recordings, or app switcher preview
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    ScreenCapture.preventScreenCaptureAsync().catch(() => {});
+    if (Platform.OS === 'ios') ScreenCapture.enableAppSwitcherProtectionAsync().catch(() => {});
+  }, []);
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SettingsProvider>
