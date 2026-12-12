@@ -85,3 +85,25 @@ test('static extraction edge cases', () => {
   assert.equal(scan.isJunkImage('https://s.test/manga/ad-astra/ch1/01.jpg'), false);
   assert.equal(scan.isJunkImage('https://s.test/ads/123.jpg'), true);
 });
+
+test('side-by-side pages keep page order (right-to-left readers)', () => {
+  // Page 1 is rightmost: visual left-to-right would reverse the chapter
+  const pages = [1, 2, 3, 4].map((n) => ({
+    src: `https://s.test/ch/${n}.jpg`,
+    w: 800,
+    h: 1150,
+    width: 400,
+    height: 575,
+    top: 0,
+    left: (4 - n) * 400,
+  }));
+  const picked = scan.pickChapterImages(pages).map((k) => pages[k].src);
+  assert.deepEqual(picked, pages.map((p) => p.src));
+});
+
+test('stacked pages still follow the screen', () => {
+  // DOM order differs from the layout
+  const pages = [3, 1, 2].map((n) => ({ src: `https://s.test/ch/${n}.jpg`, w: 800, h: 1150, width: 400, height: 575, top: n * 600, left: 0 }));
+  const picked = scan.pickChapterImages(pages).map((k) => pages[k].src);
+  assert.deepEqual(picked, ['https://s.test/ch/1.jpg', 'https://s.test/ch/2.jpg', 'https://s.test/ch/3.jpg']);
+});

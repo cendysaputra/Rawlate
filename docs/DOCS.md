@@ -162,7 +162,7 @@ Expo SDK 58, expo-router, TypeScript.
 | Edit balon | Teks asli dan terjemahan per balon; simpan lalu render ulang. |
 
 Cara kerja browser:
-1. Skrip (`src/lib/browserScript.ts`, dibangun dari `shared/scan.ts`) menggulir halaman supaya gambar lazy-load termuat, lalu mengumpulkan gambar chapter.
+1. Skrip (`src/lib/browserScript.ts`, dibangun dari `shared/scan.ts`) menggulir halaman supaya gambar lazy-load termuat, lalu mengumpulkan gambar chapter. Yang digulir: jendela plus kotak scroll terbesar di halaman (vertikal maupun menyamping, termasuk kanan-ke-kiri; snap scroll dimatikan sementara). Di tiap langkah skrip menunggu gambar yang masih spinner (maks 3 detik per gambar), dan halaman yang di-unload situs saat keluar layar dipasang lagi dari URL yang sempat termuat. Halaman yang berjajar ke samping diurutkan menurut urutan DOM.
 2. Kalau URL sudah pernah diterjemahkan, hasil lama dipakai.
 3. Kalau belum, gambar diunduh oleh app dengan header `Referer` halaman. Kalau ditolak, byte diambil dari dalam halaman. Gambar dikirim ke backend sebagai job `source=browser`.
 4. Tiap halaman yang selesai langsung menggantikan gambar di situs. **Lihat asli** mengembalikannya.
