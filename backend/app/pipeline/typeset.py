@@ -25,6 +25,12 @@ SIZE_GROWTH = 1.15  # max size growth
 TARGET_CAP_RATIO = 0.8  # target cap height
 CONDENSE = 0.9  # max horizontal squeeze
 CONDENSE_GAIN = 1.2  # min squeeze gain
+SIDE_PAD = 0.25  # gap to the bubble edge, in font sizes, each side
+NECK = 0.45  # merged bubbles split where narrower than this share of the text's inscribed radius
+EDGE_MARGIN = 0.12  # text area inset, share of the inscribed radius
+REACH = 1.0  # text area reach around the source text, in source box sizes
+FLOOR_SHARE = 0.8  # last-resort size, share of the minimum size
+WINDOW_GROWTH = (1.0,)  # bubble search windows, times the base padding
 
 
 @dataclass
@@ -51,6 +57,7 @@ class Layout:
     lines: list[str]
     centers: list[tuple[float, float]]
     condense: float = 1.0  # horizontal scale
+    fits: bool = True  # False: hard-wrapped at the minimum size
 
 
 @lru_cache(maxsize=256)
@@ -67,10 +74,21 @@ def _clip_box(box: Any, w: int, h: int) -> tuple[int, int, int, int]:
 
 def find_bubble(img: np.ndarray, box: tuple[int, int, int, int]) -> Bubble | None:
     """Find the enclosing bubble."""
+    x1, y1, x2, y2 = box
+    pad = int(max(x2 - x1, y2 - y1) * 2.5) + 10
+    # Small text in a bubble joined to a bigger one reaches past a tight window
+    for grow in WINDOW_GROWTH:
+        found = _find_bubble(img, box, int(pad * grow))
+        if found != "edge":
+            return found
+    return None
+
+
+def _find_bubble(img: np.ndarray, box: tuple[int, int, int, int], pad: int) -> Bubble | None | str:
+    """Bubble, None, or "edge" when it runs into the window edge."""
     h, w = img.shape[:2]
     x1, y1, x2, y2 = box
     bw, bh = x2 - x1, y2 - y1
-    pad = int(max(bw, bh) * 2.5) + 10
     wx1, wy1, wx2, wy2 = max(0, x1 - pad), max(0, y1 - pad), min(w, x2 + pad), min(h, y2 + pad)
     window = img[wy1:wy2, wx1:wx2].astype(np.int16)
 
@@ -89,9 +107,9 @@ def find_bubble(img: np.ndarray, box: tuple[int, int, int, int]) -> Bubble | Non
 
     # Leaks into background
     if (sx == 0 and wx1 > 0) or (sy == 0 and wy1 > 0):
-        return None
+        return "edge"
     if (sx + sw >= wx2 - wx1 and wx2 < w) or (sy + sh >= wy2 - wy1 and wy2 < h):
-        return None
+        return "edge"
     if sw * sh > MAX_BUBBLE_FRACTION * w * h:
         return None
     # Must cover text
@@ -116,10 +134,26 @@ def find_bubble(img: np.ndarray, box: tuple[int, int, int, int]) -> Bubble | Non
 
 
 def _row_spans(mask: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Row spans."""
-    has = mask.any(axis=1)
-    left = np.where(has, mask.argmax(axis=1), -1)
-    right = np.where(has, mask.shape[1] - 1 - mask[:, ::-1].argmax(axis=1), -2)
+    """Per row, the run of the area around its centre column (holes and notches cut it)."""
+    h, w = mask.shape
+    left = np.full(h, -1, dtype=np.int64)
+    right = np.full(h, -2, dtype=np.int64)
+    cols = np.nonzero(mask.any(axis=0))[0]
+    if len(cols) == 0:
+        return left, right
+    cx = int(round(float(np.nonzero(mask)[1].mean())))
+    for y in np.nonzero(mask.any(axis=1))[0]:
+        row = mask[y]
+        xs = np.nonzero(row)[0]
+        # Run containing the centre, or the nearest one
+        c = cx if row[cx] else int(xs[np.argmin(np.abs(xs - cx))])
+        lo = c
+        while lo > 0 and row[lo - 1]:
+            lo -= 1
+        hi = c
+        while hi < w - 1 and row[hi + 1]:
+            hi += 1
+        left[y], right[y] = lo, hi
     return left, right
 
 
@@ -195,12 +229,14 @@ def fit_text(
 
         space = measure(" ")
         lh = size * LINE_HEIGHT
+        pad = 2 * SIDE_PAD * size
         for n in range(1, int(area_h // lh) + 1):
             top = cy - n * lh / 2
             geo = _line_geometry(left, right, top, n, lh)
             if geo is None:
                 continue
             widths, centers = geo
+            widths = [max(0.0, wd - pad) for wd in widths]
             lines = _wrap(words, widths, measure, space)
             if lines is None:
                 continue
@@ -215,7 +251,22 @@ def fit_text(
                     best, hi_cap = trial, cap
                 else:
                     lo_cap = cap
-            return _place(best, centers, top, lh, size, widths, condense)
+            layout = _place(best, centers, top, lh, size, widths, condense)
+            if len(layout.lines) == len(widths) or _still_fits(layout, left, right, measure):
+                return layout
+            # Recentring left the shape: move only as far as still fits
+            kept = [(ln, cx, top + (i + 0.5) * lh) for i, (ln, cx) in enumerate(zip(best, centers, strict=False)) if ln]
+            full = layout.centers[0][1] - kept[0][2]
+            for step in range(8, -1, -1):
+                shift = full * step / 8
+                trial = Layout(
+                    size=size,
+                    lines=[ln for ln, _, _ in kept],
+                    centers=[(cx, row + shift) for _, cx, row in kept],
+                    condense=condense,
+                )
+                if step == 0 or _still_fits(trial, left, right, measure):
+                    return trial
 
     # Hard wrap fallback
     font = _font(font_path, min_size)
@@ -229,7 +280,21 @@ def fit_text(
         lines=lines,
         centers=[(cx, top + (i + 0.5) * lh) for i in range(len(lines))],
         condense=condense,
+        fits=False,
     )
+
+
+def _still_fits(layout: Layout, left: np.ndarray, right: np.ndarray, measure: Any) -> bool:
+    """Lines still inside the area at their final rows."""
+    half = 0.4 * layout.size  # ink, not line spacing
+    for line, (_, cy) in zip(layout.lines, layout.centers, strict=True):
+        r0 = int(round(cy - half))
+        r1 = int(round(cy + half))
+        if r0 < 0 or r1 > len(left) or r1 <= r0:
+            return False
+        if right[r0:r1].min() - left[r0:r1].max() < measure(line) - 0.5:
+            return False
+    return True
 
 
 def _place(
@@ -263,24 +328,81 @@ def _hard_wrap(words: list[str], width: float, measure: Any) -> list[str]:
     return lines
 
 
-def _text_area(block: Block, shape: tuple[int, int]) -> np.ndarray:
+def _text_bounds(block: Block) -> tuple[int, int, int, int]:
+    return (
+        min(b[0] for b in block.boxes),
+        min(b[1] for b in block.boxes),
+        max(b[2] for b in block.boxes),
+        max(b[3] for b in block.boxes),
+    )
+
+
+def _bubble_lobe(block: Block, shape: tuple[int, int]) -> np.ndarray:
+    """The part of the bubble around the source text, inset from its edge.
+
+    A found bubble can be several touching bubbles, or a light background
+    that reached around a panel. Cut it where it narrows, keep the piece the
+    text was in, and stay within reach of the text.
+    """
+    assert block.bubble is not None
+    h, w = shape
+    tx1, ty1, tx2, ty2 = _text_bounds(block)
+    reach = int(max(tx2 - tx1, ty2 - ty1) * REACH)
+    wx1, wy1 = max(0, tx1 - reach), max(0, ty1 - reach)
+    wx2, wy2 = min(w, tx2 + reach), min(h, ty2 + reach)
+    # Bubble-coloured pixels only: outlines and art inside the shape stop the text
+    free = block.bubble.mask[wy1:wy2, wx1:wx2] & block.bubble.uniform[wy1:wy2, wx1:wx2]
+    mask = cv2.morphologyEx(free.astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    # Edges of the window are not bubble edges unless the image ends there
+    dist = cv2.distanceTransform(cv2.copyMakeBorder(mask, 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=0), cv2.DIST_L2, 5)
+    dist = dist[1:-1, 1:-1]
+    text = np.zeros_like(mask, dtype=bool)
+    text[ty1 - wy1 : ty2 - wy1, tx1 - wx1 : tx2 - wx1] = True
+    radius = float(dist[text].max()) if text.any() else float(dist.max())
+    if radius <= 0:
+        return np.zeros((h, w), dtype=bool)
+    inset = max(2.0, radius * EDGE_MARGIN)
+    neck = max(inset, radius * NECK)
+    n, labels = cv2.connectedComponents((dist >= neck).astype(np.uint8), connectivity=8)
+    if n > 2:
+        hits = np.bincount(labels[text], minlength=n)
+        hits[0] = 0
+        if hits.max() > 0:
+            keep = int(hits.argmax())
+        else:
+            # Nearest piece to the text centre
+            ys, xs = np.nonzero(labels > 0)
+            cy, cx = (ty1 + ty2) / 2 - wy1, (tx1 + tx2) / 2 - wx1
+            k = int(np.argmin((ys - cy) ** 2 + (xs - cx) ** 2))
+            keep = int(labels[ys[k], xs[k]])
+        core = (labels == keep).astype(np.uint8)
+        grow = int(round(neck - inset))
+        if grow > 0:
+            kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * grow + 1, 2 * grow + 1))
+            core = cv2.dilate(core, kernel)
+        piece = core.astype(bool) & (dist >= inset)
+    else:
+        piece = dist >= inset
+    out = np.zeros((h, w), dtype=bool)
+    out[wy1:wy2, wx1:wx2] = piece
+    return out
+
+
+def _text_area(block: Block, shape: tuple[int, int], min_size: int = 12) -> np.ndarray:
     """Text area mask."""
     h, w = shape
     if block.bubble is not None:
-        mask = block.bubble.mask.astype(np.uint8)
-        ys, xs = np.nonzero(mask)
-        inner = max(3, int(min(ys.max() - ys.min(), xs.max() - xs.min()) * 0.07))
-        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * inner + 1, 2 * inner + 1))
-        return cv2.erode(mask, kernel).astype(bool)
-    x1 = min(b[0] for b in block.boxes)
-    y1 = min(b[1] for b in block.boxes)
-    x2 = max(b[2] for b in block.boxes)
-    y2 = max(b[3] for b in block.boxes)
-    # Widen vertical boxes
+        lobe = _bubble_lobe(block, shape)
+        if lobe.any():
+            return lobe
+    x1, y1, x2, y2 = _text_bounds(block)
+    # Widen vertical boxes; small ones get room for a short line
     bw, bh = x2 - x1, y2 - y1
-    target_w = max(bw, int(bh * 0.75))
-    cx = (x1 + x2) // 2
+    target_w = max(bw, int(bh * 0.75), 5 * min_size)
+    target_h = max(bh, int(2 * LINE_HEIGHT * min_size))
+    cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
     x1, x2 = max(0, cx - target_w // 2), min(w, cx + target_w // 2)
+    y1, y2 = max(0, cy - target_h // 2), min(h, cy + target_h // 2)
     area = np.zeros((h, w), dtype=bool)
     area[y1:y2, x1:x2] = True
     return area
@@ -344,6 +466,7 @@ def collect_blocks(img: np.ndarray, regions: list[Any]) -> list[Block]:
 
 
 OVERLAY_PAD = 0.08  # box padding
+OVERLAY_PAD_LONG = 0.1  # padding along a text column
 MIN_CONTRAST = 90  # text vs fill
 
 
@@ -358,8 +481,12 @@ def _overlay_box(block: Block, shape: tuple[int, int]) -> tuple[int, int, int, i
     y1 = min(b[1] for b in block.boxes)
     x2 = max(b[2] for b in block.boxes)
     y2 = max(b[3] for b in block.boxes)
-    pad = int(min(x2 - x1, y2 - y1) * OVERLAY_PAD) + 2
-    x1, y1, x2, y2 = x1 - pad, y1 - pad, x2 + pad, y2 + pad
+    # Detected boxes often stop short of a column's last glyphs: pad the long side more
+    short, long_ = min(x2 - x1, y2 - y1), max(x2 - x1, y2 - y1)
+    pad_s = int(short * OVERLAY_PAD) + 2
+    pad_l = max(pad_s, int(long_ * OVERLAY_PAD_LONG) + 2)
+    pad_x, pad_y = (pad_s, pad_l) if y2 - y1 >= x2 - x1 else (pad_l, pad_s)
+    x1, y1, x2, y2 = x1 - pad_x, y1 - pad_y, x2 + pad_x, y2 + pad_y
     if block.bubble is None:
         # Widen vertical boxes
         bw, bh = x2 - x1, y2 - y1
@@ -367,13 +494,18 @@ def _overlay_box(block: Block, shape: tuple[int, int]) -> tuple[int, int, int, i
         cx = (x1 + x2) // 2
         x1, x2 = cx - target_w // 2, cx + target_w // 2
     else:
-        mask = block.bubble.mask
-        ys, xs = np.nonzero(mask)
+        ys, xs = np.nonzero(block.bubble.mask)
         bx1, by1, bx2, by2 = int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
-        cx, cy = (bx1 + bx2) / 2, (by1 + by2) / 2
+        # The piece of the bubble the text is in (touching bubbles, leaks)
+        mask = _bubble_lobe(block, shape)
+        if not mask.any():
+            mask = block.bubble.mask
+        ys, xs = np.nonzero(mask)
+        lx1, ly1, lx2, ly2 = int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
+        cx, cy = (lx1 + lx2) / 2, (ly1 + ly2) / 2
         # Largest centered box inside the bubble
-        for scale in (0.72, 0.64, 0.56, 0.48):
-            hw, hh = (bx2 - bx1) * scale / 2, (by2 - by1) * scale / 2
+        for scale in (0.9, 0.8, 0.72, 0.64, 0.56, 0.48):
+            hw, hh = (lx2 - lx1) * scale / 2, (ly2 - ly1) * scale / 2
             corners = [(int(cx + sx * hw), int(cy + sy * hh)) for sx in (-1, 1) for sy in (-1, 1)]
             if all(0 <= px < w and 0 <= py < h and mask[py, px] for px, py in corners):
                 x1, y1 = min(x1, int(cx - hw)), min(y1, int(cy - hh))
@@ -407,6 +539,55 @@ def overlay_regions(img: np.ndarray, regions: list[Any]) -> dict[str, Any]:
     return {"w": w, "h": h, "regions": out}
 
 
+def _fit_block(block: Block, area: np.ndarray, path: str, min_size: int) -> Layout:
+    """Largest layout that fits the area."""
+    ys = np.nonzero(area.any(axis=1))[0]
+    max_size = int(
+        min(
+            max(block.font_size, min_size) * SIZE_GROWTH * _cap_scale(path),
+            (ys[-1] - ys[0] + 1) / LINE_HEIGHT,
+        )
+    )
+    max_size = max(max_size, min_size)
+    layout = fit_text(block.text, area, path, max_size, min_size)
+    if layout.size < max_size:
+        dense = fit_text(block.text, area, path, max_size, min_size, condense=CONDENSE)
+        if not layout.fits or (dense.fits and dense.size >= layout.size * CONDENSE_GAIN):
+            layout = dense
+    if not layout.fits:
+        # Smaller and squeezed before spilling out of the bubble
+        floor = max(9, int(min_size * FLOOR_SHARE))
+        last = fit_text(block.text, area, path, min_size, floor, condense=CONDENSE)
+        if last.fits or last.size <= layout.size:
+            layout = last
+    return layout
+
+
+def _stroke(block: Block, size: int) -> int:
+    """Outline width; bubbles need none."""
+    return 0 if block.bubble is not None else max(1, size // 8)
+
+
+def _line_boxes(
+    layout: Layout, path: str, stroke: int, gap: int, shape: tuple[int, int]
+) -> list[tuple[int, int, int, int]]:
+    """Ink boxes of each line, padded."""
+    h, w = shape
+    font = _font(path, layout.size)
+    boxes = []
+    for line, (cx, cy) in zip(layout.lines, layout.centers, strict=True):
+        x0, y0, x1, y1 = font.getbbox(line, anchor="mm", stroke_width=stroke)
+        boxes.append(
+            (
+                max(0, int(cx + x0 * layout.condense) - gap),
+                max(0, int(cy + y0) - gap),
+                min(w, int(cx + x1 * layout.condense) + gap),
+                min(h, int(cy + y1) + gap),
+            )
+        )
+    return boxes
+
+
 def typeset(
     inpainted: np.ndarray,
     regions: list[Any],
@@ -431,31 +612,33 @@ def typeset(
 
     image = Image.fromarray(out)
     draw = ImageDraw.Draw(image)
+    gap = max(4, round((h + w) / 400))
+    occupied = np.zeros((h, w), dtype=bool)  # text already drawn
     for block in blocks:
         path = str(font_path or DEFAULT_FONT)
         if not Path(path).is_file() or not _font_has_glyphs(path, block.text):
             path = str(FALLBACK_FONT)
-        area = _text_area(block, (h, w))
+        area = _text_area(block, (h, w), min_size)
         if not area.any():
             continue
-        ys = np.nonzero(area.any(axis=1))[0]
-        max_size = int(
-            min(
-                max(block.font_size, min_size) * SIZE_GROWTH * _cap_scale(path),
-                (ys[-1] - ys[0] + 1) / LINE_HEIGHT,
-            )
-        )
-        max_size = max(max_size, min_size)
-        layout = fit_text(block.text, area, path, max_size, min_size)
-        if layout.size < max_size:
-            dense = fit_text(block.text, area, path, max_size, min_size, condense=CONDENSE)
-            if dense.size >= layout.size * CONDENSE_GAIN:
-                layout = dense
+        layout = _fit_block(block, area, path, min_size)
+        boxes = _line_boxes(layout, path, _stroke(block, layout.size), gap, (h, w))
+        if any(occupied[y0:y1, x0:x1].any() for x0, y0, x1, y1 in boxes):
+            # Would cover text already drawn
+            free = area & ~occupied
+            if free.any():
+                layout = _fit_block(block, free, path, min_size)
+                boxes = _line_boxes(layout, path, _stroke(block, layout.size), gap, (h, w))
+        # Whole block, so nothing slips between its lines
+        occupied[
+            min(b[1] for b in boxes) : max(b[3] for b in boxes), min(b[0] for b in boxes) : max(b[2] for b in boxes)
+        ] = True
         font = _font(path, layout.size)
+        stroke = _stroke(block, layout.size)
         if block.bubble is not None:
-            fill, stroke, stroke_fill = block.fg, 0, None
+            fill, stroke_fill = block.fg, None
         else:
-            fill, stroke, stroke_fill = block.fg, max(1, layout.size // 8), block.bg
+            fill, stroke_fill = block.fg, block.bg
         for line, (cx, cy) in zip(layout.lines, layout.centers, strict=True):
             if layout.condense >= 1.0:
                 draw.text(

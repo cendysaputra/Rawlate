@@ -9,13 +9,20 @@ from app.pipeline.typeset import DEFAULT_FONT, find_bubble, fit_text, typeset
 
 
 class FakeRegion:
-    def __init__(self, box: tuple[int, int, int, int], translation: str, font_size: float = 30.0) -> None:
+    def __init__(
+        self,
+        box: tuple[int, int, int, int],
+        translation: str,
+        font_size: float = 30.0,
+        fg: tuple[int, int, int] = (0, 0, 0),
+    ) -> None:
         self.xyxy = np.array(box)
         self.translation = translation
         self.font_size = font_size
+        self.fg = fg
 
     def get_font_colors(self) -> tuple[np.ndarray, np.ndarray]:
-        return np.array([0, 0, 0]), np.array([255, 255, 255])
+        return np.array(self.fg), np.array([255, 255, 255])
 
 
 def make_page() -> np.ndarray:
@@ -56,6 +63,23 @@ def test_typeset_cleans_leftover_and_draws_inside_bubble() -> None:
     dark = np.nonzero(out[130:470, 180:320].max(axis=2) < 100)
     assert len(dark[0]) > 50  # text drawn
     assert (out[:, :150] == 200).all()  # outside untouched
+
+
+def test_neighbouring_texts_do_not_overlap() -> None:
+    page = np.full((400, 400, 3), 255, dtype=np.uint8)
+    regions = [
+        FakeRegion((150, 100, 175, 300), "Kalimat pertama yang cukup panjang", 20, fg=(255, 0, 0)),
+        FakeRegion((185, 100, 210, 300), "Kalimat kedua juga lumayan panjang", 20, fg=(0, 0, 255)),
+    ]
+    out = typeset(page, regions).astype(int)
+    red = (out[..., 0] > 150) & (out[..., 2] < 100)
+    blue = (out[..., 2] > 150) & (out[..., 0] < 100)
+    assert red.sum() > 50 and blue.sum() > 50
+    ry, rx = np.nonzero(red)
+    by, bx = np.nonzero(blue)
+    apart_x = rx.max() < bx.min() or bx.max() < rx.min()
+    apart_y = ry.max() < by.min() or by.max() < ry.min()
+    assert apart_x or apart_y
 
 
 def test_condensed_text_keeps_descenders() -> None:
