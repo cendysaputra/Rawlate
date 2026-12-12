@@ -78,7 +78,7 @@ Semua endpoint kecuali `/health` wajib header `X-API-Key`.
 | `GET`/`DELETE /jobs/{id}` | Detail atau hapus job. |
 | `GET /jobs/{id}/pages/{n}` (+ `/original`, `/text`) | Hasil, gambar asli, teks balon. |
 | `GET /jobs/{id}/pages/{n}/overlay` | Kotak teks terjemahan (`w`, `h`, `regions[]` berisi `box`, `text`, `fg`, `bg`; di latar bertekstur atau bergradasi ada juga `cover`, area teks asli yang ditutup, dan `edges`, warna di sekelilingnya: atas, kanan, bawah, kiri; `spans` untuk strip webtoon). 409 kalau belum siap. |
-| `PUT /jobs/{id}/pages/{n}/text` | Edit balon, render ulang tanpa LLM. |
+| `PUT /jobs/{id}/pages/{n}/text` | Ubah terjemahan balon, render ulang tanpa LLM. Tidak dipakai app. |
 | `POST /jobs/{id}/pages/{n}/retry` | Ulangi halaman gagal. |
 | `POST /jobs/{id}/font` | Ganti font, render ulang. |
 | `GET /jobs/{id}/download` | Unduh CBZ. Tidak dipakai app. |
@@ -162,7 +162,6 @@ Expo SDK 58, expo-router, TypeScript.
 | Pengaturan | URL server, API key, model LLM, default terjemahan, mode reader, glosarium. |
 | Chapter | Progres per halaman, ulangi, baca, simpan offline, ganti font, hapus. |
 | Reader | Webtoon, manga (kanan→kiri), buku (kiri→kanan), zoom, toggle asli/terjemahan. |
-| Edit balon | Teks asli dan terjemahan per balon; simpan lalu render ulang. |
 
 Cara kerja browser:
 1. Skrip (`src/lib/browserScript.ts`, dibangun dari `shared/scan.ts`) menggulir halaman supaya gambar lazy-load termuat, lalu mengumpulkan gambar chapter.
@@ -178,6 +177,8 @@ Gambar atau CBZ yang di-share dari app lain masuk ke layar Unggah; link dibuka d
 Terjemah otomatis berlaku per situs: tekan pil **ID** di bilah bawah browser untuk menyalakan/mematikan situs yang sedang dibuka. Sakelar di beranda browser mematikan semuanya sekaligus. Setelah chapter selesai, tombol **Berikutnya →** muncul kalau link chapter berikutnya ditemukan. Kalau server baru bangun dari sleep, panel menampilkan "Server sedang bangun…" dan menunggu sampai 90 detik.
 
 Hasil terjemahan tidak keluar dari app: screenshot, rekam layar, dan pratinjau di daftar app terbaru diblokir (`expo-screen-capture`; Android dan iOS 13+), app tidak punya tombol unduh atau bagikan, dan gambar terjemahan di Browser tidak bisa disimpan lewat tekan lama. Salinan offline disimpan di penyimpanan privat app. Ini tidak berlaku untuk web app dan ekstensi, karena browser tidak bisa memblokir screenshot.
+
+Saat app dibuka, layar splash menampilkan logo (`expo-splash-screen`, `assets/splash.png`) sampai layar pertama siap.
 
 Build APK pribadi (browser bawaan dan blokir screenshot butuh build native, tidak jalan di Expo Go):
 

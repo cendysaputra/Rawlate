@@ -115,10 +115,7 @@ export default function ReaderScreen() {
       );
     }
     return (
-      <Pressable
-        onPress={() => setChrome((v) => !v)}
-        onLongPress={() => router.push({ pathname: '/edit/[id]/[index]', params: { id, index: String(item.index) } })}
-      >
+      <Pressable onPress={() => setChrome((v) => !v)}>
         <PageImage uri={uri} headers={uri.startsWith('http') ? headers : undefined} fitWidth label={`Halaman ${item.index}`} />
       </Pressable>
     );
@@ -194,14 +191,6 @@ export default function ReaderScreen() {
               style={[styles.iconBtn, showOriginal && styles.segActive, usingOffline && { opacity: 0.4 }]}
             >
               <Ionicons name="language" size={18} color={showOriginal ? '#0b0b0f' : '#fff'} />
-            </Pressable>
-            <Pressable
-              onPress={() => router.push({ pathname: '/edit/[id]/[index]', params: { id, index: String(current) } })}
-              disabled={usingOffline}
-              accessibilityLabel={`Edit halaman ${current}`}
-              style={[styles.iconBtn, usingOffline && { opacity: 0.4 }]}
-            >
-              <Ionicons name="create-outline" size={18} color="#fff" />
             </Pressable>
           </View>
         </>

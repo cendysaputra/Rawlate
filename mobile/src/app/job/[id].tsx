@@ -126,7 +126,7 @@ export default function JobScreen() {
               {job.fetch_error ? (
                 job.status === 'failed' ? <ErrorText>{job.fetch_error}</ErrorText> : <Body muted>{job.fetch_error}</Body>
               ) : null}
-              {editsPending ? <Body muted>Render ulang setelah edit sedang berjalan…</Body> : null}
+              {editsPending ? <Body muted>Render ulang sedang berjalan…</Body> : null}
               {error ? <ErrorText>{error}</ErrorText> : null}
             </Card>
 
@@ -188,14 +188,6 @@ export default function JobScreen() {
               ) : null}
             </View>
             {item.status === 'failed' ? <Button title="Ulangi" small kind="secondary" onPress={() => retry(item)} /> : null}
-            {item.status === 'done' ? (
-              <Button
-                title="Edit"
-                small
-                kind="secondary"
-                onPress={() => router.push({ pathname: '/edit/[id]/[index]', params: { id, index: String(item.index) } })}
-              />
-            ) : null}
           </Card>
         )}
       />

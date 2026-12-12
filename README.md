@@ -40,7 +40,7 @@ Rawlate is a self-hosted comic translator. You open a chapter in its built-in br
 - **Clean typesetting.** Detects bubble shapes, wipes the original text, and wraps whole words in Comic Neue by default.
 - **Any LLM.** Claude, or any OpenAI-compatible API: OpenAI, OpenRouter, Gemini, DeepSeek, Groq, Mistral, xAI, or a local Ollama.
 - **Friendly to free quotas.** Optional daily page limit, automatic retry after rate limits, and identical images are never translated twice.
-- **Library and reader.** Webtoon, manga (right to left), and book modes. Fix a bubble by hand and re-render, save chapters offline. Translated pages stay in the app: screenshots and screen recording are blocked, and there is no export.
+- **Library and reader.** Webtoon, manga (right to left), and book modes. Save chapters offline. Translated pages stay in the app: screenshots and screen recording are blocked, and there is no export.
 - **Uploads too.** Translate images, ZIP, or CBZ files from your phone. Sliced webtoon strips are stitched back together first.
 
 ![Original page, the engine's default render, and the Rawlate typesetter](docs/img/layout.png)

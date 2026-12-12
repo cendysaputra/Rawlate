@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { Platform } from 'react-native';
 import { Stack } from 'expo-router';
 import * as ScreenCapture from 'expo-screen-capture';
+import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
@@ -27,7 +28,6 @@ function RootStack() {
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen name="job/[id]" options={{ title: 'Chapter' }} />
         <Stack.Screen name="reader/[id]" options={{ headerShown: false }} />
-        <Stack.Screen name="edit/[id]/[index]" options={{ title: 'Edit balon' }} />
         <Stack.Screen name="glossary/[titleId]" options={{ title: 'Glosarium' }} />
       </Stack>
     </>
@@ -36,6 +36,9 @@ function RootStack() {
 
 // Startup cleanup
 cleanTempFiles();
+// Logo stays up until the first screen has drawn
+SplashScreen.preventAutoHideAsync().catch(() => {});
+SplashScreen.setOptions({ fade: true, duration: 250 });
 
 export default function RootLayout() {
   // Translated pages stay in the app: no screenshots, recordings, or app switcher preview
@@ -45,7 +48,7 @@ export default function RootLayout() {
     if (Platform.OS === 'ios') ScreenCapture.enableAppSwitcherProtectionAsync().catch(() => {});
   }, []);
   return (
-    <GestureHandlerRootView style={{ flex: 1 }}>
+    <GestureHandlerRootView style={{ flex: 1 }} onLayout={() => SplashScreen.hideAsync().catch(() => {})}>
       <SettingsProvider>
         <RootStack />
       </SettingsProvider>

@@ -2,7 +2,7 @@ import { Platform } from 'react-native';
 
 import { naturalCompare } from './naturalSort';
 import type { Settings } from './settings';
-import type { CreateJobInput, GlossaryEntry, Health, Job, PageText, TitleInfo, UploadFile } from './types';
+import type { CreateJobInput, GlossaryEntry, Health, Job, TitleInfo, UploadFile } from './types';
 
 export class ApiError extends Error {
   constructor(
@@ -139,11 +139,8 @@ export const api = {
   moreImages: (c: Conn, id: string, body: { page_url: string; image_urls: string[] }) =>
     request<Job & { added: number[] }>(c, `/jobs/${id}/pages/from-images`, { method: 'POST', ...json(body) }, 330000),
   deleteJob: (c: Conn, id: string) => request<void>(c, `/jobs/${id}`, { method: 'DELETE' }),
-  pageText: (c: Conn, id: string, index: number) => request<PageText>(c, `/jobs/${id}/pages/${index}/text`),
   /** Text boxes, ready before the rendered page. */
   pageOverlay: (c: Conn, id: string, index: number) => request<unknown>(c, `/jobs/${id}/pages/${index}/overlay`),
-  updatePageText: (c: Conn, id: string, index: number, regions: { id: number; translation: string }[]) =>
-    request<PageText>(c, `/jobs/${id}/pages/${index}/text`, { method: 'PUT', ...json({ regions }) }),
   retryPage: (c: Conn, id: string, index: number) =>
     request<{ index: number }>(c, `/jobs/${id}/pages/${index}/retry`, { method: 'POST' }),
   changeFont: (c: Conn, id: string, font: string | null) =>

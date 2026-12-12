@@ -159,16 +159,17 @@ export function BrowserHome({
       {bookmarks.length > 0 ? (
         <>
           <SectionHead title="Bookmark" />
-          <View style={styles.pad}>
-            {bookmarks.map((b) => (
-              <RowCard
-                key={b.url}
-                url={b.url}
-                image={b.image}
-                title={b.title}
-                sub={hostOf(b.url)}
-                onPress={() => onOpen(b.url)}
-              />
+          <View style={[styles.pad, styles.outlineCard, { borderColor: c.border, backgroundColor: c.surface }]}>
+            {bookmarks.map((b, k) => (
+              <View key={b.url} style={k > 0 ? [styles.divider, { borderColor: c.border }] : undefined}>
+                <RowCard
+                  url={b.url}
+                  image={b.image}
+                  title={b.title}
+                  sub={hostOf(b.url)}
+                  onPress={() => onOpen(b.url)}
+                />
+              </View>
             ))}
           </View>
         </>
@@ -350,5 +351,8 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   tag: { alignSelf: 'flex-start', borderRadius: 9, paddingHorizontal: 7, paddingVertical: 2, marginTop: 2 },
+  // Line only, white inside; same radius as the other cards
+  outlineCard: { borderWidth: 1, borderRadius: 20, paddingHorizontal: 12, paddingVertical: 4 },
+  divider: { borderTopWidth: StyleSheet.hairlineWidth },
   toggleCard: { marginTop: 22, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16, borderRadius: 20 },
 });
