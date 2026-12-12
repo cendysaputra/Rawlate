@@ -721,9 +721,37 @@ export async function readCanvas(canvas: HTMLCanvasElement): Promise<Blob> {
     for (let t = 0; t < 20 && blank(); t++) await sleep(250);
     if (blank()) throw new Error('halaman belum tampil');
   }
-  return await new Promise<Blob>((resolve, reject) =>
-    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('canvas tidak bisa dibaca'))), 'image/jpeg', 0.95),
+  const out = await encode(canvas);
+  if (!out) throw new Error('canvas tidak bisa dibaca');
+  return out;
+}
+
+// Uploads go over mobile data: re-encode big lossless pages
+const SHRINK_OVER = 500 * 1024;
+const WEBP_MAX_SIDE = 16383;
+
+function encode(canvas: HTMLCanvasElement): Promise<Blob | null> {
+  const webp = canvas.width <= WEBP_MAX_SIDE && canvas.height <= WEBP_MAX_SIDE;
+  return new Promise((resolve) =>
+    canvas.toBlob((b) => resolve(b), webp ? 'image/webp' : 'image/jpeg', webp ? 0.9 : 0.92),
   );
+}
+
+/** Smaller copy of a big PNG/BMP page (WebP 90, same pixels size); the original when it can't. */
+export async function shrinkImage(blob: Blob, doc: Document): Promise<Blob> {
+  if (blob.size <= SHRINK_OVER || /jpe?g|webp|gif|avif/i.test(blob.type)) return blob;
+  try {
+    const bitmap = await createImageBitmap(blob);
+    const canvas = doc.createElement('canvas');
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    canvas.getContext('2d')?.drawImage(bitmap, 0, 0);
+    bitmap.close();
+    const out = await encode(canvas);
+    return out && out.size < blob.size && /webp|jpeg/.test(out.type) ? out : blob;
+  } catch {
+    return blob;
+  }
 }
 
 /** Read bytes from page. */
@@ -732,13 +760,13 @@ export async function readImageInPage(img: PageImage): Promise<Blob> {
   if (!isImg(img)) {
     const res = await fetch(img.dataset[BG_SRC] ?? '', { credentials: 'include' });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return await res.blob();
+    return await shrinkImage(await res.blob(), img.ownerDocument);
   }
   const src = img.dataset[ORIGINAL] || img.currentSrc || img.src;
   try {
     const res = await fetch(src, { credentials: 'include' });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return await res.blob();
+    return await shrinkImage(await res.blob(), img.ownerDocument);
   } catch (e) {
     // Canvas fallback
     const c = img.ownerDocument.createElement('canvas');
