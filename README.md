@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <b>Read manga, manhwa, and manhua in Indonesian, translated right on the page.</b>
+  <b>Read any comic in Indonesian, right on the page.</b>
 </p>
 
 <p align="center">
