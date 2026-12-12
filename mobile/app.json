@@ -15,7 +15,8 @@
           "NSAllowsArbitraryLoads": true
         },
         "NSPhotoLibraryUsageDescription": "Pilih halaman manga dari galeri untuk diterjemahkan."
-      }
+      },
+      "buildNumber": "1"
     },
     "android": {
       "adaptiveIcon": {
@@ -24,7 +25,8 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.rawlate.app"
+      "package": "com.rawlate.app",
+      "versionCode": 1
     },
     "web": {
       "favicon": "./assets/favicon.png",
