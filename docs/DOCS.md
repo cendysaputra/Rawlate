@@ -1,6 +1,6 @@
 # Rawlate Documentation
 
-One file for all technical notes: backend, LLM translator, app, security, test results, and future plans. The per-phase plan is in [`PLAN.md`](../PLAN.md).
+One file for all technical notes: backend, LLM translator, app, security, test results, and future plans.
 
 ## 1. Running
 

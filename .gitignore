@@ -15,3 +15,7 @@ backend/storage/*
 # Node / Expo
 node_modules/
 .expo/
+
+# Plans (local only)
+PLAN.md
+docs/PLAN-v1.md
