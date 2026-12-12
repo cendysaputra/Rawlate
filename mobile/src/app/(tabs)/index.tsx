@@ -1,15 +1,14 @@
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { Directory, File, Paths } from 'expo-file-system';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
 
 import { BrowserHome } from '@/components/BrowserHome';
-import { Body, Button, ErrorText, BrandView, ProgressBar, Toggle, useColors } from '@/components/ui';
+import { Body, Button, ErrorText, ProgressBar, Toggle, useColors } from '@/components/ui';
 import { WebViewCompat, type WebView, type WebViewMessageEvent, type WebViewNavigation } from '@/components/WebViewCompat';
 import { addPages, api, ApiError, authHeaders, createJob, pageImageUrl, resultType, wakeServer } from '@/lib/api';
-import { isAutoSite, siteKey, toggleAutoSite } from '@/lib/autoSites';
 import { clockTime } from '@/lib/format';
 import { hostOf, useBrowserData } from '@/lib/browserData';
 import {
@@ -36,7 +35,7 @@ type Scan = { images: ScannedImage[]; pageUrl: string; title: string; userAgent:
 
 type Phase =
   | { kind: 'idle' }
-  | { kind: 'scanning'; auto: boolean }
+  | { kind: 'scanning' }
   | { kind: 'waking' }
   | { kind: 'found'; scan: Scan }
   | { kind: 'downloading'; done: number; total: number }
@@ -45,8 +44,6 @@ type Phase =
   | { kind: 'translating'; job: Job; replaced: number; overlaid: number }
   | { kind: 'done'; job: Job; showing: boolean; scanned: number };
 
-/** Chapter image threshold. */
-const AUTO_MIN_IMAGES = 2;
 const ACTIVE = new Set(['queued', 'processing']);
 /** A job reopened in a paged viewer: ask the server which pages these few images are */
 const ATTACH_MAX = 8;
@@ -147,7 +144,7 @@ function NativeBrowser() {
   const c = useColors();
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ url?: string }>();
-  const { settings, update } = useSettings();
+  const { settings } = useSettings();
   const data = useBrowserData();
   const webRef = useRef<WebView>(null);
   const [url, setUrl] = useState<string | null>(params.url ? normalizeUrl(params.url) : null);
@@ -167,7 +164,6 @@ function NativeBrowser() {
   phaseRef.current = phase;
   const navRef = useRef(nav);
   navRef.current = nav;
-  const lastAutoUrl = useRef<string | null>(null);
   /** Slot in the page -> job page number (unstitched jobs) */
   const slots = useRef(new Map<number, number>());
   /** Image source -> job page number: a page shown again needs no upload */
@@ -201,7 +197,6 @@ function NativeBrowser() {
   const open = (input: string) => {
     const u = normalizeUrl(input);
     cancel();
-    lastAutoUrl.current = null;
     setUrl(u);
     setAddress(u);
   };
@@ -544,9 +539,9 @@ function NativeBrowser() {
     }
   };
 
-  const startScan = (auto: boolean) => {
+  const startScan = () => {
     setError(null);
-    setPhase({ kind: 'scanning', auto });
+    setPhase({ kind: 'scanning' });
     inject(runScan(++scanSeq.current));
   };
 
@@ -595,18 +590,14 @@ function NativeBrowser() {
       nextUrl: msg.nextUrl,
     };
     setNextUrl(msg.nextUrl ?? null);
-    if (msg.images.length < (current.auto ? AUTO_MIN_IMAGES : 1)) {
-      if (!current.auto) setError('Gambar chapter tidak ditemukan.');
+    if (msg.images.length < 1) {
+      setError('Gambar chapter tidak ditemukan.');
       setPhase({ kind: 'idle' });
       return;
     }
     const webtoon = looksLikeSlicedWebtoon(msg.images);
     setStitch(webtoon);
-    if (current.auto) {
-      void translate(scan, webtoon);
-    } else {
-      setPhase({ kind: 'found', scan });
-    }
+    setPhase({ kind: 'found', scan });
   };
 
   const onNavigation = (n: WebViewNavigation) => {
@@ -623,29 +614,6 @@ function NativeBrowser() {
       inject(runMeta());
     }
   };
-
-  const currentUrl = nav?.url ?? url ?? '';
-  const autoHere = settings.autoTranslate && isAutoSite(settings.autoSites, currentUrl);
-  const toggleAuto = () => {
-    if (!siteKey(currentUrl)) return;
-    const sites = toggleAutoSite(settings.autoSites, currentUrl);
-    const on = sites.length > settings.autoSites.length;
-    void update({ autoSites: sites, ...(on ? { autoTranslate: true } : {}) });
-  };
-
-  // Auto-detect chapter
-  useEffect(() => {
-    if (!nav || nav.loading || !autoHere || !configured) return;
-    if (lastAutoUrl.current === nav.url || phaseRef.current.kind !== 'idle') return;
-    const target = nav.url;
-    const t = setTimeout(() => {
-      // Mark only when it really starts
-      lastAutoUrl.current = target;
-      startScan(true);
-    }, 1500);
-    return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nav?.url, nav?.loading, autoHere, configured]);
 
   const bookmarked = !!nav && data.isBookmarked(nav.url);
   // Current URL
@@ -718,7 +686,7 @@ function NativeBrowser() {
             configured={configured}
             stitch={stitch}
             setStitch={setStitch}
-            onScan={() => startScan(false)}
+            onScan={startScan}
             onTranslate={(scan) => void translate(scan, stitch)}
             onCancel={cancel}
             onRestore={(job) => {
@@ -742,24 +710,6 @@ function NativeBrowser() {
       <View style={[styles.toolbar, { paddingBottom: insets.bottom ? 4 : 8, backgroundColor: c.bg, borderColor: c.border }]}>
         <ToolButton icon="chevron-back" label="Kembali" disabled={!nav?.canGoBack || url === null} onPress={() => webRef.current?.goBack()} />
         <ToolButton icon="chevron-forward" label="Maju" disabled={!nav?.canGoForward || url === null} onPress={() => webRef.current?.goForward()} />
-        <Pressable
-          onPress={toggleAuto}
-          disabled={url === null}
-          accessibilityLabel="Terjemah otomatis di situs ini"
-          accessibilityState={{ checked: autoHere }}
-        >
-          {autoHere ? (
-            <BrandView style={styles.autoPill}>
-              <Ionicons name="language" size={15} color={c.brandInk} />
-              <Text style={styles.autoPillOn}>ID · Otomatis</Text>
-            </BrandView>
-          ) : (
-            <View style={[styles.autoPill, { backgroundColor: c.card }]}>
-              <Ionicons name="language" size={15} color={c.muted} />
-              <Text style={{ color: c.muted, fontWeight: '500', fontSize: 12 }}>ID · Manual</Text>
-            </View>
-          )}
-        </Pressable>
         <ToolButton
           icon={bookmarked ? 'bookmark' : 'bookmark-outline'}
           label="Bookmark"
@@ -933,14 +883,5 @@ const styles = StyleSheet.create({
     paddingTop: 4,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
-  autoPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 999,
-  },
-  autoPillOn: { color: '#0b0b0f', fontWeight: '500', fontSize: 12 },
   row: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
 });

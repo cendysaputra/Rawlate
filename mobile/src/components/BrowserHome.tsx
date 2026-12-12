@@ -1,14 +1,13 @@
 import { useState, type ReactNode } from 'react';
-import { Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
 
 import { SiteIcon } from './SiteIcon';
-import { BrandView, useColors, WEB_THUMB } from './ui';
+import { BrandView, useColors } from './ui';
 import { hostOf, QUICK_SITES, type SiteEntry, type SiteKind } from '@/lib/browserData';
-import { useSettings } from '@/lib/settings';
 
 type Filter = 'semua' | SiteKind;
 
@@ -51,7 +50,6 @@ export function BrowserHome({
   placeholder?: string;
 }) {
   const c = useColors();
-  const { settings, update } = useSettings();
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<Filter>('semua');
   const sites = QUICK_SITES.filter((s) => filter === 'semua' || s.kind === filter);
@@ -73,9 +71,9 @@ export function BrowserHome({
           onPress={() => router.navigate('/settings')}
           hitSlop={10}
           accessibilityLabel="Pengaturan"
-          style={[styles.roundBtn, { backgroundColor: c.card }]}
+          style={styles.roundBtn}
         >
-          <Ionicons name="options-outline" size={19} color={c.text} />
+          <Ionicons name="options-outline" size={27} color={c.text} />
         </Pressable>
       </View>
 
@@ -174,20 +172,6 @@ export function BrowserHome({
           </View>
         </>
       ) : null}
-
-      <View style={[styles.pad, styles.toggleCard, { backgroundColor: c.card }]}>
-        <View style={{ flex: 1 }}>
-          <Text style={{ color: c.text, fontWeight: '500', fontSize: 15 }}>Terjemah otomatis</Text>
-          <Text style={{ color: c.muted, fontSize: 12, marginTop: 2 }}>Saat chapter dibuka</Text>
-        </View>
-        <Switch
-          value={settings.autoTranslate}
-          onValueChange={(v) => update({ autoTranslate: v })}
-          trackColor={{ true: c.brand, false: c.border }}
-          thumbColor={settings.autoTranslate ? c.accent : '#ffffff'}
-          {...WEB_THUMB}
-        />
-      </View>
 
     </ScrollView>
   );
@@ -354,5 +338,4 @@ const styles = StyleSheet.create({
   // Line only, white inside; same radius as the other cards
   outlineCard: { borderWidth: 1, borderRadius: 20, paddingHorizontal: 12, paddingVertical: 4 },
   divider: { borderTopWidth: StyleSheet.hairlineWidth },
-  toggleCard: { marginTop: 22, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16, borderRadius: 20 },
 });

@@ -156,7 +156,7 @@ Expo SDK 58, expo-router, TypeScript.
 
 | Layar | Isi |
 |---|---|
-| Browser (awal) | Bilah URL, riwayat, bookmark, situs populer; WebView dengan tombol terjemah otomatis/manual. Versi web: tempel link chapter, server yang mengambil (`POST /jobs/from-url`). |
+| Browser (awal) | Bilah URL, riwayat, bookmark, situs populer; WebView dengan tombol **Terjemahkan halaman ini**. Versi web: tempel link chapter, server yang mengambil (`POST /jobs/from-url`). |
 | Pustaka | Semua chapter, filter Diproses/Selesai/Offline. |
 | Unggah | Galeri atau berkas, bahasa, honorifik, SFX, sambung webtoon, judul, instruksi, font. |
 | Pengaturan | URL server, API key, model LLM, default terjemahan, mode reader, glosarium. |
@@ -174,7 +174,6 @@ Cara kerja browser:
 
 Gambar atau CBZ yang di-share dari app lain masuk ke layar Unggah; link dibuka di Browser.
 
-Terjemah otomatis berlaku per situs: tekan pil **ID** di bilah bawah browser untuk menyalakan/mematikan situs yang sedang dibuka. Sakelar di beranda browser mematikan semuanya sekaligus. Setelah chapter selesai, tombol **Berikutnya →** muncul kalau link chapter berikutnya ditemukan. Kalau server baru bangun dari sleep, panel menampilkan "Server sedang bangun…" dan menunggu sampai 90 detik.
 
 Hasil terjemahan tidak keluar dari app: screenshot, rekam layar, dan pratinjau di daftar app terbaru diblokir (`expo-screen-capture`; Android dan iOS 13+), app tidak punya tombol unduh atau bagikan, dan gambar terjemahan di Browser tidak bisa disimpan lewat tekan lama. Salinan offline disimpan di penyimpanan privat app. Ini tidak berlaku untuk web app dan ekstensi, karena browser tidak bisa memblokir screenshot.
 

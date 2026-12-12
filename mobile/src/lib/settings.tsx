@@ -13,10 +13,6 @@ export interface Settings {
   model: string;
   font: string;
   readerMode: ReaderMode;
-  /** Master switch for auto translate. */
-  autoTranslate: boolean;
-  /** Sites with auto translate (host, no www). */
-  autoSites: string[];
 }
 
 /** Rawlate backend on Railway. Used when no address has been saved. */
@@ -31,8 +27,6 @@ export const DEFAULT_SETTINGS: Settings = {
   model: '',
   font: '',
   readerMode: 'vertical',
-  autoTranslate: true,
-  autoSites: [],
 };
 
 const STORAGE_KEY = 'rawlate.settings';

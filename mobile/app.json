@@ -88,7 +88,8 @@
           "resizeMode": "contain",
           "backgroundColor": "#ffffff"
         }
-      ]
+      ],
+      "expo-font"
     ],
     "scheme": "rawlate",
     "experiments": {
