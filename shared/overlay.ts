@@ -212,7 +212,7 @@ export function createOverlayHost(win: Window, doc: Document): OverlayHost {
   const start = (): void => {
     if (root) return;
     root = doc.createElement('div');
-    root.setAttribute('data-panelingo-overlay', '');
+    root.setAttribute('data-rawlate-overlay', '');
     root.style.cssText =
       'all:initial;position:absolute;left:0;top:0;width:0;height:0;pointer-events:none;z-index:900;';
     doc.documentElement.appendChild(root);

@@ -2,7 +2,7 @@
 
 import type { ScannedImage } from '../../shared/scan';
 
-export const PORT_NAME = 'panelingo-page';
+export const PORT_NAME = 'rawlate-page';
 export const MAX_IMAGES = 500;
 const MAX_DATA_URL = 40 * 1024 * 1024;
 

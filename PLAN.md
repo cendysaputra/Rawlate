@@ -1,8 +1,8 @@
 # PLAN — Terjemah Langsung dari Browser
 
-Rencana v2 Panelingo. Rencana v1 (Fase 0–5, semua sudah selesai) dipindah ke [`docs/PLAN-v1.md`](docs/PLAN-v1.md).
+Rencana v2 Rawlate. Rencana v1 (Fase 0–5, semua sudah selesai) dipindah ke [`docs/PLAN-v1.md`](docs/PLAN-v1.md).
 
-Tujuan v2: buka chapter di browser seperti biasa, lalu gambarnya langsung diganti terjemahan di halaman itu. Tidak perlu mengunduh gambar dulu, tidak perlu pindah app. Polanya sama dengan penerjemah manga berbasis browser yang sudah umum (browser bawaan di app HP + ekstensi browser di desktop), tapi memakai backend Panelingo sendiri di Railway.
+Tujuan v2: buka chapter di browser seperti biasa, lalu gambarnya langsung diganti terjemahan di halaman itu. Tidak perlu mengunduh gambar dulu, tidak perlu pindah app. Polanya sama dengan penerjemah manga berbasis browser yang sudah umum (browser bawaan di app HP + ekstensi browser di desktop), tapi memakai backend Rawlate sendiri di Railway.
 
 Tetap untuk pemakaian pribadi: satu pengguna, tanpa akun publik, hasil terjemahan tidak dibagikan, ekstensi tidak dipublikasikan di toko.
 
@@ -36,7 +36,7 @@ Urutan prioritas: B (Cendi lebih sering baca di desktop) → A (kodenya sudah ad
 
 ## 3. Alur pengguna (target)
 
-1. Buka situs dan chapter di browser bawaan app (A) atau di Chrome/Firefox dengan ekstensi Panelingo (B).
+1. Buka situs dan chapter di browser bawaan app (A) atau di Chrome/Firefox dengan ekstensi Rawlate (B).
 2. Kalau situs ditandai "terjemah otomatis", pemindaian langsung jalan. Kalau tidak, tekan tombol **Terjemahkan** (bilah bawah di app, ikon ekstensi/tombol melayang di desktop).
 3. Halaman digulir otomatis supaya gambar lazy-load termuat, gambar chapter dikumpulkan dan dikirim.
 4. Tiap halaman yang selesai langsung menggantikan gambar aslinya di situs. Progres terlihat (mis. "Menerjemahkan 7/32").

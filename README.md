@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/img/logo-dark.svg">
-    <img src="docs/img/logo.svg" width="260" alt="Panelingo">
+    <img src="docs/img/logo.svg" width="260" alt="Rawlate">
   </picture>
 </p>
 
@@ -23,17 +23,17 @@
 <br>
 
 <p align="center">
-  <img src="docs/img/screens.png" width="820" alt="Panelingo app: browser home, library, reader, and upload screens">
+  <img src="docs/img/screens.png" width="820" alt="Rawlate app: browser home, library, reader, and upload screens">
 </p>
 
 > [!WARNING]
-> **Personal use only. Do not republish anything Panelingo translates.** See the [disclaimer](#disclaimer).
+> **Personal use only. Do not republish anything Rawlate translates.** See the [disclaimer](#disclaimer).
 
 <br>
 
 ## What it does
 
-Panelingo is a self-hosted comic translator. You open a chapter in its built-in browser, or in your desktop browser with the extension. The images go to your own server, which reads the text, asks an LLM to translate it, and draws the translation back into the speech bubbles. The page then swaps the originals for the translated images.
+Rawlate is a self-hosted comic translator. You open a chapter in its built-in browser, or in your desktop browser with the extension. The images go to your own server, which reads the text, asks an LLM to translate it, and draws the translation back into the speech bubbles. The page then swaps the originals for the translated images.
 
 - **Translate where you read.** Works inside the app's browser, in Chrome, Edge, and Firefox through the extension, or by pasting a chapter link into the web app.
 - **Natural dialogue.** One LLM request per page, so each line keeps the context of the bubbles around it. A per-title glossary keeps names and terms consistent.
@@ -43,8 +43,8 @@ Panelingo is a self-hosted comic translator. You open a chapter in its built-in 
 - **Library and reader.** Webtoon, manga (right to left), and book modes. Fix a bubble by hand and re-render, save chapters offline. Translated pages stay in the app: screenshots and screen recording are blocked, and there is no export.
 - **Uploads too.** Translate images, ZIP, or CBZ files from your phone. Sliced webtoon strips are stitched back together first.
 
-![Original page, the engine's default render, and the Panelingo typesetter](docs/img/layout.png)
-<sub>Left to right: original page, the engine's default render, Panelingo's typesetter (self-made test page).</sub>
+![Original page, the engine's default render, and the Rawlate typesetter](docs/img/layout.png)
+<sub>Left to right: original page, the engine's default render, Rawlate's typesetter (self-made test page).</sub>
 
 <br>
 
@@ -57,7 +57,7 @@ Panelingo is a self-hosted comic translator. You open a chapter in its built-in 
 1. **Collect.** The app, extension, or web app finds the chapter images on the page and sends them to your server. For pasted links, the server downloads the images itself, with SSRF protection.
 2. **Detect.** [manga-image-translator](https://github.com/zyddnys/manga-image-translator) finds the speech bubbles, reads the text (OCR), and erases it from the image.
 3. **Translate.** All the text on a page goes to the LLM in one request, together with the title's glossary. The reply must be valid JSON, or it is retried.
-4. **Typeset.** Panelingo's typesetter fits the Indonesian text into each bubble and saves the page as WebP. Results are cached by image hash.
+4. **Typeset.** Rawlate's typesetter fits the Indonesian text into each bubble and saves the page as WebP. Results are cached by image hash.
 5. **Swap.** The translated pages replace the originals on the page you're reading, and are kept in your library.
 
 ### Project layout
@@ -102,13 +102,13 @@ Translating the text adds 1–3 seconds per page, depending on the provider.
 **1. Get the code** (the engine is a submodule):
 
 ```bash
-git clone --recurse-submodules https://github.com/cendysaputra/Panelingo.git
+git clone --recurse-submodules https://github.com/cendysaputra/Rawlate.git
 ```
 
 **2. Configure the server:**
 
 ```bash
-cd Panelingo/backend && cp .env.example .env
+cd Rawlate/backend && cp .env.example .env
 ```
 
 Edit `.env` and set at least:
@@ -178,9 +178,9 @@ Issues and pull requests are welcome.
 
 ## Disclaimer
 
-Panelingo is a personal reading tool. It does not host, store, or distribute any comics, and it is not affiliated with, endorsed by, or connected to any comic site, publisher, or author.
+Rawlate is a personal reading tool. It does not host, store, or distribute any comics, and it is not affiliated with, endorsed by, or connected to any comic site, publisher, or author.
 
-**Do not republish translated content.** Everything Panelingo produces (translated pages, chapters, CBZ exports, screenshots, or extracted text) is derived from copyrighted work and is for your own private reading only. You may not:
+**Do not republish translated content.** Everything Rawlate produces (translated pages, chapters, CBZ exports, screenshots, or extracted text) is derived from copyrighted work and is for your own private reading only. You may not:
 
 - upload, post, or share it on any website, scanlation group, forum, social media, chat group, or file-sharing service;
 - sell it, monetize it, or use it commercially in any way;
@@ -188,7 +188,7 @@ Panelingo is a personal reading tool. It does not host, store, or distribute any
 
 The copyright of every comic belongs to its authors and publishers. Follow each site's terms of service, and support creators by reading and buying through official platforms.
 
-You are solely responsible for how you use Panelingo and anything it produces. The authors and contributors of this project accept no liability for misuse.
+You are solely responsible for how you use Rawlate and anything it produces. The authors and contributors of this project accept no liability for misuse.
 
 <br>
 

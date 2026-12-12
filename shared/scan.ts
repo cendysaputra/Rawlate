@@ -395,9 +395,9 @@ export type PageImage = HTMLImageElement | HTMLCanvasElement | HTMLElement;
 export const isCanvas = (el: Element): el is HTMLCanvasElement => el.tagName === 'CANVAS';
 export const isImg = (el: Element): el is HTMLImageElement => el.tagName === 'IMG';
 
-const BG_SRC = 'panelingoBg';
-const BG_W = 'panelingoBgW';
-const BG_H = 'panelingoBgH';
+const BG_SRC = 'rawlateBg';
+const BG_W = 'rawlateBgW';
+const BG_H = 'rawlateBgH';
 
 /** First url() of an element's background image. */
 export function backgroundUrl(el: Element, win: Window): string | null {
@@ -515,7 +515,7 @@ export async function scanDocument(win: Window, doc: Document, opts: ScanOptions
   }
   // Viewers that show pages as CSS backgrounds (e.g. descrambled blob: images)
   const backed = Array.from(doc.body.querySelectorAll<HTMLElement>('*')).filter((el) => {
-    if (el.tagName === 'IMG' || el.tagName === 'CANVAS' || el.dataset.panelingoOverlay !== undefined) return false;
+    if (el.tagName === 'IMG' || el.tagName === 'CANVAS' || el.dataset.rawlateOverlay !== undefined) return false;
     const r = el.getBoundingClientRect();
     return r.width >= MIN_W / 2 && r.height >= MIN_H / 2 && backgroundUrl(el, win) !== null;
   });
@@ -568,8 +568,8 @@ export function findNextChapter(doc: Document, pageUrl: string): string | null {
   return pickNextChapter([...head, ...anchors], pageUrl);
 }
 
-const ORIGINAL = 'panelingoOriginal';
-const HIDDEN = 'panelingoHidden';
+const ORIGINAL = 'rawlateOriginal';
+const HIDDEN = 'rawlateHidden';
 
 // Canvas pixels before we drew the translation
 const canvasOriginals = new WeakMap<HTMLCanvasElement, HTMLCanvasElement>();
@@ -624,7 +624,7 @@ export function insertImage(imgs: PageImage[], inserted: HTMLImageElement[], ind
   if (!first || !first.parentNode) return;
   const last = inserted[inserted.length - 1];
   // New pass: first strip, or index went back
-  const newPass = !last || index <= Number(last.dataset.panelingoIndex ?? -1);
+  const newPass = !last || index <= Number(last.dataset.rawlateIndex ?? -1);
   if (newPass) {
     inserted.splice(0).forEach((el) => el.remove());
     imgs.forEach((im) => {
@@ -634,7 +634,7 @@ export function insertImage(imgs: PageImage[], inserted: HTMLImageElement[], ind
   }
   const doc = first.ownerDocument;
   const el = doc.createElement('img');
-  el.dataset.panelingoIndex = String(index);
+  el.dataset.rawlateIndex = String(index);
   el.src = url;
   el.style.cssText = `display:block;width:100%;max-width:${pageSource(first, 0).w || 900}px;height:auto;margin:0 auto;`;
   const anchor = inserted.length ? inserted[inserted.length - 1].nextSibling : first;

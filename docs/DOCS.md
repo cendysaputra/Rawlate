@@ -1,4 +1,4 @@
-# Dokumentasi Panelingo
+# Dokumentasi Rawlate
 
 Satu berkas untuk semua catatan teknis: backend, penerjemah LLM, app, keamanan, hasil uji, dan rencana lanjutan. Rencana per fase ada di [`PLAN.md`](../PLAN.md).
 
@@ -115,7 +115,7 @@ Antrean, cache, kuota, dan penyimpanan tetap di server ini. Setiap halaman dikir
 
 1. Daftar di modal.com, lalu buat token di Settings → API Tokens.
 2. Isi variabel server (di Railway: tab Variables, sekaligus supaya cukup satu redeploy): `ENGINE_BACKEND=modal`, `MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET`.
-3. Halaman pertama setelah itu lama (sekitar 10 menit) karena Modal membangun image, lalu mengunduh model ke volume Modal `panelingo-models`. Setelah itu container menyala dalam hitungan detik dan tetap hidup `MODAL_IDLE_SECONDS` (bawaan 120) setelah halaman terakhir.
+3. Halaman pertama setelah itu lama (sekitar 10 menit) karena Modal membangun image, lalu mengunduh model ke volume Modal `rawlate-models`. Setelah itu container menyala dalam hitungan detik dan tetap hidup `MODAL_IDLE_SECONDS` (bawaan 120) setelah halaman terakhir.
 
 - `MODAL_GPU` (bawaan `T4`, paling murah). Biaya per detik GPU menyala; cek di dashboard Modal.
 - Variabel LLM (`LLM_*`, `ANTHROPIC_API_KEY`, `OPENAI_*`) diteruskan ke container sebagai Modal Secret. `API_KEY` dan token Modal tidak ikut dikirim.
@@ -214,7 +214,7 @@ Pasang di Firefox (desktop dan Android), pribadi lewat AMO *unlisted* (tidak tam
 Di Firefox, hasil dipasang sebagai `data:` URL (halaman Firefox tidak bisa memuat `blob:` buatan content script).
 
 Pakai:
-- Buka chapter, klik ikon Panelingo → **Terjemahkan halaman ini**. Tombol melayang di kanan bawah menampilkan progres, **Lihat asli**/**Tampilkan terjemahan**, dan **Chapter berikutnya** kalau link-nya ditemukan.
+- Buka chapter, klik ikon Rawlate → **Terjemahkan halaman ini**. Tombol melayang di kanan bawah menampilkan progres, **Lihat asli**/**Tampilkan terjemahan**, dan **Chapter berikutnya** kalau link-nya ditemukan.
 - **Terjemah otomatis di situs ini** (popup) meminta izin untuk situs itu saja, lalu setiap halaman chapter di situs itu langsung diterjemahkan.
 - Kalau gambar ada di host lain yang menolak permintaan, popup menampilkan **Izinkan gambar dari …**; klik, lalu terjemahan diulang. Opsi **Izinkan semua situs** ada di Pengaturan (tidak wajib).
 - **Judul seri** di popup disimpan per situs dan dipakai untuk glosarium.

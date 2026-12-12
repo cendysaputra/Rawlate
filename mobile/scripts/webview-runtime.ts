@@ -18,7 +18,7 @@ interface Runtime {
 }
 
 const w = window as unknown as {
-  __panelingo?: Runtime;
+  __rawlate?: Runtime;
   ReactNativeWebView: { postMessage: (data: string) => void };
 };
 
@@ -35,12 +35,12 @@ function blobToDataUrl(blob: Blob): Promise<string> {
   });
 }
 
-if (!w.__panelingo) {
+if (!w.__rawlate) {
   const boxes = createOverlayHost(window, document);
   // Translated images: no long-press save, drag, or selection
   const guard = document.createElement('style');
   guard.textContent =
-    '[data-panelingo-original],[data-panelingo-index]{-webkit-touch-callout:none!important;' +
+    '[data-rawlate-original],[data-rawlate-index]{-webkit-touch-callout:none!important;' +
     '-webkit-user-drag:none!important;-webkit-user-select:none!important;user-select:none!important;}';
   document.documentElement.appendChild(guard);
   const P: Runtime = {
@@ -100,5 +100,5 @@ if (!w.__panelingo) {
       restoreImages(P.imgs, P.inserted);
     },
   };
-  w.__panelingo = P;
+  w.__rawlate = P;
 }

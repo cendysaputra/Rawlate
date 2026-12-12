@@ -67,7 +67,7 @@ export function BrowserHome({
           source={require('../../assets/images/logo.png')}
           style={styles.logo}
           contentFit="contain"
-          accessibilityLabel="Panelingo"
+          accessibilityLabel="Rawlate"
         />
         <Pressable
           onPress={() => router.navigate('/settings')}

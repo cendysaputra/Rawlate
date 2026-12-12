@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Panelingo",
+    "name": "Rawlate",
     "slug": "panelingo",
     "owner": "cendysaputra-team",
     "version": "1.0.0",
@@ -9,7 +9,7 @@
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.panelingo.app",
+      "bundleIdentifier": "com.rawlate.app",
       "infoPlist": {
         "NSAppTransportSecurity": {
           "NSAllowsArbitraryLoads": true
@@ -24,7 +24,7 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.panelingo.app"
+      "package": "com.rawlate.app"
     },
     "web": {
       "favicon": "./assets/favicon.png",
@@ -79,7 +79,7 @@
         }
       ]
     ],
-    "scheme": "panelingo",
+    "scheme": "rawlate",
     "experiments": {
       "typedRoutes": false
     },

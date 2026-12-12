@@ -19,7 +19,7 @@ export interface Settings {
   autoSites: string[];
 }
 
-/** Panelingo backend on Railway. Used when no address has been saved. */
+/** Rawlate backend on Railway. Used when no address has been saved. */
 export const DEFAULT_SERVER_URL = 'https://backend-production-ca42bd17.up.railway.app';
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -35,7 +35,9 @@ export const DEFAULT_SETTINGS: Settings = {
   autoSites: [],
 };
 
-const STORAGE_KEY = 'panelingo.settings';
+const STORAGE_KEY = 'rawlate.settings';
+/** Key used before the rename to Rawlate; read once so saved settings carry over. */
+const LEGACY_STORAGE_KEY = 'panelingo.settings';
 
 interface SettingsContextValue {
   settings: Settings;
@@ -58,6 +60,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     readValue(STORAGE_KEY)
+      .then(async (raw) => raw ?? (await readValue(LEGACY_STORAGE_KEY)))
       .then((raw) => {
         if (!raw) return;
         const saved = { ...DEFAULT_SETTINGS, ...(JSON.parse(raw) as Partial<Settings>) };

@@ -1,4 +1,4 @@
-"""Panelingo FastAPI backend.
+"""Rawlate FastAPI backend.
 
 Run:  uvicorn app.main:app --host 0.0.0.0 --port 8000
 """
@@ -24,7 +24,7 @@ from app.services.fetcher.runner import LinkFetcher
 from app.services.storage import Storage
 from app.services.worker import Worker
 
-logger = logging.getLogger("panelingo")
+logger = logging.getLogger("rawlate")
 
 VERSION = "0.2.0"
 
@@ -80,7 +80,7 @@ def create_app(
 
     docs = settings.enable_docs
     app = FastAPI(
-        title="Panelingo",
+        title="Rawlate",
         version=VERSION,
         lifespan=lifespan,
         docs_url="/docs" if docs else None,

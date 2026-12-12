@@ -45,9 +45,9 @@ export const runMeta = () => `(function () {
 
 // Runtime is installed by a scan; later calls only use it
 const ifReady = (call: string, otherwise = '') =>
-  `if (window.__panelingo) { window.__panelingo.${call}; } ${otherwise ? `else { ${otherwise} }` : ''} true;`;
+  `if (window.__rawlate) { window.__rawlate.${call}; } ${otherwise ? `else { ${otherwise} }` : ''} true;`;
 
-export const runScan = (id: number) => `${BOOTSTRAP}; window.__panelingo.scan(${id}); true;`;
+export const runScan = (id: number) => `${BOOTSTRAP}; window.__rawlate.scan(${id}); true;`;
 export const runCancelScan = () => ifReady('scanId = -1');
 export const runFetch = (i: number, req: number) =>
   ifReady(
