@@ -14,7 +14,7 @@ You'll get a response as soon as possible. Fixes ship before details are disclos
 
 In scope:
 - the FastAPI backend (`backend/app`): authentication, uploads, file access;
-- the Expo app (`mobile/`): credential storage, WebView isolation.
+- the Expo app (`mobile/`): credential storage, WebView isolation;
 - the browser extension (`extension/`): API key storage in the background, isolation from site pages.
 
 Out of scope:
