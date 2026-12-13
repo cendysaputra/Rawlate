@@ -8,7 +8,9 @@ import { Tabs } from 'expo-router/tabs';
 import { Badge, Body, Button, Card, ErrorText, ProgressBar, Screen, statusColor, useColors } from '@/components/ui';
 import { api, authHeaders, originalImageUrl, pageImageUrl, STATUS_LABELS } from '@/lib/api';
 import { usePolling } from '@/lib/hooks';
-import { groupJobs, type JobGroup } from '@/lib/library';
+import { FolderSheet, type SheetAction } from '@/components/FolderSheet';
+import { useFolders } from '@/lib/folders';
+import { autoGroup, folderNames, groupJobs, mergeGroup, moveJob, type JobGroup } from '@/lib/library';
 import { listOffline, type OfflineMeta } from '@/lib/offline';
 import { isConfigured, useSettings } from '@/lib/settings';
 import type { Job } from '@/lib/types';
@@ -24,6 +26,9 @@ export default function LibraryScreen() {
   const [filter, setFilter] = useState<Filter>('all');
   const [offline, setOffline] = useState<OfflineMeta[]>([]);
   const [grouped, setGrouped] = useState(true);
+  const [folders, setFolders] = useFolders();
+  /** Sheet target: one chapter or a whole group */
+  const [sheet, setSheet] = useState<{ job: Job } | { group: JobGroup } | null>(null);
 
   const { data, error, loading, refresh } = usePolling(() => api.library(settings), {
     enabled: loaded && configured,
@@ -55,9 +60,11 @@ export default function LibraryScreen() {
   }, [data, error, filter, offline]);
 
   const sections: JobGroup[] = useMemo(
-    () => (grouped ? groupJobs(items) : [{ key: 'all', title: '', kind: 'none', data: items }]),
-    [grouped, items],
+    () => (grouped ? groupJobs(items, folders) : [{ key: 'all', title: '', kind: 'none', data: items }]),
+    [grouped, items, folders],
   );
+  const names = useMemo(() => folderNames(groupJobs(items, folders), folders), [items, folders]);
+
 
   if (loaded && !configured) {
     return (
@@ -78,6 +85,71 @@ export default function LibraryScreen() {
       router.push({ pathname: '/job/[id]', params: { id: job.id } });
     }
   };
+
+  const sheetProps = (() => {
+    if (!sheet) return null;
+    if ('job' in sheet) {
+      const { job } = sheet;
+      const manual = folders.assign[job.id] ?? null;
+      const actions: SheetAction[] = [
+        {
+          label: 'Detail chapter',
+          icon: 'information-circle-outline',
+          onPress: () => {
+            setSheet(null);
+            router.push({ pathname: '/job/[id]', params: { id: job.id } });
+          },
+        },
+      ];
+      if (manual) {
+        actions.push({
+          label: 'Keluarkan dari folder',
+          icon: 'return-up-back-outline',
+          onPress: () => {
+            setFolders((s) => moveJob(s, job.id, null));
+            setSheet(null);
+          },
+        });
+      }
+      return {
+        title: job.name,
+        current: manual ?? folders.merge[autoGroup(job).key] ?? null,
+        actions,
+        pickLabel: 'Pindahkan ke folder',
+        initialName: '',
+        onPick: (name: string) => {
+          setFolders((s) => moveJob(s, job.id, name));
+          setSheet(null);
+        },
+      };
+    }
+    const { group } = sheet;
+    const isFolder = group.kind === 'folder';
+    const actions: SheetAction[] = isFolder
+      ? [
+          {
+            label: 'Bubarkan folder',
+            icon: 'folder-open-outline',
+            danger: true,
+            onPress: () => {
+              setFolders((s) => mergeGroup(s, group, null));
+              setSheet(null);
+            },
+          },
+        ]
+      : [];
+    return {
+      title: `${group.title} · ${group.data.length} chapter`,
+      current: isFolder ? group.title : null,
+      actions,
+      pickLabel: isFolder ? 'Gabungkan ke folder lain, atau ketik nama baru' : 'Gabungkan semua ke folder',
+      initialName: isFolder ? group.title : '',
+      onPick: (name: string) => {
+        setFolders((s) => mergeGroup(s, group, name));
+        setSheet(null);
+      },
+    };
+  })();
 
   return (
     <Screen>
@@ -132,9 +204,22 @@ export default function LibraryScreen() {
         contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 24 }}
         renderSectionHeader={({ section }) =>
           grouped && section.title ? (
-            <Text style={[styles.section, { color: c.muted }]} accessibilityRole="header">
-              {section.title} · {section.data.length}
-            </Text>
+            <View style={styles.sectionRow}>
+              {section.kind === 'folder' ? <Ionicons name="folder-outline" size={14} color={c.muted} /> : null}
+              <Text style={[styles.section, { color: c.muted, flex: 1 }]} accessibilityRole="header" numberOfLines={1}>
+                {section.title} · {section.data.length}
+              </Text>
+              {section.kind !== 'none' ? (
+                <Pressable
+                  onPress={() => setSheet({ group: section })}
+                  hitSlop={8}
+                  accessibilityLabel={`Atur folder ${section.title}`}
+                  style={styles.sectionBtn}
+                >
+                  <Ionicons name="ellipsis-horizontal" size={16} color={c.muted} />
+                </Pressable>
+              ) : null}
+            </View>
           ) : null
         }
         refreshControl={
@@ -165,9 +250,20 @@ export default function LibraryScreen() {
             }
             headers={authHeaders(settings)}
             onPress={() => open(item)}
-            onLongPress={() => router.push({ pathname: '/job/[id]', params: { id: item.id } })}
+            onLongPress={() => setSheet({ job: item })}
           />
         )}
+      />
+      <FolderSheet
+        visible={!!sheetProps}
+        title={sheetProps?.title ?? ''}
+        folders={names}
+        current={sheetProps?.current}
+        actions={sheetProps?.actions}
+        pickLabel={sheetProps?.pickLabel}
+        initialName={sheetProps?.initialName}
+        onPick={(name) => sheetProps?.onPick(name)}
+        onClose={() => setSheet(null)}
       />
     </Screen>
   );
@@ -223,5 +319,7 @@ const styles = StyleSheet.create({
   viewBtn: { marginRight: 16, width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center' },
   cover: { width: 64, height: 90, borderRadius: 12 },
   jobRow: { flexDirection: 'row', gap: 12, paddingVertical: 8 },
-  section: { fontSize: 13, fontWeight: '500', textTransform: 'uppercase', letterSpacing: 0.5, marginTop: 8 },
+  section: { fontSize: 13, fontWeight: '500', textTransform: 'uppercase', letterSpacing: 0.5 },
+  sectionRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8 },
+  sectionBtn: { width: 28, height: 24, alignItems: 'center', justifyContent: 'center' },
 });
