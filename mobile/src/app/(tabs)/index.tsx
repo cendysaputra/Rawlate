@@ -73,71 +73,7 @@ function normalizeUrl(input: string): string {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export default function BrowserScreen() {
-  return Platform.OS === 'web' ? <WebPreviewBrowser /> : <NativeBrowser />;
-}
-
-/** Web: server fetches pasted links. */
-function WebPreviewBrowser() {
-  const data = useBrowserData();
-  const { settings } = useSettings();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [last, setLast] = useState<string | null>(null);
-
-  const submit = async (input: string) => {
-    const u = normalizeUrl(input);
-    if (u.startsWith(SEARCH_URL)) {
-      globalThis.open?.(u, '_blank');
-      return;
-    }
-    data.addHistory(u, '');
-    setLast(u);
-    setError(null);
-    if (!isConfigured(settings)) {
-      setError('Isi API key di Pengaturan dulu.');
-      return;
-    }
-    setBusy(true);
-    try {
-      const job = await api.fromUrl(settings, {
-        url: u,
-        source_lang: settings.sourceLang,
-        honorifics: settings.honorifics,
-        translate_sfx: settings.translateSfx,
-        font: settings.font || undefined,
-        model: settings.model || undefined,
-      });
-      router.push({ pathname: '/job/[id]', params: { id: job.id } });
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <BrowserHome
-      history={data.history}
-      bookmarks={data.bookmarks}
-      onOpen={(input) => void submit(input)}
-      onClearHistory={data.clearHistory}
-      topInset={0}
-      placeholder="Tempel link chapter untuk diterjemahkan"
-      notice={
-        <View style={{ gap: 6 }}>
-          <Body muted>
-            {busy
-              ? 'Mengirim link ke server…'
-              : 'Versi web: tempel link chapter.'}
-          </Body>
-          <ErrorText>{error}</ErrorText>
-          {last && error ? (
-            <Button title="Buka situs di tab baru" kind="secondary" small onPress={() => globalThis.open?.(last, '_blank')} />
-          ) : null}
-        </View>
-      }
-    />
-  );
+  return <NativeBrowser />;
 }
 
 function NativeBrowser() {

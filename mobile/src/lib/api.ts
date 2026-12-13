@@ -115,11 +115,6 @@ export const api = {
   jobsBySourceUrl: (c: Conn, sourceUrl: string) =>
     request<{ items: Job[] }>(c, `/library?limit=5&source_url=${encodeURIComponent(sourceUrl)}`).then((r) => r.items),
   job: (c: Conn, id: string) => request<Job>(c, `/jobs/${id}`),
-  /** Server fetches the chapter. */
-  fromUrl: (
-    c: Conn,
-    body: { url: string; source_lang: string; honorifics: string; translate_sfx: boolean; font?: string; model?: string },
-  ) => request<Job>(c, '/jobs/from-url', { method: 'POST', ...json(body) }, 30000),
   /** Server downloads the listed images. */
   fromImages: (
     c: Conn,
@@ -157,13 +152,6 @@ export const api = {
 };
 
 async function appendFile(form: FormData, file: UploadFile): Promise<void> {
-  if (Platform.OS === 'web') {
-    // Web blob
-    const blob = await (await fetch(file.uri)).blob();
-    form.append('files', blob, file.name);
-    return;
-  }
-  // Native file
   form.append('files', { uri: file.uri, name: file.name, type: file.type } as unknown as Blob);
 }
 

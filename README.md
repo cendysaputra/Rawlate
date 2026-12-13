@@ -35,7 +35,7 @@
 
 Rawlate is a self-hosted comic translator. You open a chapter in its built-in browser, or in your desktop browser with the extension. The images go to your own server, which reads the text, asks an LLM to translate it, and draws the translation back into the speech bubbles. The page then swaps the originals for the translated images.
 
-- **Translate where you read.** Works inside the app's browser, in Chrome, Edge, and Firefox through the extension, or by pasting a chapter link into the web app.
+- **Translate where you read.** Works inside the app's browser, and in Chrome, Edge, and Firefox through the extension.
 - **Natural dialogue.** One LLM request per page, so each line keeps the context of the bubbles around it. A per-title glossary keeps names and terms consistent.
 - **Clean typesetting.** Detects bubble shapes, wipes the original text, and wraps whole words in Comic Neue by default.
 - **Any LLM.** Claude, or any OpenAI-compatible API: OpenAI, OpenRouter, Gemini, DeepSeek, Groq, Mistral, xAI, or a local Ollama.
@@ -51,10 +51,10 @@ Rawlate is a self-hosted comic translator. You open a chapter in its built-in br
 ## How it works
 
 <p align="center">
-  <img src="docs/img/how-it-works.svg" width="900" alt="Flow: the app, extension, or web app sends images to the server, then the engine, the LLM, the typesetter, and back to the reader">
+  <img src="docs/img/how-it-works.svg" width="900" alt="Flow: the app or extension sends images to the server, then the engine, the LLM, the typesetter, and back to the reader">
 </p>
 
-1. **Collect.** The app, extension, or web app finds the chapter images on the page and sends them to your server. For pasted links, the server downloads the images itself, with SSRF protection.
+1. **Collect.** The app or extension finds the chapter images on the page and sends them to your server. When the site allows it, the server downloads the images itself, with SSRF protection.
 2. **Detect.** [manga-image-translator](https://github.com/zyddnys/manga-image-translator) finds the speech bubbles, reads the text (OCR), and erases it from the image.
 3. **Translate.** All the text on a page goes to the LLM in one request, together with the title's glossary. The reply must be valid JSON, or it is retried.
 4. **Typeset.** Rawlate's typesetter fits the Indonesian text into each bubble and saves the page as WebP. Results are cached by image hash.
@@ -147,7 +147,7 @@ The app's interface is in Indonesian, since that is the language it translates i
 - **WebView isolation.** The API key is never injected into third-party pages. The injected script only hands URLs and images to the app, and the app calls your server itself.
 - **LLM access.** Provider keys and base URLs come only from `.env`. The app can choose a model, never an endpoint, and `LLM_ALLOWED_MODELS` limits which models a job may use.
 - **Uploads.** Size and page count are capped (`MAX_UPLOAD_MB`, `MAX_PAGES_PER_JOB`), oversized requests are cut off while streaming, and only JPEG, PNG, WebP, BMP, and GIF are decoded. Every file is renamed, and paths that escape the storage folder are rejected.
-- **Network.** Don't expose the server to the internet without HTTPS. Use a VPN such as Tailscale, or a reverse proxy with TLS (see [`docs/DOCS.md`](docs/DOCS.md)). Narrow `CORS_ORIGINS` if you don't use the web build.
+- **Network.** Don't expose the server to the internet without HTTPS. Use a VPN such as Tailscale, or a reverse proxy with TLS (see [`docs/DOCS.md`](docs/DOCS.md)).
 - **Data.** Images go only to your own server and the LLM provider you choose.
 
 Found a vulnerability? Please report it privately, as described in [`SECURITY.md`](SECURITY.md).
@@ -159,7 +159,6 @@ Found a vulnerability? Please report it privately, as described in [`SECURITY.md
 | Document | Contents |
 |---|---|
 | [`docs/DOCS.md`](docs/DOCS.md) | Setup, LLM providers, API reference, security, app, roadmap |
-| [`PLAN.md`](PLAN.md) | Plan v2: translate straight from the browser |
 | [`docs/PLAN-v1.md`](docs/PLAN-v1.md) | Plan v1 (done) |
 
 <br>

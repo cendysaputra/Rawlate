@@ -47,7 +47,7 @@ export interface Job {
   stage?: JobStage;
   /** Why a link fetch failed, or skipped images. */
   fetch_error?: string | null;
-  /** from-url returned an earlier job */
+  /** server returned an earlier job */
   reused?: boolean;
   /** Held by the daily LLM limit until */
   quota_wait_until?: string;

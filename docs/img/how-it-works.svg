@@ -1,15 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1212" height="330" viewBox="0 0 1212 330">
 <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0b0b0f"/></marker></defs>
 <rect width="1212" height="330" rx="20" fill="#ffffff"/>
-<rect x="32" y="28.0" width="148" height="74" rx="14" fill="#f4f4f5"/>
-<text x="106.0" y="59.0" text-anchor="middle" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="15" font-weight="600" fill="#0b0b0f">Expo app</text>
-<text x="106.0" y="80.0" text-anchor="middle" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12.5" fill="#5b5b63">built-in browser</text>
-<rect x="32" y="128.0" width="148" height="74" rx="14" fill="#f4f4f5"/>
-<text x="106.0" y="159.0" text-anchor="middle" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="15" font-weight="600" fill="#0b0b0f">Extension</text>
-<text x="106.0" y="180.0" text-anchor="middle" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12.5" fill="#5b5b63">Chrome · Firefox</text>
-<rect x="32" y="228.0" width="148" height="74" rx="14" fill="#f4f4f5"/>
-<text x="106.0" y="259.0" text-anchor="middle" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="15" font-weight="600" fill="#0b0b0f">Web app</text>
-<text x="106.0" y="280.0" text-anchor="middle" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12.5" fill="#5b5b63">paste a link</text>
+<rect x="32" y="78.0" width="148" height="74" rx="14" fill="#f4f4f5"/>
+<text x="106.0" y="109.0" text-anchor="middle" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="15" font-weight="600" fill="#0b0b0f">Expo app</text>
+<text x="106.0" y="130.0" text-anchor="middle" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12.5" fill="#5b5b63">built-in browser</text>
+<rect x="32" y="178.0" width="148" height="74" rx="14" fill="#f4f4f5"/>
+<text x="106.0" y="209.0" text-anchor="middle" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="15" font-weight="600" fill="#0b0b0f">Extension</text>
+<text x="106.0" y="230.0" text-anchor="middle" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12.5" fill="#5b5b63">Chrome · Firefox</text>
 <rect x="244" y="128.0" width="148" height="74" rx="14" fill="#f4f4f5"/>
 <text x="318.0" y="159.0" text-anchor="middle" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="15" font-weight="600" fill="#0b0b0f">Server</text>
 <text x="318.0" y="180.0" text-anchor="middle" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12.5" fill="#5b5b63">queue · cache</text>
@@ -25,9 +22,8 @@
 <rect x="1028" y="128.0" width="148" height="74" rx="14" fill="#f4f4f5"/>
 <text x="1102.0" y="159.0" text-anchor="middle" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="15" font-weight="600" fill="#0b0b0f">Reader</text>
 <text x="1102.0" y="180.0" text-anchor="middle" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12.5" fill="#5b5b63">swapped in place</text>
-<path d="M186 65.0 C216 65.0, 204 165.0, 236 165.0" stroke="#0b0b0f" stroke-width="1.6" fill="none" marker-end="url(#a)"/>
-<path d="M186 165.0 C216 165.0, 204 165.0, 236 165.0" stroke="#0b0b0f" stroke-width="1.6" fill="none" marker-end="url(#a)"/>
-<path d="M186 265.0 C216 265.0, 204 165.0, 236 165.0" stroke="#0b0b0f" stroke-width="1.6" fill="none" marker-end="url(#a)"/>
+<path d="M186 115.0 C216 115.0, 204 165.0, 236 165.0" stroke="#0b0b0f" stroke-width="1.6" fill="none" marker-end="url(#a)"/>
+<path d="M186 215.0 C216 215.0, 204 165.0, 236 165.0" stroke="#0b0b0f" stroke-width="1.6" fill="none" marker-end="url(#a)"/>
 <path d="M400 165.0 L432 165.0" stroke="#0b0b0f" stroke-width="1.6" fill="none" marker-end="url(#a)"/>
 <path d="M596 165.0 L628 165.0" stroke="#0b0b0f" stroke-width="1.6" fill="none" marker-end="url(#a)"/>
 <path d="M792 165.0 L824 165.0" stroke="#0b0b0f" stroke-width="1.6" fill="none" marker-end="url(#a)"/>
