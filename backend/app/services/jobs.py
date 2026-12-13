@@ -15,7 +15,7 @@ from app.pipeline.schemas import HonorificMode, SourceLang, TranslationOptions
 from app.services.glossary import get_or_create_title, terms_for_title
 from app.services.storage import PageFile, Storage, sha256
 
-CACHE_VERSION = "5"  # bump to invalidate
+CACHE_VERSION = "6"  # bump to invalidate
 
 
 class JobOptions(BaseModel):

@@ -87,3 +87,33 @@ test('group overlay: the cover moves with its box', () => {
   assert.deepEqual(group.regions[0].box, [10, 50, 90, 150]);
   assert.deepEqual(group.regions[0].cover, [40, 60, 60, 140]);
 });
+
+test('parse overlay: bubble outline kept only when valid', () => {
+  const shape = [10, 20, 90, 20, 90, 80, 10, 80];
+  const base = { box: [20, 30, 80, 70], text: 'Halo', bubble: true };
+  const parsed = overlay.parseOverlay({
+    index: 1,
+    w: 800,
+    h: 1200,
+    regions: [
+      { ...base, shape },
+      { ...base, shape: [10, 20, 90, 20] },
+      { ...base, shape: [10, 20, 90, 20, 90] },
+      { ...base, shape: [10, 20, 90, 'x', 90, 80] },
+      { ...base, shape: new Array(402).fill(5) },
+      { ...base, bubble: false, shape },
+    ],
+  });
+  assert.deepEqual(parsed.regions[0].shape, shape);
+  for (const r of parsed.regions.slice(1)) assert.equal(r.shape, undefined);
+});
+
+test('group overlay: the bubble outline moves with its box', () => {
+  const spans = [
+    [2, 200, 0, 100],
+    [3, 0, 100, 300],
+  ];
+  const shaped = { ...region(150, 250), shape: [5, 140, 95, 140, 95, 260, 5, 260] };
+  const [group] = overlay.groupOverlay({ index: 1, w: 690, h: 400, regions: [shaped], spans }, 0);
+  assert.deepEqual(group.regions[0].shape, [5, 40, 95, 40, 95, 160, 5, 160]);
+});

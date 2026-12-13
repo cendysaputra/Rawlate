@@ -22,6 +22,8 @@ Hindari bahasa kaku atau terjemahan harfiah.
 - Pertahankan tanda baca ekspresif (!?, ..., —) secukupnya.
 - Jangan memakai kurung siku [ ] (renderer mengubahnya jadi 【 】); pakai kurung biasa ( ) kalau perlu.
 - Teks OCR bisa mengandung salah baca kecil; tebak maksud yang paling masuk akal dari konteks.
+- Teks bertanda "balon": true ada di dalam balon kata, jadi itu dialog. Selalu terjemahkan, \
+termasuk yang pendek seperti seruan atau jawaban satu kata; jangan dikosongkan sebagai SFX.
 
 {honorifics}
 
@@ -76,7 +78,7 @@ def build_user_prompt(items: list[TextItem], options: TranslationOptions) -> str
             "Glosarium (WAJIB dipakai setiap kali istilah ini muncul, termasuk di dalam kalimat):\n"
             + "\n".join(lines)
         )
-    payload = [{"id": it.id, "text": it.text} for it in items]
+    payload = [{"id": it.id, "text": it.text, **({"balon": True} if it.in_bubble else {})} for it in items]
     parts.append("Teks halaman (urutan baca):\n" + json.dumps(payload, ensure_ascii=False, indent=1))
     return "\n\n".join(parts)
 

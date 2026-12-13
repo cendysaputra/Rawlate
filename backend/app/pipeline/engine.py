@@ -14,7 +14,7 @@ from PIL import Image
 from app.config import BACKEND_DIR
 from app.pipeline.llm_translator import LLMTranslator
 from app.pipeline.schemas import TranslationOptions
-from app.pipeline.typeset import overlay_regions, typeset
+from app.pipeline.typeset import bubble_flags, clip_mask_to_bubbles, overlay_regions, typeset
 
 ENGINE_DIR = BACKEND_DIR / "engine"
 if str(ENGINE_DIR) not in sys.path:
@@ -42,6 +42,9 @@ class PageOutput:
     overlay: dict[str, Any] | None = None  # text boxes, overlay pass only
 
 
+BOX_THRESHOLD = 0.6  # detector line score cut-off
+
+
 def build_engine_config(
     *,
     detector: str | None = None,
@@ -55,9 +58,13 @@ def build_engine_config(
             "translator": {
             "translator": "original",
             "target_lang": "IND",
+            # Source is never Indonesian: short lines misread as Indonesian were dropped
+            "no_text_lang_skip": True,
             # Skip post-check
             "enable_post_translation_check": False,
         },
+        # Small or stylised lines score just under the engine's 0.7
+        "detector": {"box_threshold": BOX_THRESHOLD},
         "render": {"direction": direction},
     }
     ocr_cfg: dict[str, Any] = {}
@@ -68,7 +75,7 @@ def build_engine_config(
     if ocr_cfg:
         cfg["ocr"] = ocr_cfg
     if detector:
-        cfg["detector"] = {"detector": detector}
+        cfg["detector"]["detector"] = detector
     if inpainter:
         cfg["inpainter"] = {"inpainter": inpainter}
     return Config(**cfg)
@@ -104,7 +111,9 @@ class LLMMangaTranslator(MangaTranslatorLocal):
         if self.fixed_translations is not None:
             translations = match_fixed_translations(texts, self.fixed_translations)
         else:
-            translations = await self.llm.translate_page(texts, self.options)
+            regions = list(getattr(ctx, "text_regions", None) or [])
+            flags = bubble_flags(ctx.img_rgb, regions) if len(regions) == len(texts) else None
+            translations = await self.llm.translate_page(texts, self.options, flags)
         self.last_dispatch = [RegionText(text=t, translation=tr) for t, tr in zip(texts, translations, strict=True)]
         return translations
 
@@ -138,7 +147,10 @@ class LLMMangaTranslator(MangaTranslatorLocal):
         if self.overlay_only:
             # Unused, but must match the image size (mask_raw can be smaller on tall pages)
             return np.zeros(ctx.img_rgb.shape[:2], dtype=np.uint8)
-        return await super()._run_mask_refinement(config, ctx)
+        mask = await super()._run_mask_refinement(config, ctx)
+        if mask is None:
+            return mask
+        return clip_mask_to_bubbles(ctx.img_rgb, mask, list(ctx.text_regions or []))
 
     async def _run_inpainting(self, config: Config, ctx: Any) -> Any:
         if self.overlay_only:

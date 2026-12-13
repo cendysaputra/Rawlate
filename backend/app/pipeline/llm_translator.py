@@ -101,9 +101,14 @@ class LLMTranslator(ABC):
     async def _complete(self, system: str, user: str) -> str:
         """Return raw JSON."""
 
-    async def translate_page(self, texts: list[str], options: TranslationOptions) -> list[str]:
-        """Translate one page."""
-        items = [TextItem(id=i, text=t.strip()) for i, t in enumerate(texts) if t and t.strip()]
+    async def translate_page(
+        self, texts: list[str], options: TranslationOptions, in_bubble: list[bool] | None = None
+    ) -> list[str]:
+        """Translate one page; `in_bubble` marks texts inside speech bubbles."""
+        flags = in_bubble if in_bubble is not None and len(in_bubble) == len(texts) else [False] * len(texts)
+        items = [
+            TextItem(id=i, text=t.strip(), in_bubble=flags[i]) for i, t in enumerate(texts) if t and t.strip()
+        ]
         if not items:
             return ["" for _ in texts]
 

@@ -29,8 +29,10 @@ SIDE_PAD = 0.25  # gap to the bubble edge, in font sizes, each side
 NECK = 0.45  # merged bubbles split where narrower than this share of the text's inscribed radius
 EDGE_MARGIN = 0.12  # text area inset, share of the inscribed radius
 REACH = 1.0  # text area reach around the source text, in source box sizes
+FILL_REACH = 4.0  # a whole bubble this far around the text is filled, in source box sizes
 FLOOR_SHARE = 0.8  # last-resort size, share of the minimum size
 WINDOW_GROWTH = (1.0,)  # bubble search windows, times the base padding
+BRIDGE_TRIM = 0.15  # text box share left out at each end when joining a split bubble
 
 
 @dataclass
@@ -95,7 +97,13 @@ def _find_bubble(img: np.ndarray, box: tuple[int, int, int, int], pad: int) -> B
     patch = img[y1:y2, x1:x2].reshape(-1, 3)
     color = np.median(patch, axis=0)
     similar = (np.abs(window - color).max(axis=2) < COLOR_TOLERANCE).astype(np.uint8)
-    n, labels, stats, _ = cv2.connectedComponentsWithStats(similar, connectivity=4)
+    # Text running from one side of a tight bubble to the other splits its inside
+    # in two: join the halves through the middle of the text box (its ends may
+    # touch the outline)
+    joined = similar.copy()
+    mx, my = int(bw * BRIDGE_TRIM), int(bh * BRIDGE_TRIM)
+    joined[y1 - wy1 + my : y2 - wy1 - my, x1 - wx1 + mx : x2 - wx1 - mx] = 1
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(joined, connectivity=4)
     if n <= 1:
         return None
     inside = labels[y1 - wy1 : y2 - wy1, x1 - wx1 : x2 - wx1]
@@ -128,7 +136,7 @@ def _find_bubble(img: np.ndarray, box: tuple[int, int, int, int], pad: int) -> B
     mask = np.zeros((h, w), dtype=bool)
     mask[wy1:wy2, wx1:wx2] = filled.astype(bool)
     uniform = np.zeros((h, w), dtype=bool)
-    uniform[wy1:wy2, wx1:wx2] = comp.astype(bool)
+    uniform[wy1:wy2, wx1:wx2] = (comp & similar).astype(bool)
     rgb = tuple(int(c) for c in color)
     return Bubble(mask=mask, uniform=uniform, color=(rgb[0], rgb[1], rgb[2]), label=label)
 
@@ -549,8 +557,71 @@ def _edge_colors(
     return [c or found[(i + 2) % 4] or known[0] for i, c in enumerate(found)]
 
 
-def _overlay_box(block: Block, shape: tuple[int, int], in_bubble: bool | None = None) -> tuple[int, int, int, int]:
-    """Box for the translated text; always holds the source text."""
+def _fill_holes(mask: np.ndarray) -> np.ndarray:
+    """Mask with its holes (the source glyphs) filled."""
+    ys, xs = np.nonzero(mask)
+    if len(xs) == 0:
+        return mask
+    x1, y1, x2, y2 = int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
+    part = mask[y1:y2, x1:x2].astype(np.uint8)
+    contours, _ = cv2.findContours(part, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    filled = np.zeros_like(part)
+    cv2.drawContours(filled, contours, -1, 1, thickness=cv2.FILLED)
+    out = np.zeros_like(mask, dtype=bool)
+    out[y1:y2, x1:x2] = filled.astype(bool)
+    return out
+
+
+def _inscribed_box(mask: np.ndarray) -> tuple[int, int, int, int] | None:
+    """Largest box wholly inside the mask, centred on its bounds, not flatter than 1:3 or the mask."""
+    ys, xs = np.nonzero(mask)
+    if len(xs) == 0:
+        return None
+    lx1, ly1, lx2, ly2 = int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
+    cx, cy = (lx1 + lx2) / 2, (ly1 + ly2) / 2
+    # A wide caption may hold a wide box
+    flat = max(3.0, max(lx2 - lx1, ly2 - ly1) / max(1, min(lx2 - lx1, ly2 - ly1)))
+    # Pixels outside the mask, summed: a box is inside when its sum is 0
+    outside = cv2.integral((~mask).astype(np.uint8))
+    best: tuple[int, int, int, int] | None = None
+    best_area = 0
+    for sx in np.arange(0.96, 0.3, -0.04):
+        hw = (lx2 - lx1) * sx / 2
+        # Tallest box at this width
+        lo, hi = 0.0, 1.0
+        for _ in range(10):
+            mid = (lo + hi) / 2
+            hh = (ly2 - ly1) * mid / 2
+            x1, y1, x2, y2 = int(cx - hw), int(cy - hh), int(np.ceil(cx + hw)), int(np.ceil(cy + hh))
+            if x1 < 0 or y1 < 0 or x2 > mask.shape[1] or y2 > mask.shape[0]:
+                hi = mid
+                continue
+            bad = outside[y2, x2] - outside[y1, x2] - outside[y2, x1] + outside[y1, x1]
+            if bad == 0:
+                lo = mid
+            else:
+                hi = mid
+        hh = (ly2 - ly1) * lo / 2
+        bw, bh = 2 * hw, 2 * hh
+        if bh < 1 or bw < 1 or max(bw, bh) > flat * min(bw, bh):
+            continue
+        if bw * bh > best_area:
+            best_area = bw * bh
+            best = (int(cx - hw), int(cy - hh), int(cx - hw + bw), int(cy - hh + bh))
+    return best
+
+
+def _overlay_box(
+    block: Block,
+    shape: tuple[int, int],
+    in_bubble: bool | None = None,
+    cover_text: bool = True,
+    inside: np.ndarray | None = None,
+) -> tuple[int, int, int, int]:
+    """Box for the translated text; holds the source text unless `cover_text` is off.
+
+    `inside` is the bubble's filled inside, when known; the box stays within it.
+    """
     h, w = shape
     if in_bubble is None:
         in_bubble = block.bubble is not None
@@ -566,32 +637,103 @@ def _overlay_box(block: Block, shape: tuple[int, int], in_bubble: bool | None = 
         ys, xs = np.nonzero(block.bubble.mask)
         bx1, by1, bx2, by2 = int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
         # The piece of the bubble the text is in (touching bubbles, leaks)
-        mask = _bubble_lobe(block, shape)
-        if not mask.any():
-            mask = block.bubble.mask
-        ys, xs = np.nonzero(mask)
-        lx1, ly1, lx2, ly2 = int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
-        cx, cy = (lx1 + lx2) / 2, (ly1 + ly2) / 2
-        # Largest centered box inside the bubble
-        for scale in (0.9, 0.8, 0.72, 0.64, 0.56, 0.48):
-            hw, hh = (lx2 - lx1) * scale / 2, (ly2 - ly1) * scale / 2
-            corners = [(int(cx + sx * hw), int(cy + sy * hh)) for sx in (-1, 1) for sy in (-1, 1)]
-            if all(0 <= px < w and 0 <= py < h and mask[py, px] for px, py in corners):
-                x1, y1 = min(x1, int(cx - hw)), min(y1, int(cy - hh))
-                x2, y2 = max(x2, int(cx + hw)), max(y2, int(cy + hh))
-                break
+        if inside is not None and inside.any():
+            inner = _inscribed_box(inside)
+        else:
+            mask = _bubble_lobe(block, shape)
+            if not mask.any():
+                mask = block.bubble.mask
+            inner = _inscribed_box(_fill_holes(mask))
+        if inner is not None and not cover_text:
+            x1, y1, x2, y2 = inner
+        elif inner is not None:
+            x1, y1 = min(x1, inner[0]), min(y1, inner[1])
+            x2, y2 = max(x2, inner[2]), max(y2, inner[3])
         x1, y1, x2, y2 = max(x1, bx1), max(y1, by1), min(x2, bx2), min(y2, by2)
-        # Never cut into the source text
-        x1, y1, x2, y2 = min(x1, tx1), min(y1, ty1), max(x2, tx2), max(y2, ty2)
+        if cover_text:
+            # Never cut into the source text
+            x1, y1, x2, y2 = min(x1, tx1), min(y1, ty1), max(x2, tx2), max(y2, ty2)
     x1, y1 = max(0, x1), max(0, y1)
     x2, y2 = min(w, x2), min(h, y2)
     return x1, y1, max(x2, x1 + 1), max(y2, y1 + 1)
 
 
+def _piece_around(mask: np.ndarray, bounds: tuple[int, int, int, int]) -> np.ndarray:
+    """The connected piece of the mask that overlaps the text bounds most."""
+    x1, y1, x2, y2 = bounds
+    n, labels = cv2.connectedComponents(mask.astype(np.uint8), connectivity=8)
+    if n <= 2:
+        return mask.astype(bool)
+    hits = np.bincount(labels[y1:y2, x1:x2].ravel(), minlength=n)
+    hits[0] = 0
+    return labels == int(hits.argmax())
+
+
+def _bubble_fill(block: Block, shape: tuple[int, int]) -> np.ndarray:
+    """The inside of the bubble around the text, up to its outline, glyphs included."""
+    assert block.bubble is not None
+    h, w = shape
+    tx1, ty1, tx2, ty2 = _text_bounds(block)
+    whole = _piece_around(block.bubble.mask, (tx1, ty1, tx2, ty2))
+    ys, xs = np.nonzero(whole)
+    side = max(tx2 - tx1, ty2 - ty1)
+    if len(xs) and (xs.max() - xs.min()) <= (tx2 - tx1) + 2 * side * FILL_REACH and (
+        ys.max() - ys.min()
+    ) <= (ty2 - ty1) + 2 * side * FILL_REACH:
+        # The whole bubble, like a wide caption around short source text
+        out = whole
+    else:
+        # Stay near the text: a light background that passed as a bubble can be large
+        reach = int(side * REACH)
+        wx1, wy1 = max(0, tx1 - reach), max(0, ty1 - reach)
+        wx2, wy2 = min(w, tx2 + reach), min(h, ty2 + reach)
+        near = np.zeros(shape, dtype=bool)
+        near[wy1:wy2, wx1:wx2] = block.bubble.mask[wy1:wy2, wx1:wx2]
+        out = _piece_around(near, (tx1, ty1, tx2, ty2))
+    # Glyphs that touch the outline leave notches: cover the text boxes too,
+    # as far as the bubble's curve goes
+    contours, _ = cv2.findContours(out.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    if contours:
+        hull = np.zeros(shape, dtype=np.uint8)
+        cv2.fillPoly(hull, [cv2.convexHull(np.vstack(contours))], 1)
+        boxes = np.zeros(shape, dtype=bool)
+        for x1, y1, x2, y2 in block.boxes:
+            boxes[max(0, y1 - 2) : min(h, y2 + 2), max(0, x1 - 2) : min(w, x2 + 2)] = True
+        out |= boxes & hull.astype(bool)
+    return _fill_holes(out)
+
+
+SHAPE_POINTS = 96  # most points in a bubble outline sent to the client
+
+
+def _shape_polygon(fill: np.ndarray) -> list[int] | None:
+    """Outline of a fill mask as x, y pairs, simplified to at most SHAPE_POINTS points."""
+    contours, _ = cv2.findContours(fill.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    if not contours:
+        return None
+    contour = max(contours, key=cv2.contourArea)
+    if cv2.contourArea(contour) < 16:
+        return None
+    eps = 0.75
+    poly = cv2.approxPolyDP(contour, eps, True)
+    while len(poly) > SHAPE_POINTS:
+        eps *= 1.5
+        poly = cv2.approxPolyDP(contour, eps, True)
+    if len(poly) < 3:
+        return None
+    # Pixel edges, not centres: the outer contour runs through the last pixels inside
+    cx, cy = poly[:, 0, 0].mean(), poly[:, 0, 1].mean()
+    out: list[int] = []
+    for px, py in poly[:, 0]:
+        out += [int(px) + (1 if px > cx else 0), int(py) + (1 if py > cy else 0)]
+    return out
+
+
 def overlay_regions(img: np.ndarray, regions: list[Any]) -> dict[str, Any]:
     """Text boxes for a client-side overlay (no inpainting).
 
-    A plain bubble gets a solid box. Anything else (gradient, screentone,
+    A plain bubble gets its inside filled (`shape`, an outline polygon) and a
+    text box inside it. Anything else (gradient, screentone,
     artwork) gets a `cover` over the source text and the colors around it
     (`edges`), so the client can fade a matching patch in.
     """
@@ -604,7 +746,15 @@ def overlay_regions(img: np.ndarray, regions: list[Any]) -> dict[str, Any]:
         if flat:
             assert block.bubble is not None
             bg = block.bubble.color
-            item["box"] = list(_overlay_box(block, (h, w)))
+            # Fill the whole inside of the bubble: no source text left at its rim,
+            # and nothing painted over the outline
+            fill = _bubble_fill(block, (h, w))
+            polygon = _shape_polygon(fill)
+            if polygon is not None:
+                item["shape"] = polygon
+                item["box"] = list(_overlay_box(block, (h, w), cover_text=False, inside=fill))
+            else:
+                item["box"] = list(_overlay_box(block, (h, w)))
         else:
             edges = _edge_colors(img, cover, block.bg)
             r, g, b = (round(sum(c[i] for c in edges) / 4) for i in range(3))
@@ -619,6 +769,58 @@ def overlay_regions(img: np.ndarray, regions: list[Any]) -> dict[str, Any]:
         item["bg"] = list(bg)
         out.append(item)
     return {"w": w, "h": h, "regions": out}
+
+
+def bubble_flags(img: np.ndarray, regions: list[Any]) -> list[bool]:
+    """Per region: is its text inside a speech bubble."""
+    h, w = img.shape[:2]
+    flags: list[bool] = []
+    for region in regions:
+        box = _clip_box(region.xyxy, w, h)
+        bubble = find_bubble(img, box)
+        block = Block(text="", font_size=0, fg=(0, 0, 0), bg=(0, 0, 0), boxes=[box], bubble=bubble)
+        flags.append(bubble is not None and _bubble_covers_text(block))
+    return flags
+
+
+MASK_RING = 24  # px outside a bubble checked for inpainting spill (mask dilation is ~20)
+TEXT_PAD = 4  # px around a bubble's own text box that is still erased
+
+
+def clip_mask_to_bubbles(img: np.ndarray, mask: np.ndarray, regions: list[Any]) -> np.ndarray:
+    """Keep the inpainting mask of text in a plain bubble inside that bubble.
+
+    The text mask is dilated before inpainting; next to a tight bubble it
+    reaches the outline and the art behind it, which then gets painted over.
+    """
+    h, w = img.shape[:2]
+    if mask.shape[:2] != (h, w):
+        return mask
+    out = mask.copy()
+    boxes = [_clip_box(r.xyxy, w, h) for r in regions]
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * MASK_RING + 1, 2 * MASK_RING + 1))
+    for i, box in enumerate(boxes):
+        bubble = find_bubble(img, box)
+        if bubble is None:
+            continue
+        block = Block(text="", font_size=0, fg=(0, 0, 0), bg=bubble.color, boxes=[box], bubble=bubble)
+        if not _bubble_covers_text(block):
+            continue
+        ys, xs = np.nonzero(bubble.mask)
+        x1, y1 = max(0, int(xs.min()) - MASK_RING), max(0, int(ys.min()) - MASK_RING)
+        x2, y2 = min(w, int(xs.max()) + 1 + MASK_RING), min(h, int(ys.max()) + 1 + MASK_RING)
+        inside = bubble.mask[y1:y2, x1:x2].astype(np.uint8)
+        ring = cv2.dilate(inside, kernel).astype(bool) & ~inside.astype(bool)
+        # Glyphs that run over the outline still get erased
+        bx1, by1, bx2, by2 = box
+        ring[max(0, by1 - y1 - TEXT_PAD) : max(0, by2 - y1 + TEXT_PAD), max(0, bx1 - x1 - TEXT_PAD) : max(0, bx2 - x1 + TEXT_PAD)] = False
+        # Text outside this bubble keeps its mask
+        for j, (ox1, oy1, ox2, oy2) in enumerate(boxes):
+            if j == i or bubble.mask[(oy1 + oy2) // 2, (ox1 + ox2) // 2]:
+                continue
+            ring[max(0, oy1 - y1 - MASK_RING) : max(0, oy2 - y1 + MASK_RING), max(0, ox1 - x1 - MASK_RING) : max(0, ox2 - x1 + MASK_RING)] = False
+        out[y1:y2, x1:x2][ring] = 0
+    return out
 
 
 def _fit_block(block: Block, area: np.ndarray, path: str, min_size: int) -> Layout:
