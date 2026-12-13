@@ -86,10 +86,30 @@ test('static extraction edge cases', () => {
   assert.equal(scan.isJunkImage('https://s.test/ads/123.jpg'), true);
 });
 
-test('pages on one row: left to right, or right to left in an rtl viewer', () => {
-  const page = (src, left, rtl) => ({ src, w: 800, h: 1200, width: 400, top: 100, left, rtl });
-  const row = (rtl) => [page('https://c.test/a.jpg', 400, rtl), page('https://c.test/b.jpg', 0, rtl)];
-  const order = (items) => scan.pickChapterImages(items).map((k) => items[k].src.slice(-5));
-  assert.deepEqual(order(row(false)), ['b.jpg', 'a.jpg']);
-  assert.deepEqual(order(row(true)), ['a.jpg', 'b.jpg']);
+test('side-by-side pages keep page order (right-to-left readers)', () => {
+  // Page 1 is rightmost: visual left-to-right would reverse the chapter
+  const pages = [1, 2, 3, 4].map((n) => ({
+    src: `https://s.test/ch/${n}.jpg`,
+    w: 800,
+    h: 1150,
+    width: 400,
+    height: 575,
+    top: 0,
+    left: (4 - n) * 400,
+  }));
+  const picked = scan.pickChapterImages(pages).map((k) => pages[k].src);
+  assert.deepEqual(picked, pages.map((p) => p.src));
+});
+
+test('stacked pages still follow the screen', () => {
+  // DOM order differs from the layout
+  const pages = [3, 1, 2].map((n) => ({ src: `https://s.test/ch/${n}.jpg`, w: 800, h: 1150, width: 400, height: 575, top: n * 600, left: 0 }));
+  const picked = scan.pickChapterImages(pages).map((k) => pages[k].src);
+  assert.deepEqual(picked, ['https://s.test/ch/1.jpg', 'https://s.test/ch/2.jpg', 'https://s.test/ch/3.jpg']);
+});
+
+test('pages on one row follow the page order, ltr or rtl', () => {
+  const page = (src, left) => ({ src, w: 800, h: 1200, width: 400, top: 100, left });
+  const items = [page('https://c.test/a.jpg', 400), page('https://c.test/b.jpg', 0)];
+  assert.deepEqual(scan.pickChapterImages(items).map((k) => items[k].src.slice(-5)), ['a.jpg', 'b.jpg']);
 });

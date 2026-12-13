@@ -26,7 +26,7 @@ from app.services.worker import Worker
 
 logger = logging.getLogger("rawlate")
 
-VERSION = "0.2.0"
+VERSION = "1.0.0"
 
 
 @lru_cache

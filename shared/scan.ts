@@ -17,13 +17,12 @@ export interface Candidate {
   h: number;
   /** Rendered box */
   width: number;
+  height?: number;
   top: number;
   left: number;
   hidden?: boolean;
   /** id/class/alt text */
   hint?: string;
-  /** Right-to-left layout: pages on one row run from the right */
-  rtl?: boolean;
 }
 
 export const LAZY_ATTRS = [
@@ -89,10 +88,23 @@ export function pickChapterImages(items: Candidate[]): number[] {
     }
   }
   const column = bestCount > 1 ? bestKey * 20 : Math.max(...ok.map(({ c }) => c.width));
-  return ok
-    .filter(({ c }) => c.width >= column * MIN_WIDTH_SHARE)
-    .sort((a, b) => a.c.top - b.c.top || (a.c.rtl && b.c.rtl ? b.c.left - a.c.left : a.c.left - b.c.left))
-    .map(({ idx }) => idx);
+  const kept = ok.filter(({ c }) => c.width >= column * MIN_WIDTH_SHARE);
+  const byTop = [...kept].sort((a, b) => a.c.top - b.c.top || a.c.left - b.c.left);
+  // Pages side by side (page-flip readers, often right to left): the page's own order wins
+  if (isRow(byTop.map(({ c }) => c))) return kept.map(({ idx }) => idx);
+  return byTop.map(({ idx }) => idx);
+}
+
+/** Most neighbours share a row. */
+function isRow(sorted: Candidate[]): boolean {
+  if (sorted.length < 2) return false;
+  let same = 0;
+  for (let k = 1; k < sorted.length; k++) {
+    const a = sorted[k - 1];
+    const h = a.height ?? a.width * 1.4;
+    if (sorted[k].top < a.top + h * 0.5) same++;
+  }
+  return same * 2 >= sorted.length - 1;
 }
 
 /** Detect webtoon slices. */
@@ -391,6 +403,8 @@ export interface ScanOptions {
   cancelled?: () => boolean;
   /** Skip auto scroll. */
   noScroll?: boolean;
+  /** Page-by-page viewer ("3/50"): turn every page and keep a copy of each. */
+  flipPages?: boolean;
 }
 
 /** A chapter page on screen: an image, or a canvas the site's viewer draws into. */
@@ -441,6 +455,300 @@ export interface ScanResult {
   pageUrl: string;
   title: string;
   nextUrl: string | null;
+  /** Pages are copies taken while turning a page-by-page viewer (see flipThrough). */
+  paged: boolean;
+}
+
+/** Something that scrolls the chapter: the window or a box inside the page. */
+interface Scroller {
+  el: HTMLElement | null;
+  axis: 'x' | 'y';
+}
+
+/** Big boxes that scroll, plus the window. */
+export function findScrollers(win: Window, doc: Document): Scroller[] {
+  const out: Scroller[] = [{ el: null, axis: 'y' }];
+  const minArea = win.innerWidth * win.innerHeight * 0.3;
+  const best: Record<'x' | 'y', [HTMLElement, number] | null> = { x: null, y: null };
+  for (const el of Array.from(doc.body.querySelectorAll<HTMLElement>('*'))) {
+    const dy = el.scrollHeight - el.clientHeight;
+    const dx = el.scrollWidth - el.clientWidth;
+    if (dy < 50 && dx < 50) continue;
+    const area = el.clientWidth * el.clientHeight;
+    if (area < minArea) continue;
+    const style = win.getComputedStyle(el);
+    const scrolls = (v: string) => v === 'auto' || v === 'scroll' || v === 'overlay';
+    if (dy >= 50 && scrolls(style.overflowY) && (!best.y || area > best.y[1])) best.y = [el, area];
+    if (dx >= 50 && scrolls(style.overflowX) && (!best.x || area > best.x[1])) best.x = [el, area];
+  }
+  if (best.y) out.push({ el: best.y[0], axis: 'y' });
+  if (best.x) out.push({ el: best.x[0], axis: 'x' });
+  const root = doc.scrollingElement ?? doc.documentElement;
+  if (root.scrollWidth - win.innerWidth >= 50) out.push({ el: null, axis: 'x' });
+  return out;
+}
+
+function scrollPos(win: Window, sc: Scroller): number {
+  if (sc.el) return sc.axis === 'y' ? sc.el.scrollTop : sc.el.scrollLeft;
+  return sc.axis === 'y' ? win.scrollY : win.scrollX;
+}
+
+function setScroll(win: Window, sc: Scroller, v: number): void {
+  if (sc.el) {
+    if (sc.axis === 'y') sc.el.scrollTop = v;
+    else sc.el.scrollLeft = v;
+  } else if (sc.axis === 'y') win.scrollTo(win.scrollX, v);
+  else win.scrollTo(v, win.scrollY);
+}
+
+/** No snapping or smooth scrolling while we scan; returns the undo. */
+function freeze(win: Window, doc: Document, sc: Scroller): () => void {
+  const el = sc.el ?? (doc.scrollingElement as HTMLElement | null) ?? doc.documentElement;
+  const start = scrollPos(win, sc);
+  const snap = el.style.getPropertyValue('scroll-snap-type');
+  const behavior = el.style.getPropertyValue('scroll-behavior');
+  el.style.setProperty('scroll-snap-type', 'none', 'important');
+  el.style.setProperty('scroll-behavior', 'auto', 'important');
+  return () => {
+    setScroll(win, sc, start);
+    if (snap) el.style.setProperty('scroll-snap-type', snap);
+    else el.style.removeProperty('scroll-snap-type');
+    if (behavior) el.style.setProperty('scroll-behavior', behavior);
+    else el.style.removeProperty('scroll-behavior');
+  };
+}
+
+/** A big image still showing a spinner or nothing. */
+function stillLoading(img: HTMLImageElement, win: Window, onScreen: boolean): boolean {
+  const r = img.getBoundingClientRect();
+  if (r.width < 100 || r.height < 100) return false;
+  if (onScreen && (r.bottom <= 0 || r.top >= win.innerHeight || r.right <= 0 || r.left >= win.innerWidth)) return false;
+  if (!img.complete || !img.naturalWidth) return true;
+  // A small picture stretched over a page-sized box is a spinner; a small one at its own size is a thumbnail
+  return (img.naturalWidth < MIN_W || img.naturalHeight < MIN_H) && r.width > img.naturalWidth * 1.5;
+}
+
+/** Wait for these images to finish (each one only once). */
+async function waitImages(imgs: HTMLImageElement[], win: Window, waited: Set<HTMLImageElement>, ms: number): Promise<void> {
+  const todo = imgs.filter((i) => !waited.has(i));
+  if (!todo.length) return;
+  const end = Date.now() + ms;
+  while (Date.now() < end && todo.some((i) => stillLoading(i, win, false))) await sleep(150);
+  todo.forEach((i) => waited.add(i));
+}
+
+/** Scroll one scroller to its end, letting the pages on screen load. */
+async function sweep(
+  win: Window,
+  doc: Document,
+  sc: Scroller,
+  opts: ScanOptions,
+  waited: Set<HTMLImageElement>,
+  tick: () => void,
+): Promise<void> {
+  const page = () =>
+    sc.el ? (sc.axis === 'y' ? sc.el.clientHeight : sc.el.clientWidth) : sc.axis === 'y' ? win.innerHeight : win.innerWidth;
+  // Inner boxes and side scrolling start from the first page
+  if (sc.el || sc.axis === 'x') setScroll(win, sc, 0);
+  let dir = 1;
+  let still = 0;
+  for (let step = 0; step < 400; step++) {
+    if (opts.cancelled?.()) return;
+    const onScreen = Array.from(doc.querySelectorAll('img')).filter((i) => stillLoading(i, win, true));
+    await waitImages(onScreen, win, waited, 3000);
+    const before = scrollPos(win, sc);
+    setScroll(win, sc, before + dir * Math.max(300, page() * 0.9));
+    await sleep(180);
+    if (step % 5 === 0) tick();
+    if (scrollPos(win, sc) !== before) {
+      still = 0;
+      continue;
+    }
+    // Right-to-left boxes scroll toward negative positions
+    if (step === 0 && dir === 1 && sc.axis === 'x') {
+      dir = -1;
+      continue;
+    }
+    // At the end; more may still load
+    if (++still >= 3) return;
+    await sleep(400);
+  }
+}
+
+/** Pages that never got a turn on screen: show each one and wait. */
+async function loadLeftovers(win: Window, doc: Document, opts: ScanOptions, waited: Set<HTMLImageElement>): Promise<void> {
+  const left = Array.from(doc.querySelectorAll('img'))
+    .filter((i) => !waited.has(i) && stillLoading(i, win, false))
+    .slice(0, 40);
+  for (const img of left) {
+    if (opts.cancelled?.()) return;
+    img.scrollIntoView({ block: 'center', inline: 'center' });
+    await waitImages([img], win, waited, 3000);
+  }
+}
+
+// ---------- Page-by-page viewers ----------
+
+/** A "3 / 50" page counter. */
+export interface PageCounter {
+  el: Element;
+  k: number;
+  n: number;
+}
+
+const COUNTER_RE = /^\s*(\d+)\s*\/\s*(\d+)\s*$/;
+/** Copy marker on a page we turned to */
+export const SNAPSHOT = 'rawlateSnapshot';
+
+function parseCounter(el: Element): PageCounter | null {
+  if (el.children.length) return null;
+  const m = (el.textContent ?? '').match(COUNTER_RE);
+  if (!m) return null;
+  const k = Number(m[1]);
+  const n = Number(m[2]);
+  return n >= 2 && n <= 2000 && k >= 1 && k <= n ? { el, k, n } : null;
+}
+
+/** The viewer's page counter, re-read from the same element when it is still there. */
+export function pageCounter(doc: Document, known?: PageCounter | null): PageCounter | null {
+  if (known?.el.isConnected) {
+    const again = parseCounter(known.el);
+    if (again) return again;
+  }
+  for (const el of Array.from(doc.body.querySelectorAll('*'))) {
+    if ((el as HTMLElement).dataset?.rawlateOverlay !== undefined) continue;
+    const c = parseCounter(el);
+    if (c) return c;
+  }
+  return null;
+}
+
+/** The page on screen: the biggest visible page-sized image or canvas. */
+export function currentPage(win: Window, doc: Document): PageImage | null {
+  let best: PageImage | null = null;
+  let bestArea = 0;
+  for (const el of visiblePages(win, doc)) {
+    const r = el.getBoundingClientRect();
+    if (r.width * r.height > bestArea) {
+      best = el;
+      bestArea = r.width * r.height;
+    }
+  }
+  return best;
+}
+
+/** Tiny thumbnail of what an element shows, to notice it change. */
+export function signature(el: PageImage, doc: Document): string {
+  const c = doc.createElement('canvas');
+  c.width = 12;
+  c.height = 12;
+  const ctx = c.getContext('2d');
+  try {
+    if (!ctx || (!isCanvas(el) && !isImg(el))) throw new Error('no pixels');
+    ctx.drawImage(el, 0, 0, 12, 12);
+    return Array.from(ctx.getImageData(0, 0, 12, 12).data).join(',');
+  } catch {
+    const src = pageSource(el, 0);
+    return `${src.src} ${src.w}x${src.h}`;
+  }
+}
+
+function pressKey(doc: Document, key: 'ArrowLeft' | 'ArrowRight'): void {
+  // Viewers listen on their focused element
+  const active = doc.activeElement;
+  const target = active && active !== doc.documentElement ? active : doc.body;
+  const keyCode = key === 'ArrowLeft' ? 37 : 39;
+  for (const type of ['keydown', 'keyup']) {
+    target.dispatchEvent(new KeyboardEvent(type, { key, code: key, keyCode, bubbles: true, cancelable: true }));
+  }
+}
+
+/** Press and wait for the counter to move; the new counter, or null when it stayed. */
+async function turn(doc: Document, key: 'ArrowLeft' | 'ArrowRight', from: PageCounter, ms = 2000): Promise<PageCounter | null> {
+  pressKey(doc, key);
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    await sleep(80);
+    const now = pageCounter(doc, from);
+    if (now && now.k !== from.k) return now;
+  }
+  return null;
+}
+
+/** Wait until the page on screen is drawn: different from the last page and steady. */
+async function settledPage(win: Window, doc: Document, previous: string, ms: number): Promise<PageImage | null> {
+  const end = Date.now() + ms;
+  let last = '';
+  let el: PageImage | null = null;
+  while (Date.now() < end) {
+    el = currentPage(win, doc);
+    const sig = el ? signature(el, doc) : '';
+    if (el && sig === last && sig !== previous) return el;
+    last = sig;
+    await sleep(150);
+  }
+  return el;
+}
+
+/**
+ * Turn a page-by-page viewer through every page with its arrow keys and keep
+ * a copy of each one (it reuses a few canvases, so only copies survive).
+ * Ends back on the page the reader was on. Null when the viewer does not turn.
+ */
+export async function flipThrough(
+  win: Window,
+  doc: Document,
+  counter: PageCounter,
+  opts: ScanOptions = {},
+): Promise<HTMLImageElement[] | null> {
+  const start = counter.k;
+  let at: PageCounter = counter;
+  // Which arrow goes forward (right-to-left manga often uses the left one)
+  let forward: 'ArrowLeft' | 'ArrowRight' = 'ArrowLeft';
+  let moved = await turn(doc, 'ArrowLeft', at);
+  if (!moved) {
+    forward = 'ArrowRight';
+    moved = await turn(doc, 'ArrowRight', at);
+  }
+  if (!moved) return null;
+  if (moved.k < at.k) forward = forward === 'ArrowLeft' ? 'ArrowRight' : 'ArrowLeft';
+  at = moved;
+  const back = forward === 'ArrowLeft' ? 'ArrowRight' : 'ArrowLeft';
+  const goTo = async (k: number): Promise<void> => {
+    for (let guard = 0; at.k !== k && guard < at.n + 5; guard++) {
+      if (opts.cancelled?.()) return;
+      const next = await turn(doc, at.k > k ? back : forward, at);
+      if (!next) return;
+      at = next;
+    }
+  };
+  const copies: HTMLImageElement[] = [];
+  try {
+    await goTo(1);
+    if (at.k !== 1) return null;
+    let previous = '';
+    for (;;) {
+      if (opts.cancelled?.()) return null;
+      const el = await settledPage(win, doc, previous, 4000);
+      if (!el) break;
+      previous = signature(el, doc);
+      const blob = isCanvas(el) ? await encode(el) : await readImageInPage(el);
+      if (!blob) break;
+      const copy = doc.createElement('img');
+      copy.dataset[SNAPSHOT] = String(at.k);
+      copy.src = URL.createObjectURL(blob);
+      await copy.decode().catch(() => undefined);
+      copies.push(copy);
+      opts.onProgress?.(at.k);
+      if (at.k >= at.n) break;
+      const next = await turn(doc, forward, at);
+      if (!next || next.k !== at.k + 1) break;
+      at = next;
+    }
+  } finally {
+    await goTo(start);
+  }
+  return copies.length >= 2 ? copies : null;
 }
 
 /** Scroll, load, pick. */
@@ -456,28 +764,51 @@ export async function scanDocument(win: Window, doc: Document, opts: ScanOptions
   });
   observer.observe(doc.body, { childList: true, subtree: true });
   doc.querySelectorAll('img').forEach((i) => resolveLazy(i, base));
-  const startY = win.scrollY;
+  const scrollers = opts.noScroll ? [] : findScrollers(win, doc);
+  const restore = scrollers.map((sc) => freeze(win, doc, sc));
+  const waited = new Set<HTMLImageElement>();
+  // Real page sources as they load; some readers swap pages back to a spinner off screen
+  const seen = new Map<HTMLImageElement, string>();
+  const onLoad = (e: Event): void => {
+    const t = e.target as HTMLImageElement | null;
+    if (t?.tagName === 'IMG' && t.naturalWidth >= MIN_W && t.naturalHeight >= MIN_H) seen.set(t, t.currentSrc || t.src);
+  };
+  doc.addEventListener('load', onLoad, true);
+  doc.querySelectorAll('img').forEach((i) => {
+    if (i.complete && i.naturalWidth >= MIN_W && i.naturalHeight >= MIN_H) seen.set(i, i.currentSrc || i.src);
+  });
+  let progress = 0;
   try {
     if (!opts.noScroll) {
-      let lastHeight = -1;
-      let still = 0;
-      for (let step = 0; step < 400; step++) {
-        if (opts.cancelled?.()) break;
-        win.scrollBy(0, Math.max(400, win.innerHeight * 0.9));
-        await sleep(180);
-        if (step % 5 === 0) opts.onProgress?.(step);
-        const height = doc.body.scrollHeight;
-        if (win.innerHeight + win.scrollY >= height - 4) {
-          still = height === lastHeight ? still + 1 : 0;
-          lastHeight = height;
-          if (still >= 3) break;
-          await sleep(400);
-        }
+      for (const sc of scrollers) {
+        await sweep(win, doc, sc, opts, waited, () => opts.onProgress?.(progress++));
       }
+      await loadLeftovers(win, doc, opts, waited);
     }
   } finally {
     observer.disconnect();
+    doc.removeEventListener('load', onLoad, true);
+    restore.forEach((undo) => undo());
   }
+  // The site may unload pages a moment after the scroll back: keep putting them back for a bit
+  const putBack = (): void =>
+    seen.forEach((src, img) => {
+      if (!img.isConnected || !stillLoading(img, win, false) || (img.currentSrc || img.src) === src) return;
+      img.removeAttribute('srcset');
+      img.src = src;
+    });
+  if (seen.size && !opts.noScroll) {
+    for (let k = 0; k < 7; k++) {
+      await sleep(150);
+      putBack();
+    }
+  }
+  await waitImages(
+    Array.from(seen.keys()).filter((i) => i.isConnected),
+    win,
+    new Set(),
+    3000,
+  );
   const skip = opts.skip ?? [];
   const all = Array.from(doc.querySelectorAll('img')).filter((i) => skip.indexOf(i) < 0);
   all.forEach((i) => resolveLazy(i, base));
@@ -490,11 +821,11 @@ export async function scanDocument(win: Window, doc: Document, opts: ScanOptions
       w: img.naturalWidth,
       h: img.naturalHeight,
       width: rect.width,
+      height: rect.height,
       top: rect.top + win.scrollY,
       left: rect.left,
       hidden: style.display === 'none' || style.visibility === 'hidden' || rect.width === 0,
       hint: `${img.id} ${typeof img.className === 'string' ? img.className : ''} ${img.alt}`.slice(0, 200),
-      rtl: style.direction === 'rtl',
     };
   });
   const groups: PageImage[][] = [pickChapterImages(candidates).map((k) => all[k])];
@@ -506,11 +837,11 @@ export async function scanDocument(win: Window, doc: Document, opts: ScanOptions
       w,
       h,
       width: rect.width,
+      height: rect.height,
       top: rect.top + win.scrollY,
       left: rect.left,
       hidden: style.display === 'none' || style.visibility === 'hidden' || rect.width === 0,
       hint: `${el.id} ${typeof el.className === 'string' ? el.className : ''} ${hint}`.slice(0, 200),
-      rtl: style.direction === 'rtl',
     };
   };
   // Viewers that draw pages into canvases
@@ -546,14 +877,25 @@ export async function scanDocument(win: Window, doc: Document, opts: ScanOptions
       const r = el.getBoundingClientRect();
       return sum + r.width * r.height;
     }, 0);
-  const imgs = groups.reduce((best, g) => (area(g) > area(best) ? g : best));
-  if (!opts.noScroll) win.scrollTo(0, startY);
+  let imgs = groups.reduce((best, g) => (area(g) > area(best) ? g : best));
+  let paged = false;
+  if (opts.flipPages && !opts.noScroll && imgs.length <= 3) {
+    const counter = pageCounter(doc);
+    if (counter && counter.n > imgs.length) {
+      const copies = await flipThrough(win, doc, counter, opts);
+      if (copies && copies.length > imgs.length) {
+        imgs = copies;
+        paged = true;
+      }
+    }
+  }
   return {
     imgs,
     images: imgs.map((el, i) => ({ i, ...pageSource(el, i) })),
     pageUrl: win.location.href,
     title: doc.title,
     nextUrl: findNextChapter(doc, win.location.href),
+    paged,
   };
 }
 

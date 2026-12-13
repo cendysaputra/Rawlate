@@ -39,6 +39,7 @@ class TranslationOptions(BaseModel):
 class TextItem(BaseModel):
     id: int
     text: str
+    in_bubble: bool = False  # inside a speech bubble: dialogue, always translated
 
 
 class TranslationItem(BaseModel):

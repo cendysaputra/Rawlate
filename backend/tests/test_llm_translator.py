@@ -66,6 +66,21 @@ async def test_translate_page_skips_empty_and_keeps_order() -> None:
     assert '"id": 1' not in fake.prompts[0]  # empty skipped
 
 
+async def test_translate_page_marks_bubble_text() -> None:
+    fake = FakeTranslator([_resp({0: "Ya.", 1: "DUAR"})])
+    out = await fake.translate_page(["うん", "ドン"], TranslationOptions(source_lang="ja"), [True, False])
+    assert out == ["Ya.", "DUAR"]
+    payload = json.loads(fake.prompts[0][fake.prompts[0].index("["):fake.prompts[0].rindex("]") + 1])
+    assert payload[0].get("balon") is True and "balon" not in payload[1]
+    assert '"balon": true' in build_system_prompt(TranslationOptions(source_lang="ja"))
+
+
+async def test_translate_page_ignores_mismatched_bubble_flags() -> None:
+    fake = FakeTranslator([_resp({0: "Halo"})])
+    assert await fake.translate_page(["やあ"], TranslationOptions(source_lang="ja"), [True, True]) == ["Halo"]
+    assert "balon" not in fake.prompts[0]
+
+
 async def test_translate_page_retries_with_feedback() -> None:
     fake = FakeTranslator(["rusak", _resp({0: "Halo"})])
     out = await fake.translate_page(["안녕"], TranslationOptions(source_lang="ko"))

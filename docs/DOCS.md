@@ -164,7 +164,7 @@ Expo SDK 58, expo-router, TypeScript.
 | Reader | Webtoon, manga (right→left), book (left→right), zoom, original/translation toggle. |
 
 How the browser works:
-1. The script (`src/lib/browserScript.ts`, built from `shared/scan.ts`) scrolls the page so lazy-load images load, then collects the chapter images.
+1. The script (`src/lib/browserScript.ts`, built from `shared/scan.ts`) scrolls the page so lazy-load images load, then collects the chapter images. It scrolls the window and the largest scroll box in the page (vertical or sideways, including right-to-left; scroll snapping is switched off meanwhile). At each step it waits for on-screen images that still show a spinner (up to 3 s each), and pages the site unloads off screen are put back from the URL they loaded with. Pages laid out side by side are ordered by DOM order. Page-by-page viewers that show a `3/50` counter and only keep a few canvases (e.g. the pixiv store's PUBLUS reader) are turned through every page with the arrow keys at scan time; a copy of each page is sent, the reader ends back on its page, and each translation is drawn onto the screen whenever its page is shown.
 2. If the URL was translated before, the old result is used.
 3. If not, the app downloads the images with the page's `Referer` header. If that is refused, the bytes are taken from inside the page. The images are sent to the backend as a `source=browser` job.
 4. Each finished page replaces the image on the site right away. **Lihat asli** (View original) restores it.

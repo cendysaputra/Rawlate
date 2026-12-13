@@ -185,3 +185,82 @@ def test_overlay_screentone_takes_the_mixed_tone() -> None:
     (region,) = overlay_regions(page, [FakeRegion((150, 100, 190, 300), "Halo")])["regions"]
     assert region["bubble"] is False
     assert all(170 <= c <= 215 for edge in region["edges"] for c in edge)
+
+
+def _polygon_mask(points: list[int], shape: tuple[int, int]) -> np.ndarray:
+    pts = np.array(points, dtype=np.int32).reshape(-1, 2)
+    mask = np.zeros(shape, dtype=np.uint8)
+    cv2.fillPoly(mask, [pts], 1)
+    return mask.astype(bool)
+
+
+def test_overlay_bubble_shape_fills_the_inside_up_to_the_outline() -> None:
+    from app.pipeline.typeset import overlay_regions
+
+    page = make_page()
+    cv2.rectangle(page, (246, 200), (254, 400), (0, 0, 0), -1)  # thin source text column
+    (region,) = overlay_regions(page, [FakeRegion((235, 190, 265, 410), "Selamat pagi semuanya")])["regions"]
+    shape = region["shape"]
+    assert len(shape) % 2 == 0 and 6 <= len(shape) <= 2 * 96
+    fill = _polygon_mask(shape, page.shape[:2])
+    inside = np.zeros(page.shape[:2], dtype=np.uint8)
+    cv2.ellipse(inside, (250, 300), (77, 177), 0, 0, 360, 1, -1)
+    outline = np.zeros(page.shape[:2], dtype=np.uint8)
+    cv2.ellipse(outline, (250, 300), (80, 180), 0, 0, 360, 1, 1)
+    assert fill[inside.astype(bool)].mean() > 0.97  # the whole inside, source text included
+    assert fill[outline.astype(bool)].mean() < 0.05  # the outline stays visible
+    x1, y1, x2, y2 = region["box"]
+    assert fill[y1:y2, x1:x2].all()  # text box sits inside the fill
+
+
+def test_overlay_caption_fills_the_whole_box_and_gets_a_wide_text_box() -> None:
+    from app.pipeline.typeset import overlay_regions
+
+    page = np.full((400, 800, 3), 200, dtype=np.uint8)
+    cv2.rectangle(page, (60, 140), (740, 260), (220, 250, 255), -1)
+    cv2.rectangle(page, (60, 140), (740, 260), (0, 0, 0), 3)
+    cv2.putText(page, "NEXT DAY", (330, 212), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (0, 0, 0), 2)  # short source text
+    (region,) = overlay_regions(page, [FakeRegion((325, 180, 475, 220), "Keesokan paginya")])["regions"]
+    xs, ys = region["shape"][0::2], region["shape"][1::2]
+    assert min(xs) <= 65 and max(xs) >= 735 and min(ys) <= 145 and max(ys) >= 255
+    x1, _, x2, _ = region["box"]
+    assert x2 - x1 > 500
+
+
+def test_find_bubble_keeps_both_sides_of_text_across_a_tight_bubble() -> None:
+    page = np.full((300, 400, 3), 200, dtype=np.uint8)
+    cv2.ellipse(page, (200, 150), (90, 45), 0, 0, 360, (255, 255, 255), -1)
+    cv2.ellipse(page, (200, 150), (90, 45), 0, 0, 360, (0, 0, 0), 3)
+    # One text line from outline to outline
+    cv2.putText(page, "WHAT YOU MEAN", (108, 162), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 0), 4)
+    bubble = find_bubble(page, (110, 136, 290, 164))
+    assert bubble is not None
+    assert bubble.mask[120, 200] and bubble.mask[180, 200]
+
+
+def test_clip_mask_keeps_inpainting_inside_the_bubble() -> None:
+    from app.pipeline.typeset import clip_mask_to_bubbles
+
+    page = make_page()
+    cv2.rectangle(page, (246, 200), (254, 400), (0, 0, 0), -1)
+    cv2.putText(page, "HI", (30, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 0), 2)  # text on the background
+    mask = np.zeros(page.shape[:2], dtype=np.uint8)
+    mask[100:500, 150:350] = 255  # dilated past the outline
+    mask[30:70, 20:70] = 255
+    regions = [FakeRegion((235, 190, 265, 410), "Halo"), FakeRegion((30, 40, 60, 60), "Hai")]
+    out = clip_mask_to_bubbles(page, mask, regions)
+    assert out[300, 250] == 255  # source text in the bubble
+    assert out[300, 160] == 0 and out[110, 250] == 0  # outline and the art outside it
+    assert (out[30:70, 20:70] == 255).all()  # text outside bubbles untouched
+    assert clip_mask_to_bubbles(page, mask[:10], regions) is not None
+
+
+def test_bubble_flags_tell_dialogue_from_background_text() -> None:
+    from app.pipeline.typeset import bubble_flags
+
+    page = make_page()
+    cv2.rectangle(page, (246, 200), (254, 400), (0, 0, 0), -1)
+    page[20:80, 20:120] = 0
+    page[20:80:4, 20:120] = 255  # busy art, no bubble
+    flags = bubble_flags(page, [FakeRegion((235, 190, 265, 410), "x"), FakeRegion((30, 30, 110, 70), "y")])
+    assert flags == [True, False]
