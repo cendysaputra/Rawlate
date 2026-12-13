@@ -156,9 +156,9 @@ Expo SDK 58, expo-router, TypeScript.
 | Screen | Contents |
 |---|---|
 | Browser (start) | URL bar, history, bookmarks, popular sites; WebView with the **Terjemahkan halaman ini** (Translate this page) button. Web version: paste a chapter link, the server fetches it (`POST /jobs/from-url`). |
-| Library | All chapters, filter Diproses/Selesai/Offline (Processing/Done/Offline). |
+| Library | All chapters, filter Diproses/Selesai/Offline (Processing/Done/Offline). Grouped by series (chapter markers such as `Chapter 12`, `Ep. 5`, `12화` are dropped from the title); long-press a chapter or use a group's `…` menu to move or merge into folders kept on the device. |
 | Upload | Gallery or files, language, honorifics, SFX, webtoon stitching, title, instructions, font. |
-| Settings | Server URL, API key, LLM model, translation defaults, reader mode, glossary. |
+| Settings | Server URL, API key, LLM model, translation defaults, reader mode, browser ad blocking, glossary. |
 | Chapter | Per-page progress, retry, read, save offline, change font, delete. |
 | Reader | Webtoon, manga (right→left), book (left→right), zoom, original/translation toggle. |
 
@@ -168,6 +168,8 @@ How the browser works:
 3. If not, the app downloads the images with the page's `Referer` header. If that is refused, the bytes are taken from inside the page. The images are sent to the backend as a `source=browser` job.
 4. Each finished page replaces the image on the site right away. **Lihat asli** (View original) restores it.
 5. For sliced webtoons, the results are inserted after all pages finish.
+
+Ad blocking (`src/lib/adblock.ts`, on by default, **Blokir iklan** in Settings): pop-ups and moves to another site need a tap on a link, known ad hosts and `intent://` or store links are stopped, ad slots are hidden, and ad scripts and frames do not load. A notice offers to open a blocked page anyway. It does not touch `fetch` or images, so scanning and translating are unchanged.
 6. **Paged viewers** (manga that you swipe or click to change pages): after translation starts, the script watches the images on screen. Newly shown pages are sent automatically to the same job (`POST /jobs/{id}/pages`) and replaced in place, as long as the page address stays the same (query and hash may change). Pages already opened are not sent again. Viewers that redraw on one shared canvas are not detected yet.
 7. Pages laid out in one row are ordered from the right if the viewer is `direction: rtl`.
 
