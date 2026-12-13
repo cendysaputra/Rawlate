@@ -7,30 +7,24 @@
 </head>
 <body class="popup">
 <header class="top">
-  <img class="logo" src="icons/48.png" alt="" width="28" height="28">
-  <div class="who">
-    <strong>Rawlate</strong>
-    <span id="host" class="host">Tab ini</span>
-  </div>
+  <strong>Rawlate</strong>
+  <span id="host" class="host"></span>
   <button id="options" type="button" class="icon" aria-label="Pengaturan" title="Pengaturan">
-    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>
+    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>
   </button>
 </header>
 
-<section id="setup" class="panel setup" hidden>
-  <strong>Hubungkan ke server</strong>
-  <p class="muted">Isi alamat server dan API key sekali saja, lalu terjemahkan chapter langsung dari halaman.</p>
+<section id="setup" hidden>
+  <p class="muted">Isi alamat server dan API key dulu.</p>
   <button id="setup-btn" type="button" class="primary">Buka pengaturan</button>
 </section>
 
 <section id="main" data-phase="idle">
-  <div class="panel status">
-    <div class="status-line">
-      <span class="dot" aria-hidden="true"></span>
-      <p id="status" role="status" aria-live="polite">Siap.</p>
-    </div>
-    <div id="bar" class="bar" hidden><i></i></div>
+  <div class="status-line">
+    <span class="dot" aria-hidden="true"></span>
+    <p id="status" role="status" aria-live="polite">Siap.</p>
   </div>
+  <div id="bar" class="bar" hidden><i></i></div>
 
   <button id="start" type="button" class="primary">Terjemahkan halaman ini</button>
   <div class="row">
@@ -39,22 +33,12 @@
   </div>
   <button id="grant" type="button" class="secondary" hidden></button>
 
-  <div class="panel list">
-    <label class="item switch-row">
-      <span class="label">
-        <span>Terjemah otomatis</span>
-        <small>Setiap kali kamu buka situs ini</small>
-      </span>
-      <input id="auto" type="checkbox" class="switch" role="switch">
-    </label>
-    <label class="item field">
-      <span class="label">
-        <span>Judul seri</span>
-        <small>Dipakai untuk glosarium nama dan istilah</small>
-      </span>
-      <input id="title" type="text" maxlength="200" placeholder="Opsional">
-    </label>
-  </div>
+  <hr>
+  <label class="switch-row">
+    <span>Otomatis di situs ini</span>
+    <input id="auto" type="checkbox" class="switch" role="switch">
+  </label>
+  <input id="title" type="text" maxlength="200" placeholder="Judul seri (opsional, untuk glosarium)" aria-label="Judul seri">
 </section>
 <script src="popup.js"></script>
 </body>
