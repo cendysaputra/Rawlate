@@ -4,7 +4,11 @@ import { Image, type ImageContentFit } from 'expo-image';
 
 import { useColors } from './ui';
 
-/** Authenticated page image. */
+/**
+ * Authenticated page image. When the source changes (original <->
+ * translation) the last loaded image stays on screen until the new one is
+ * ready, so the reader never flashes black.
+ */
 export function PageImage({
   uri,
   headers,
@@ -22,9 +26,14 @@ export function PageImage({
 }) {
   const c = useColors();
   const [ratio, setRatio] = useState<number | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  /** Last source that loaded */
+  const [shown, setShown] = useState<string | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
   const [width, setWidth] = useState(0);
+
+  const loading = shown !== uri && failed !== uri;
+  // Previous image as underlay
+  const keep = shown && shown !== uri ? shown : null;
 
   // Explicit height
   const sizeStyle: ViewStyle = fitWidth
@@ -33,29 +42,34 @@ export function PageImage({
 
   return (
     <View style={[sizeStyle, style]} onLayout={(e) => fitWidth && setWidth(e.nativeEvent.layout.width)}>
+      {keep ? (
+        <Image
+          source={{ uri: keep, headers }}
+          style={styles.image}
+          contentFit={contentFit}
+          cachePolicy="memory-disk"
+          accessible={false}
+        />
+      ) : null}
       <Image
         source={{ uri, headers }}
         style={styles.image}
         contentFit={contentFit}
         cachePolicy="memory-disk"
-        recyclingKey={uri}
         onLoad={(e) => {
-          setLoading(false);
-          setError(null);
+          setShown(uri);
+          setFailed(null);
           if (e.source.width && e.source.height) setRatio(e.source.width / e.source.height);
         }}
-        onError={(e) => {
-          setLoading(false);
-          setError(e.error);
-        }}
+        onError={() => setFailed(uri)}
       />
-      {loading ? (
+      {loading && !keep ? (
         <View style={styles.center} pointerEvents="none">
           <ActivityIndicator color={c.accent} />
           {label ? <Text style={{ color: c.muted, marginTop: 6 }}>{label}</Text> : null}
         </View>
       ) : null}
-      {error ? (
+      {failed === uri ? (
         <View style={styles.center} pointerEvents="none">
           <Text style={{ color: c.danger, textAlign: 'center', paddingHorizontal: 16 }}>Gambar gagal dimuat</Text>
         </View>
