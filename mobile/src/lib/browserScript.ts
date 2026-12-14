@@ -21,7 +21,9 @@ export type PageMessage =
   | { type: 'fetched'; req: number; dataUrl?: string; error?: string }
   | { type: 'replaced'; count: number }
   | { type: 'error'; id: number; message: string }
-  | { type: 'meta'; url: string; title: string; image?: string };
+  | { type: 'meta'; url: string; title: string; image?: string }
+  /** A tapped link or sent form (ad blocking) */
+  | { type: 'intent'; url: string };
 
 /** Page helpers, from shared/scan.ts. */
 export const BOOTSTRAP = `${SCAN_RUNTIME}\ntrue;`;
@@ -106,6 +108,9 @@ export function parsePageMessage(raw: string): PageMessage | null {
       return { type: 'replaced', count: Number(m.count) || 0 };
     case 'error':
       return { type: 'error', id: Number(m.id) || 0, message: str(m.message, 300) || 'Kesalahan di halaman' };
+    case 'intent':
+      if (!isHttpUrl(m.url)) return null;
+      return { type: 'intent', url: m.url.slice(0, 2000) };
     case 'meta':
       if (!isHttpUrl(m.url)) return null;
       return { type: 'meta', url: m.url, title: str(m.title, 200), image: isHttpUrl(m.image) ? m.image : undefined };

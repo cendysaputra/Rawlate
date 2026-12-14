@@ -165,6 +165,15 @@ export default function SettingsScreen() {
           />
         </Section>
 
+        <Section title="Browser">
+          <Toggle
+            label="Blokir iklan"
+            hint="Tahan pop-up, redirect ke situs lain, dan slot iklan di browser dalam app."
+            value={settings.adBlock}
+            onChange={(v) => update({ adBlock: v })}
+          />
+        </Section>
+
         <Section title="Glosarium">
           {titles.length === 0 ? <Body muted>Belum ada judul.</Body> : null}
           {titles.map((t) => (

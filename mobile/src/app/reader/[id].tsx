@@ -9,6 +9,7 @@ import {
   useWindowDimensions,
   type ListViewToken,
 } from 'react-native';
+import { Image } from 'expo-image';
 import { router, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -18,6 +19,7 @@ import { ZoomableView } from '@/components/ZoomableView';
 import { api, authHeaders, originalImageUrl, pageImageUrl } from '@/lib/api';
 import { usePolling } from '@/lib/hooks';
 import { offlinePageUri, readOffline, type OfflineMeta } from '@/lib/offline';
+import { nearbyPages } from '@/lib/prefetch';
 import { useSettings } from '@/lib/settings';
 import type { Job, PageInfo, ReaderMode } from '@/lib/types';
 
@@ -70,6 +72,23 @@ export default function ReaderScreen() {
     },
     [showOriginal, usingOffline, settings, id, offline],
   );
+
+  // Warm the originals near the page being read, so the switch is instant.
+  // Skipped while this chapter is still translating, to leave the server free.
+  const busy = !job || job.status === 'queued' || job.status === 'processing';
+  const prefetched = useRef(new Set<string>());
+  useEffect(() => {
+    if (busy || usingOffline || !pages.length) return;
+    const urls = nearbyPages(
+      pages.map((p) => p.index),
+      current,
+    )
+      .map((i) => originalImageUrl(settings, id, i))
+      .filter((u) => !prefetched.current.has(u));
+    if (!urls.length) return;
+    urls.forEach((u) => prefetched.current.add(u));
+    Image.prefetch(urls, { cachePolicy: 'memory-disk', headers }).catch(() => undefined);
+  }, [busy, usingOffline, pages, current, settings, id, headers]);
 
   const changeMode = (m: ReaderMode) => {
     setMode(m);

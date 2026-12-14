@@ -1,6 +1,7 @@
 import type { ComponentType, Ref } from 'react';
 import type { StyleProp, ViewStyle } from 'react-native';
 import { WebView, type WebViewMessageEvent, type WebViewNavigation } from 'react-native-webview';
+import type { ShouldStartLoadRequest, WebViewOpenWindowEvent } from 'react-native-webview/lib/WebViewTypes';
 
 /** Typed WebView wrapper. */
 export interface WebViewCompatProps {
@@ -17,7 +18,10 @@ export interface WebViewCompatProps {
   domStorageEnabled?: boolean;
   mediaPlaybackRequiresUserAction?: boolean;
   pullToRefreshEnabled?: boolean;
+  injectedJavaScriptBeforeContentLoaded?: string;
+  onShouldStartLoadWithRequest?: (event: ShouldStartLoadRequest) => boolean;
+  onOpenWindow?: (event: WebViewOpenWindowEvent) => void;
 }
 
 export const WebViewCompat = WebView as unknown as ComponentType<WebViewCompatProps>;
-export type { WebView, WebViewMessageEvent, WebViewNavigation };
+export type { ShouldStartLoadRequest, WebView, WebViewMessageEvent, WebViewNavigation, WebViewOpenWindowEvent };
