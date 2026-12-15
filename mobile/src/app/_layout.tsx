@@ -43,6 +43,8 @@ SplashScreen.setOptions({ fade: true, duration: 250 });
 export default function RootLayout() {
   // Translated pages stay in the app: no screenshots, recordings, or app switcher preview
   useEffect(() => {
+    // Set only for the CI build that takes UI screenshots
+    if (process.env.EXPO_PUBLIC_ALLOW_SCREENSHOTS === '1') return;
     ScreenCapture.preventScreenCaptureAsync().catch(() => {});
     if (Platform.OS === 'ios') ScreenCapture.enableAppSwitcherProtectionAsync().catch(() => {});
   }, []);
