@@ -148,6 +148,7 @@ The queue, cache, quota, and storage stay on this server. Each page is sent to a
 - Only JPEG/PNG/WEBP/BMP/GIF (and AVIF if Pillow supports it) are decoded; the pixel limit and the archive extraction limit apply to the whole upload.
 - Each page may have at most `MAX_IMAGE_MEGAPIXELS` million pixels (default 50, e.g. a 1,000 × 50,000 px strip), read from the image header before anything is decoded; bigger pages are rejected (422, `Image too large`). Webtoon stitching decodes at most `MAX_STITCH_MEGAPIXELS` million pixels at once (default 100); a longer chapter is stitched in consecutive parts, so a part boundary falls between two original slices.
 - `/docs` and `/openapi.json` are off unless `ENABLE_DOCS=true`.
+- The Docker image runs the server as the unprivileged user `rawlate`. `backend/entrypoint.py` starts as root, hands the storage folder, the engine model folder (`ENGINE_MODEL_DIR`), `engine/result` and the SQLite folder to that user (so volumes written by older root containers keep working; the first start after the update may take a little longer on a big volume), then drops root and sets `HOME=/home/rawlate` for model caches. If a folder cannot be handed over (e.g. a read-only mount), it logs why and keeps running as root. `RAWLATE_RUN_AS_ROOT=1` skips the switch.
 - The backend API key never reaches site pages in the WebView or the extension's content script; messages from the page are validated before use.
 - Do not expose the backend to the internet without HTTPS. Use a VPN (e.g. Tailscale) or a reverse proxy with TLS.
 
