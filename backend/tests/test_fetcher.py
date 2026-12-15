@@ -130,6 +130,9 @@ def test_srcset_and_junk() -> None:
         "http://100.64.0.1/x",
         "http://[fd12::1]/x",
         "http://[::ffff:127.0.0.1]/x",
+        "http://[64:ff9b::7f00:1]/x",  # NAT64 of 127.0.0.1
+        "http://[64:ff9b::a9fe:a9fe]/x",  # NAT64 of 169.254.169.254
+        "http://[64:ff9b:1::808:808]/x",  # local-use NAT64
         "http://metadata/x",
         "http://api.railway.internal/x",
         "http://site.test:8080/x",
@@ -146,6 +149,11 @@ def test_check_url_allows_public() -> None:
     assert check_url("http://93.184.215.14/x")
     assert is_public_ip("8.8.8.8")
     assert not is_public_ip("192.168.1.1")
+    # NAT64: the embedded IPv4 address decides
+    assert is_public_ip("64:ff9b::808:808")
+    assert not is_public_ip("64:ff9b::a00:1")
+    assert not is_public_ip("64:ff9b::c0a8:101")
+    assert not is_public_ip("64:ff9b:1::a00:1")
 
 
 def test_backend_blocks_private_dns_answer(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -160,6 +168,20 @@ def test_backend_blocks_private_dns_answer(monkeypatch: pytest.MonkeyPatch) -> N
             await GuardedBackend().connect_tcp("evil.example.com", 443)
         with pytest.raises(BlockedUrlError):
             await GuardedBackend().connect_tcp("example.com", 22)
+
+    asyncio.run(go())
+
+
+def test_backend_blocks_nat64_dns_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+    # DNS64 answer that embeds an internal IPv4 address
+    async def fake_getaddrinfo(host: str, port: int, **kw: object) -> list:
+        return [(socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("64:ff9b::a00:5", port, 0, 0))]
+
+    async def go() -> None:
+        loop = asyncio.get_running_loop()
+        monkeypatch.setattr(loop, "getaddrinfo", fake_getaddrinfo)
+        with pytest.raises(BlockedUrlError):
+            await GuardedBackend().connect_tcp("evil.example.com", 443)
 
     asyncio.run(go())
 

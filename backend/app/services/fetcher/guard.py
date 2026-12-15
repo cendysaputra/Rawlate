@@ -14,6 +14,10 @@ import httpx
 ALLOWED_PORTS = {None, 80, 443}
 MAX_URL_LEN = 2000
 BLOCKED_SUFFIXES = (".internal", ".local", ".localhost", ".localdomain", ".lan", ".home.arpa")
+# NAT64 (RFC 6052): IPv4 address in the last 32 bits
+NAT64_WELL_KNOWN = ipaddress.ip_network("64:ff9b::/96")
+# Local-use NAT64 (RFC 8215): where the IPv4 address sits depends on the network
+NAT64_LOCAL_USE = ipaddress.ip_network("64:ff9b:1::/48")
 
 
 class BlockedUrlError(ValueError):
@@ -57,7 +61,11 @@ def is_public_ip(raw: str) -> bool:
     """Globally routable unicast."""
     ip = ipaddress.ip_address(raw.strip("[]").split("%", 1)[0])
     if isinstance(ip, ipaddress.IPv6Address):
+        if ip in NAT64_LOCAL_USE:
+            return False
         mapped = ip.ipv4_mapped or ip.sixtofour
+        if ip in NAT64_WELL_KNOWN:
+            mapped = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
         if mapped is not None:
             ip = mapped
         elif ip.teredo is not None:
