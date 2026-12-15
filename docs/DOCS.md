@@ -141,7 +141,8 @@ The queue, cache, quota, and storage stay on this server. Each page is sent to a
 
 - `app/security.py` (`ApiGuard`) checks the key before the body is read, so uploads without a key are never written to disk.
 - Keys are compared in constant time. An empty key or one still set to the example value is rejected (503).
-- Too many wrong keys from one client (`AUTH_MAX_FAILURES` per 5 minutes) are blocked temporarily (429).
+- Too many wrong keys from one client (`AUTH_MAX_FAILURES` per 5 minutes) are blocked temporarily (429). The key is checked first, so a request with the right key is never blocked, even when a stranger shares the client's address. The limit only slows guessing; a long random `API_KEY` (`openssl rand -hex 32`) is what keeps the server safe.
+- Behind a proxy (Railway), the client address comes from `X-Forwarded-For`: the Docker image starts uvicorn with `--proxy-headers` and `FORWARDED_ALLOW_IPS=*`. If port 8000 is reachable without a proxy in front (e.g. `docker compose` on a LAN), set `FORWARDED_ALLOW_IPS=127.0.0.1` so clients cannot choose their own address for the limit. Without Docker, add `--proxy-headers --forwarded-allow-ips '*'` to the uvicorn command only when it runs behind a proxy.
 - Request size is limited while streaming: `MAX_UPLOAD_MB` for uploads (`POST /jobs` and `POST /jobs/{id}/pages`), 1 MB for other endpoints.
 - The app uploads in batches, 8 files per request to the same job, and repeats requests whose connection dropped once the server answers again (max 3 times). CBZ/ZIP and stitched webtoons are still one request.
 - Only JPEG/PNG/WEBP/BMP/GIF (and AVIF if Pillow supports it) are decoded; the pixel limit and the archive extraction limit apply to the whole upload.

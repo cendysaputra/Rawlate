@@ -143,7 +143,7 @@ The app's interface is in Indonesian, since that is the language it translates i
 
 ## Security
 
-- **Authentication.** Every endpoint except `/health` needs the `X-API-Key` header. The key is checked in constant time before the request body is read. If `API_KEY` is unset or still the example value, every request is rejected. Too many wrong keys block the client for a few minutes (`AUTH_MAX_FAILURES`). API docs are off unless `ENABLE_DOCS=true`.
+- **Authentication.** Every endpoint except `/health` needs the `X-API-Key` header. The key is checked in constant time before the request body is read. If `API_KEY` is unset or still the example value, every request is rejected. Too many wrong keys block the client for a few minutes (`AUTH_MAX_FAILURES`); the right key is never blocked. API docs are off unless `ENABLE_DOCS=true`.
 - **Secrets.** Keys live only in `.env`, which is never committed. On the phone, the server URL and API key are stored encrypted in SecureStore.
 - **WebView isolation.** The API key is never injected into third-party pages. The injected script only hands URLs and images to the app, and the app calls your server itself.
 - **LLM access.** Provider keys and base URLs come only from `.env`. The app can choose a model, never an endpoint, and `LLM_ALLOWED_MODELS` limits which models a job may use.

@@ -2,6 +2,11 @@
 # CPU: docker build --build-arg TORCH_VARIANT=cpu -t rawlate-backend .
 # GPU: docker build -t rawlate-backend .
 #
+# FORWARDED_ALLOW_IPS="*" makes uvicorn take the client address from the
+# proxy's X-Forwarded-For header (Railway), so the wrong-key limit is per
+# client. When the port is reachable without a proxy in front, set it to
+# 127.0.0.1 (uvicorn's default) so clients cannot pick their own address.
+#
 # The engine (zyddnys/manga-image-translator) is fetched at the commit pinned
 # by the backend/engine submodule, so the image also builds on hosts that do
 # not check out git submodules (e.g. Railway). Keep ENGINE_REF in sync with
@@ -13,7 +18,8 @@ ARG ENGINE_REPO=https://github.com/zyddnys/manga-image-translator.git
 ARG ENGINE_REF=89d7a8ead7fc6f9b21236a6c51d3854ccfe0acbf
 ENV PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
-    HF_HUB_DISABLE_XET=1
+    HF_HUB_DISABLE_XET=1 \
+    FORWARDED_ALLOW_IPS="*"
 
 # Build and OpenCV deps
 RUN apt-get update \
@@ -43,4 +49,4 @@ RUN mkdir -p storage
 
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s CMD curl -fsS http://localhost:8000/health || exit 1
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]
