@@ -15,6 +15,27 @@ shot() {
   echo "saved $1.png"
 }
 
+# The emulator's own launcher sometimes shows "isn't responding"; press Wait so it stops covering the app
+dismiss_anr() {
+  grep -q "isn&apos;t responding\|isn't responding" /tmp/ui.xml 2>/dev/null || return 1
+  ANR_N=$((${ANR_N:-0} + 1))
+  [ "$ANR_N" -le 10 ] || return 1
+  local xy
+  xy=$(python3 -I -c '
+import re, xml.etree.ElementTree as ET
+for n in ET.parse("/tmp/ui.xml").iter("node"):
+    if n.get("text") == "Wait":
+        x1, y1, x2, y2 = map(int, re.findall(r"\d+", n.get("bounds")))
+        print((x1 + x2) // 2, (y1 + y2) // 2)
+        break
+')
+  [ -n "$xy" ] || return 1
+  echo "dismissed a system not-responding dialog"
+  adb shell input tap $xy
+  sleep 2
+  return 0
+}
+
 # Centre of the first node whose text, hint or description matches
 tap_on() {
   local try
@@ -26,6 +47,7 @@ tap_on() {
     sleep 2
   done
   [ -s /tmp/ui.xml ] || { echo "no ui dump for: $1"; return 1; }
+  dismiss_anr && { tap_on "$1"; return $?; }
   local xy
   xy=$(python3 -I - "$1" <<'PY'
 import re, sys, xml.etree.ElementTree as ET
@@ -49,6 +71,8 @@ PY
 adb install -r "$APK"
 adb shell settings put global window_animation_scale 0
 adb shell settings put global transition_animation_scale 0
+# Keep system "not responding" dialogs off the screen where the emulator allows it
+adb shell settings put global hide_error_dialogs 1 || true
 
 # 1. Home: the app's tabs are there
 adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 > /dev/null
@@ -66,10 +90,14 @@ fill_field() {
   adb shell rm -f /sdcard/ui.xml
   adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
   adb pull /sdcard/ui.xml /tmp/ui.xml > /dev/null 2>&1
+  dismiss_anr && { fill_field "$1" "$2"; return $?; }
   xy=$(python3 -I - "$1" <<'PY'
 import re, sys, xml.etree.ElementTree as ET
 fields = [n for n in ET.parse('/tmp/ui.xml').iter('node') if n.get('class') == 'android.widget.EditText']
-n = fields[int(sys.argv[1])]
+i = int(sys.argv[1])
+if i >= len(fields):
+    sys.exit()
+n = fields[i]
 x1, y1, x2, y2 = map(int, re.findall(r'\d+', n.get('bounds')))
 print((x1 + x2) // 2, (y1 + y2) // 2)
 PY
