@@ -1,0 +1,90 @@
+name: Android APK
+
+# Builds the Android APK (EAS profile "preview") on a GitHub runner with
+# `eas build --local`, so it does not use the Expo cloud build quota.
+# The signing keystore comes from Expo through EXPO_TOKEN, so the APK
+# installs over earlier builds.
+#
+# Runs when this file changes on `staging`, or by hand from the Actions tab
+# (once this file is on the default branch). It always builds `main` unless
+# another ref is given.
+
+on:
+  push:
+    branches: [staging]
+    paths: ['.github/workflows/android-apk.yml']
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Branch, tag or commit to build'
+        required: false
+        default: 'main'
+
+concurrency:
+  group: android-apk
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || 'main' }}
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up Expo and EAS
+        uses: expo/expo-github-action@v8
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+
+      - name: Install app dependencies
+        working-directory: mobile
+        run: npm ci
+
+      - name: Read app version
+        id: version
+        working-directory: mobile
+        run: |
+          echo "version=$(node -p "require('./app.json').expo.version")" >> "$GITHUB_OUTPUT"
+          echo "code=$(node -p "require('./app.json').expo.android.versionCode")" >> "$GITHUB_OUTPUT"
+
+      - name: Build APK
+        working-directory: mobile
+        env:
+          GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx6g -Dorg.gradle.daemon=false
+        run: |
+          eas build --platform android --profile preview --local --non-interactive \
+            --output "$GITHUB_WORKSPACE/rawlate-${{ steps.version.outputs.version }}.apk"
+          ls -lh "$GITHUB_WORKSPACE"/*.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: rawlate-${{ steps.version.outputs.version }}-vc${{ steps.version.outputs.code }}-apk
+          path: rawlate-${{ steps.version.outputs.version }}.apk
+          if-no-files-found: error
+          retention-days: 30
