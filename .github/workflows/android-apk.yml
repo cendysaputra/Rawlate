@@ -142,7 +142,6 @@ jobs:
       - name: Build x86_64 APK for the emulator
         working-directory: mobile
         env:
-          EXPO_PUBLIC_ALLOW_SCREENSHOTS: '1'
           GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx6g -Dorg.gradle.daemon=false
         run: |
           npx expo prebuild --platform android --no-install

@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
-import { Platform } from 'react-native';
-import { Stack } from 'expo-router';
+import { requireOptionalNativeModule } from 'expo';
+import { AppState, Platform } from 'react-native';
+import { Stack, usePathname } from 'expo-router';
 import * as ScreenCapture from 'expo-screen-capture';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
@@ -40,14 +41,41 @@ cleanTempFiles();
 SplashScreen.preventAutoHideAsync().catch(() => {});
 SplashScreen.setOptions({ fade: true, duration: 250 });
 
+// The library only calls Android once per key, so a call that ran too early is never
+// repeated. On Android the native call is made directly each time (it only adds a flag).
+const NativeScreenCapture =
+  Platform.OS === 'android'
+    ? requireOptionalNativeModule<{ preventScreenCapture?: () => Promise<void> }>('ExpoScreenCapture')
+    : null;
+
+function blockScreenCapture() {
+  if (NativeScreenCapture?.preventScreenCapture) {
+    NativeScreenCapture.preventScreenCapture().catch(() => {});
+    return;
+  }
+  ScreenCapture.preventScreenCaptureAsync().catch(() => {});
+  if (Platform.OS === 'ios') ScreenCapture.enableAppSwitcherProtectionAsync().catch(() => {});
+}
+
 export default function RootLayout() {
-  // Translated pages stay in the app: no screenshots, recordings, or app switcher preview
+  // Translated pages stay in the app: no screenshots, recordings, or app switcher preview.
+  // Android also sets the block natively at startup (plugins/with-secure-window.js);
+  // this re-applies it on start, a moment later, on every return to the app and every screen change.
+  const pathname = usePathname();
   useEffect(() => {
-    // Set only for the CI build that takes UI screenshots
-    if (process.env.EXPO_PUBLIC_ALLOW_SCREENSHOTS === '1') return;
-    ScreenCapture.preventScreenCaptureAsync().catch(() => {});
-    if (Platform.OS === 'ios') ScreenCapture.enableAppSwitcherProtectionAsync().catch(() => {});
+    blockScreenCapture();
+    const retry = setTimeout(blockScreenCapture, 800);
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s === 'active') blockScreenCapture();
+    });
+    return () => {
+      clearTimeout(retry);
+      sub.remove();
+    };
   }, []);
+  useEffect(() => {
+    blockScreenCapture();
+  }, [pathname]);
   return (
     <GestureHandlerRootView style={{ flex: 1 }} onLayout={() => SplashScreen.hideAsync().catch(() => {})}>
       <SettingsProvider>
