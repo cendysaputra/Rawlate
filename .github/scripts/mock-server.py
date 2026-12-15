@@ -1,0 +1,62 @@
+"""Stand-in backend for the CI screenshot run: a few finished chapters, no real data."""
+import json
+import struct
+import zlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+COLORS = [(214, 92, 92), (88, 140, 214), (96, 176, 120), (210, 170, 70)]
+
+
+def png(rgb, w=60, h=84):
+    row = b'\x00' + bytes(rgb) * w
+    raw = zlib.compress(row * h)
+
+    def chunk(kind, data):
+        return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
+
+    return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)) + chunk(b'IDAT', raw) + chunk(b'IEND', b'')
+
+
+SERIES = [('Contoh Seri A', 3), ('Contoh Seri B', 2), ('Contoh Seri C', 1)]
+JOBS = []
+for s, (title, count) in enumerate(SERIES):
+    for n in range(count, 0, -1):
+        JOBS.append({
+            'id': f'job{s}{n}', 'name': f'{title} Chapter {n}', 'title': title, 'source': 'browser',
+            'source_url': None, 'status': 'done', 'total_pages': 12, 'done_pages': 12, 'failed_pages': 0,
+            'progress': 1, 'error': None, 'created_at': '2026-12-15T08:00:00Z', 'updated_at': '2026-12-15T08:00:00Z',
+            'options': {'source_lang': 'auto', 'honorifics': 'keep', 'translate_sfx': False,
+                        'instructions': None, 'font': None, 'model': None},
+        })
+
+HEALTH = {
+    'status': 'ok', 'version': 'demo', 'auth_configured': True,
+    'llm': {'provider': 'demo', 'model': 'demo'}, 'gpu': {'enabled': False},
+    'queue': {'pending_pages': 0, 'current': None},
+}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def send(self, code, body, kind):
+        self.send_response(code)
+        self.send_header('Content-Type', kind)
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        path = self.path.split('?')[0]
+        if path == '/health':
+            return self.send(200, json.dumps(HEALTH).encode(), 'application/json')
+        if path == '/library':
+            return self.send(200, json.dumps({'items': JOBS}).encode(), 'application/json')
+        if path.startswith('/jobs/') and '/pages/' in path:
+            seed = sum(path.encode()) % len(COLORS)
+            return self.send(200, png(COLORS[seed]), 'image/png')
+        return self.send(200, b'{}', 'application/json')
+
+    def log_message(self, *args):
+        pass
+
+
+ThreadingHTTPServer(('0.0.0.0', 8099), Handler).serve_forever()

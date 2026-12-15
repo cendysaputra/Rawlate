@@ -101,6 +101,7 @@ export default function SettingsScreen() {
             autoCapitalize="none"
             autoCorrect={false}
             keyboardType="url"
+            secret
           />
           <Field
             label="API key"
@@ -109,7 +110,7 @@ export default function SettingsScreen() {
             placeholder="kunci rahasia"
             autoCapitalize="none"
             autoCorrect={false}
-            secureTextEntry
+            secret
           />
           <Field
             label="Model (opsional)"
@@ -233,9 +234,6 @@ export default function SettingsScreen() {
           {cacheNote ? <Body muted>{cacheNote}</Body> : null}
         </Section>
 
-        <Body muted style={{ fontSize: 12, textAlign: 'center' }}>
-          Untuk pemakaian pribadi
-        </Body>
       </ScrollView>
     </Screen>
   );

@@ -54,14 +54,52 @@ adb shell settings put global transition_animation_scale 0
 adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 > /dev/null
 shot 01-beranda-tab-app 25
 
-# Fill in a server so the bar shows the normal buttons (address is only a placeholder)
+# Point the app at the stand-in server the workflow started (host is 10.0.2.2 from the emulator)
+python3 -I "$(dirname "$0")/mock-server.py" &
+MOCK=$!
+sleep 2
+
+# Fill the n-th text field (0-based), replacing what is in it
+fill_field() {
+  local xy
+  rm -f /tmp/ui.xml
+  adb shell rm -f /sdcard/ui.xml
+  adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
+  adb pull /sdcard/ui.xml /tmp/ui.xml > /dev/null 2>&1
+  xy=$(python3 -I - "$1" <<'PY'
+import re, sys, xml.etree.ElementTree as ET
+fields = [n for n in ET.parse('/tmp/ui.xml').iter('node') if n.get('class') == 'android.widget.EditText']
+n = fields[int(sys.argv[1])]
+x1, y1, x2, y2 = map(int, re.findall(r'\d+', n.get('bounds')))
+print((x1 + x2) // 2, (y1 + y2) // 2)
+PY
+)
+  [ -n "$xy" ] || { echo "no field $1"; return 1; }
+  adb shell input tap $xy
+  adb shell input keyevent KEYCODE_MOVE_END
+  adb shell input keyevent $(printf '67 %.0s' $(seq 1 90))
+  adb shell input text "$2"
+}
+
+# 6. Settings: server address and key hidden, eye to show
 tap_on 'Pengaturan' || true
-tap_on 'https://alamat-server' && adb shell input text 'https://example.com'
-tap_on 'kunci rahasia' && adb shell input text 'demo'
+sleep 2
+fill_field 0 'http://10.0.2.2:8099'
+fill_field 1 'demo'
 adb shell input keyevent 111
 sleep 1
 tap_on 'Simpan & tes koneksi' || true
-sleep 4
+shot 06-pengaturan-tersamar 5
+tap_on 'Tampilkan Alamat server' || true
+shot 07-pengaturan-ikon-mata 2
+tap_on 'Sembunyikan Alamat server' || true
+
+# 8. Library: one folder per series, closed until tapped
+tap_on 'Pustaka' || true
+shot 08-pustaka-folder-tertutup 6
+tap_on 'Buka folder Contoh Seri A, 3 chapter' || true
+shot 09-pustaka-folder-dibuka 3
+
 tap_on 'Browser' || true
 
 running() { adb shell pidof "$PKG" > /dev/null 2>&1; }
@@ -111,4 +149,5 @@ for f in "$OUT"/*.png; do
 done
 
 running || crashlog 'end'
+kill $MOCK 2>/dev/null
 echo done

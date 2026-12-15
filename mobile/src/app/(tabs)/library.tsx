@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Pressable, RefreshControl, SectionList, StyleSheet, Text, View } from 'react-native';
+import { LayoutAnimation, Pressable, RefreshControl, SectionList, StyleSheet, Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
 import { router, useFocusEffect } from 'expo-router';
@@ -29,6 +29,8 @@ export default function LibraryScreen() {
   const [folders, setFolders] = useFolders();
   /** Sheet target: one chapter or a whole group */
   const [sheet, setSheet] = useState<{ job: Job } | { group: JobGroup } | null>(null);
+  /** Folders the user opened; every folder starts closed */
+  const [openKeys, setOpenKeys] = useState<Set<string>>(() => new Set());
 
   const { data, error, loading, refresh } = usePolling(() => api.library(settings), {
     enabled: loaded && configured,
@@ -59,10 +61,24 @@ export default function LibraryScreen() {
     return jobs;
   }, [data, error, filter, offline]);
 
-  const sections: JobGroup[] = useMemo(
+  const groups: JobGroup[] = useMemo(
     () => (grouped ? groupJobs(items, folders) : [{ key: 'all', title: '', kind: 'none', data: items }]),
     [grouped, items, folders],
   );
+  /** A closed folder keeps its header but lists no chapters */
+  const sections = useMemo(
+    () => groups.map((g) => ({ ...g, group: g, data: !grouped || openKeys.has(g.key) ? g.data : [] })),
+    [groups, grouped, openKeys],
+  );
+  const toggleFolder = (key: string) => {
+    LayoutAnimation.configureNext(LayoutAnimation.create(180, 'easeInEaseOut', 'opacity'));
+    setOpenKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
   const names = useMemo(() => folderNames(groupJobs(items, folders), folders), [items, folders]);
 
 
@@ -202,26 +218,56 @@ export default function LibraryScreen() {
         keyExtractor={(j) => j.id}
         stickySectionHeadersEnabled={false}
         contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 24 }}
-        renderSectionHeader={({ section }) =>
-          grouped && section.title ? (
-            <View style={styles.sectionRow}>
-              {section.kind === 'folder' ? <Ionicons name="folder-outline" size={14} color={c.muted} /> : null}
-              <Text style={[styles.section, { color: c.muted, flex: 1 }]} accessibilityRole="header" numberOfLines={1}>
-                {section.title} · {section.data.length}
-              </Text>
-              {section.kind !== 'none' ? (
+        renderSectionHeader={({ section }) => {
+          if (!grouped || !section.title) return null;
+          const group = section.group;
+          const isOpen = openKeys.has(group.key);
+          const first = group.data[0];
+          return (
+            <Pressable
+              onPress={() => toggleFolder(group.key)}
+              onLongPress={group.kind !== 'none' ? () => setSheet({ group }) : undefined}
+              accessibilityRole="button"
+              accessibilityState={{ expanded: isOpen }}
+              accessibilityLabel={`${isOpen ? 'Tutup' : 'Buka'} folder ${group.title}, ${group.data.length} chapter`}
+              style={({ pressed }) => [styles.folder, { backgroundColor: pressed ? c.chip : c.card }]}
+            >
+              {first ? (
+                <Image
+                  source={{
+                    uri:
+                      first.status === 'done'
+                        ? pageImageUrl(settings, first.id, 1)
+                        : originalImageUrl(settings, first.id, 1),
+                    headers: authHeaders(settings),
+                  }}
+                  style={[styles.folderCover, { backgroundColor: c.chip }]}
+                  contentFit="cover"
+                />
+              ) : null}
+              <View style={{ flex: 1, gap: 2 }}>
+                <View style={styles.sectionRow}>
+                  <Ionicons name={isOpen ? 'folder-open-outline' : 'folder-outline'} size={15} color={c.muted} />
+                  <Text style={{ color: c.text, fontSize: 15, fontWeight: '600', flex: 1 }} numberOfLines={1}>
+                    {group.title}
+                  </Text>
+                </View>
+                <Text style={{ color: c.muted, fontSize: 13 }}>{group.data.length} chapter</Text>
+              </View>
+              {group.kind !== 'none' ? (
                 <Pressable
-                  onPress={() => setSheet({ group: section })}
+                  onPress={() => setSheet({ group })}
                   hitSlop={8}
-                  accessibilityLabel={`Atur folder ${section.title}`}
+                  accessibilityLabel={`Atur folder ${group.title}`}
                   style={styles.sectionBtn}
                 >
                   <Ionicons name="ellipsis-horizontal" size={16} color={c.muted} />
                 </Pressable>
               ) : null}
-            </View>
-          ) : null
-        }
+              <Ionicons name={isOpen ? 'chevron-up' : 'chevron-down'} size={18} color={c.muted} />
+            </Pressable>
+          );
+        }}
         refreshControl={
           <RefreshControl
             refreshing={loading && !!data}
@@ -319,7 +365,8 @@ const styles = StyleSheet.create({
   viewBtn: { marginRight: 16, width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center' },
   cover: { width: 64, height: 90, borderRadius: 12 },
   jobRow: { flexDirection: 'row', gap: 12, paddingVertical: 8 },
-  section: { fontSize: 13, fontWeight: '500', textTransform: 'uppercase', letterSpacing: 0.5 },
-  sectionRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8 },
-  sectionBtn: { width: 28, height: 24, alignItems: 'center', justifyContent: 'center' },
+  sectionRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  sectionBtn: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
+  folder: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 10, borderRadius: 18, marginTop: 10 },
+  folderCover: { width: 40, height: 56, borderRadius: 8 },
 });

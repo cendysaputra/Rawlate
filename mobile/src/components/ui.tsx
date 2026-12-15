@@ -119,17 +119,40 @@ export function Button({
   );
 }
 
-export function Field(props: TextInputProps & { label?: string }) {
+export function Field(props: TextInputProps & { label?: string; secret?: boolean }) {
   const c = useColors();
-  const { label, style, ...rest } = props;
+  const { label, style, secret, keyboardType, ...rest } = props;
+  const [shown, setShown] = useState(false);
+  const hidden = !!secret && !shown;
   return (
     <View style={{ gap: 6 }}>
       {label ? <Label>{label}</Label> : null}
-      <TextInput
-        placeholderTextColor={c.muted}
-        {...rest}
-        style={[styles.input, { color: c.text, borderColor: c.surface, backgroundColor: c.surface }, style]}
-      />
+      <View>
+        <TextInput
+          placeholderTextColor={c.muted}
+          {...rest}
+          // A password field ignores the URL keyboard on Android
+          keyboardType={hidden ? 'default' : keyboardType}
+          secureTextEntry={hidden}
+          style={[
+            styles.input,
+            { color: c.text, borderColor: c.surface, backgroundColor: c.surface },
+            secret && { paddingRight: 48 },
+            style,
+          ]}
+        />
+        {secret ? (
+          <Pressable
+            onPress={() => setShown((v) => !v)}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel={shown ? `Sembunyikan ${label ?? 'isi'}` : `Tampilkan ${label ?? 'isi'}`}
+            style={styles.eye}
+          >
+            <Ionicons name={shown ? 'eye-off-outline' : 'eye-outline'} size={20} color={c.muted} />
+          </Pressable>
+        ) : null}
+      </View>
     </View>
   );
 }
@@ -293,6 +316,7 @@ const styles = StyleSheet.create({
   buttonSmall: { minHeight: 38, borderRadius: 19, paddingHorizontal: 14, paddingVertical: 6 },
   buttonText: { fontSize: 15, fontWeight: '500', textAlign: 'center' },
   input: { borderWidth: 1, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15 },
+  eye: { position: 'absolute', right: 6, top: 0, bottom: 0, width: 40, alignItems: 'center', justifyContent: 'center' },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   select: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.35)', justifyContent: 'center', padding: 24 },
