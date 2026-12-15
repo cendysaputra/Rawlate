@@ -17,8 +17,15 @@ shot() {
 
 # Centre of the first node whose text, hint or description matches
 tap_on() {
-  adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
-  adb pull /sdcard/ui.xml /tmp/ui.xml > /dev/null 2>&1
+  local try
+  rm -f /tmp/ui.xml
+  for try in 1 2 3 4 5; do
+    adb shell rm -f /sdcard/ui.xml
+    adb shell uiautomator dump /sdcard/ui.xml 2>&1 | tail -1
+    adb pull /sdcard/ui.xml /tmp/ui.xml > /dev/null 2>&1 && break
+    sleep 2
+  done
+  [ -s /tmp/ui.xml ] || { echo "no ui dump for: $1"; return 1; }
   local xy
   xy=$(python3 -I - "$1" <<'PY'
 import re, sys, xml.etree.ElementTree as ET
@@ -73,5 +80,21 @@ shot 04-scroll-naik-bar-muncul 3
 # 5. Translate tapped: what was found shows over the page
 tap_on 'Terjemahkan' || true
 shot 05-terjemahkan-ditekan 8
+
+# Print the pictures into the log as well (base64 JPEG), for readers that cannot download artifacts
+for f in "$OUT"/*.png; do
+  n=$(basename "$f" .png)
+  if command -v convert > /dev/null; then
+    convert "$f" -resize 720x -quality 82 "/tmp/$n.jpg"
+  elif command -v ffmpeg > /dev/null; then
+    ffmpeg -loglevel error -y -i "$f" -vf scale=720:-1 -q:v 4 "/tmp/$n.jpg"
+  else
+    cp "$f" "/tmp/$n.jpg"
+  fi
+  echo "IMG-BEGIN $n"
+  base64 -w 0 "/tmp/$n.jpg"
+  echo
+  echo "IMG-END $n"
+done
 
 echo done
