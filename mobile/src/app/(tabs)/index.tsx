@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
-import { KeyboardAvoidingView, LayoutAnimation, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Animated, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Directory, File, Paths } from 'expo-file-system';
 import { router, useLocalSearchParams, useNavigation } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -88,8 +88,10 @@ const ADBLOCK_SCRIPT = buildAdblockScript();
 /** A tap in the page brings the bars back (only shows them, never acts). */
 const TAP_MESSAGE = '{"type":"tap"}';
 const TAP_SCRIPT = `(function(){if(window.__rawlateTap)return;window.__rawlateTap=1;var t=0;document.addEventListener('click',function(){var n=Date.now();if(n-t<400)return;t=n;if(window.ReactNativeWebView)window.ReactNativeWebView.postMessage('${TAP_MESSAGE}');},true);})();true;`;
-/** Scroll this far one way before the bars hide or come back. */
-const BAR_TRAVEL = 40;
+/** Scroll this far one way before the bar hides or comes back. */
+const BAR_TRAVEL = 60;
+/** Scroll events right after the bar moved are not counted, so it cannot flicker. */
+const BAR_SETTLE_MS = 350;
 /** Near the top of the page the bars always show. */
 const BAR_TOP = 48;
 
@@ -147,6 +149,10 @@ function NativeBrowser() {
   const chromeRef = useRef(true);
   const scrollY = useRef(0);
   const travel = useRef(0);
+  /** 0: bottom bar shown, 1: slid away. It moves over the page and never resizes it. */
+  const dockAnim = useRef(new Animated.Value(0)).current;
+  const lastToggle = useRef(0);
+  const [dockH, setDockH] = useState(56);
 
   const inject = (js: string) => webRef.current?.injectJavaScript(js);
 
@@ -663,7 +669,9 @@ function NativeBrowser() {
   const showChrome = (show: boolean) => {
     if (chromeRef.current === show) return;
     chromeRef.current = show;
-    LayoutAnimation.configureNext(LayoutAnimation.create(160, 'easeInEaseOut', 'opacity'));
+    lastToggle.current = Date.now();
+    travel.current = 0;
+    Animated.timing(dockAnim, { toValue: show ? 0 : 1, duration: 180, useNativeDriver: true }).start();
     setChrome(show);
   };
 
@@ -677,6 +685,7 @@ function NativeBrowser() {
       return;
     }
     if (dy === 0) return;
+    if (Date.now() - lastToggle.current < BAR_SETTLE_MS) return;
     // Direction changed: count again
     if (dy > 0 !== travel.current > 0) travel.current = 0;
     travel.current += dy;
@@ -722,51 +731,48 @@ function NativeBrowser() {
         />
       ) : (
         <>
-          {chrome ? (
-            <View style={[styles.bar, { paddingTop: insets.top + 6, backgroundColor: c.bg }]}>
-              <View style={[styles.address, { backgroundColor: c.card, borderColor: editing ? c.text : c.card }]}>
-                <Ionicons
-                  name={editing ? 'search' : secure ? 'lock-closed' : 'globe-outline'}
-                  size={13}
-                  color={c.muted}
-                />
-                <TextInput
-                  value={editing ? address : nav?.title && !nav.loading ? hostOf(nav.url) : hostOf(address)}
-                  onChangeText={setAddress}
-                  onFocus={() => {
-                    setEditing(true);
-                    setAddress(nav?.url ?? address);
-                  }}
-                  onBlur={() => setEditing(false)}
-                  onSubmitEditing={() => open(address)}
-                  selectTextOnFocus
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  keyboardType="url"
-                  returnKeyType="go"
-                  placeholder="Cari atau masukkan URL"
-                  placeholderTextColor={c.muted}
-                  style={[styles.addressInput, { color: c.text, textAlign: editing ? 'left' : 'center' }]}
-                />
-                <Pressable
-                  onPress={() => {
-                    if (nav?.loading) {
-                      webRef.current?.stopLoading();
-                      return;
-                    }
-                    allowNext();
-                    webRef.current?.reload();
-                  }}
-                  hitSlop={8}
-                  accessibilityLabel={nav?.loading ? 'Berhenti' : 'Muat ulang'}
-                >
-                  <Ionicons name={nav?.loading ? 'close' : 'refresh'} size={16} color={c.text} />
-                </Pressable>
-              </View>
+          {/* The address bar stays put: hiding it would resize the page while it scrolls */}
+          <View style={[styles.bar, { paddingTop: insets.top + 6, backgroundColor: c.bg }]}>
+            <View style={[styles.address, { backgroundColor: c.card, borderColor: editing ? c.text : c.card }]}>
+              <Ionicons
+                name={editing ? 'search' : secure ? 'lock-closed' : 'globe-outline'}
+                size={13}
+                color={c.muted}
+              />
+              <TextInput
+                value={editing ? address : nav?.title && !nav.loading ? hostOf(nav.url) : hostOf(address)}
+                onChangeText={setAddress}
+                onFocus={() => {
+                  setEditing(true);
+                  setAddress(nav?.url ?? address);
+                }}
+                onBlur={() => setEditing(false)}
+                onSubmitEditing={() => open(address)}
+                selectTextOnFocus
+                autoCapitalize="none"
+                autoCorrect={false}
+                keyboardType="url"
+                returnKeyType="go"
+                placeholder="Cari atau masukkan URL"
+                placeholderTextColor={c.muted}
+                style={[styles.addressInput, { color: c.text, textAlign: editing ? 'left' : 'center' }]}
+              />
+              <Pressable
+                onPress={() => {
+                  if (nav?.loading) {
+                    webRef.current?.stopLoading();
+                    return;
+                  }
+                  allowNext();
+                  webRef.current?.reload();
+                }}
+                hitSlop={8}
+                accessibilityLabel={nav?.loading ? 'Berhenti' : 'Muat ulang'}
+              >
+                <Ionicons name={nav?.loading ? 'close' : 'refresh'} size={16} color={c.text} />
+              </Pressable>
             </View>
-          ) : (
-            <View style={{ height: insets.top, backgroundColor: c.bg }} />
-          )}
+          </View>
           <View style={{ flex: 1 }}>
             <WebViewCompat
               ref={webRef}
@@ -788,7 +794,23 @@ function NativeBrowser() {
               mediaPlaybackRequiresUserAction
               pullToRefreshEnabled
             />
-            <View style={styles.overlays} pointerEvents="box-none">
+            <Animated.View
+              style={[
+                styles.overlays,
+                {
+                  bottom: dockH + 8,
+                  transform: [
+                    {
+                      translateY: dockAnim.interpolate({
+                        inputRange: [0, 1],
+                        outputRange: [0, Math.max(0, dockH - insets.bottom)],
+                      }),
+                    },
+                  ],
+                },
+              ]}
+              pointerEvents="box-none"
+            >
               {blocked ? (
                 <View style={[styles.sheet, styles.sheetRow, { backgroundColor: c.card, borderColor: c.border }]}>
                   <Ionicons name="shield-checkmark-outline" size={16} color={c.muted} />
@@ -818,11 +840,19 @@ function NativeBrowser() {
                 onCancel={cancel}
                 onDismissError={() => setError(null)}
               />
-            </View>
-          </View>
-          {chrome ? (
-            <View
-              style={[styles.dock, { paddingBottom: insets.bottom + 6, backgroundColor: c.bg, borderColor: c.border }]}
+            </Animated.View>
+            <Animated.View
+              onLayout={(e) => setDockH(e.nativeEvent.layout.height)}
+              pointerEvents={chrome ? 'auto' : 'none'}
+              style={[
+                styles.dock,
+                {
+                  paddingBottom: insets.bottom + 6,
+                  backgroundColor: c.bg,
+                  borderColor: c.border,
+                  transform: [{ translateY: dockAnim.interpolate({ inputRange: [0, 1], outputRange: [0, dockH] }) }],
+                },
+              ]}
             >
               {progress !== null ? (
                 <View style={[styles.progressTrack, { backgroundColor: c.border }]}>
@@ -878,8 +908,8 @@ function NativeBrowser() {
                 onPress={() => nav && data.toggleBookmark(nav.url, nav.title)}
               />
               <ToolButton icon="home-outline" label="Beranda" onPress={goHome} />
-            </View>
-          ) : null}
+            </Animated.View>
+          </View>
         </>
       )}
     </KeyboardAvoidingView>
@@ -1098,6 +1128,10 @@ const styles = StyleSheet.create({
   },
   sheetRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   dock: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 6,
