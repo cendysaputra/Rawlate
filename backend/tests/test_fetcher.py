@@ -20,6 +20,7 @@ from app.services.fetcher.extract import (
     best_from_srcset,
     extract_image_urls,
     is_junk_image,
+    page_title,
     pick_static_images,
 )
 from app.services.fetcher.guard import (
@@ -52,6 +53,45 @@ def test_unclosed_scripts_stay_linear() -> None:
     assert time.perf_counter() - start < 1.0
     closed = '<SCRIPT>a="https:\\/\\/c.test\\/p\\/01.jpg"</script><script>b="https://c.test/p/02.png"</script>'
     assert extract_image_urls(closed, "https://s.test/") == ["https://c.test/p/01.jpg", "https://c.test/p/02.png"]
+
+
+@pytest.mark.parametrize(
+    "html",
+    [
+        "<img " * 40_000,  # unclosed img tags
+        "<title" * 40_000,  # unclosed title tags
+        "<title>x<" * 40_000,  # title never closed
+        "<script " * 40_000,  # unclosed script tags
+        "<img " + "a" * 200_000 + ">",  # one long attribute name
+        "<script>" + "https://" * 40_000 + "</script>",  # URLs without an image extension
+    ],
+)
+def test_hostile_html_stays_linear(html: str) -> None:
+    # Each took minutes to hours with the old regexes
+    start = time.perf_counter()
+    extract_image_urls(html, "https://s.test/")
+    page_title(html)
+    assert time.perf_counter() - start < 1.0
+
+
+def test_linear_extraction_keeps_results() -> None:
+    html = (
+        "<TITLE lang=en>Chapter &amp; 1</title><title>second</title>"
+        "<img alt=x <img data-src='https://c.test/p/01.jpg' src=\"data:image/gif;base64,AA\">"
+        '<IMG src="https://c.test/p/02.jpg"/><imgx src="https://c.test/p/03.jpg">'
+        '<img broken"="1" a="2"b="https://c.test/p/04.jpg" src=https://c.test/p/05.jpg>'
+        "<script type=x>u='https:\\/\\/c.test\\/p\\/06.jpeg?w=1'; v='https://c.test/a/b'; w='http://c.test/p/07.PNG'</script>"
+    )
+    assert page_title(html) == "Chapter & 1"
+    assert page_title("<title>a<b></title><title>ok</title>") == "ok"
+    assert page_title("<title") == ""
+    assert extract_image_urls(html, "https://s.test/") == [
+        "https://c.test/p/01.jpg",
+        "https://c.test/p/02.jpg",
+        "https://c.test/p/05.jpg",
+        "https://c.test/p/06.jpeg?w=1",
+        "http://c.test/p/07.PNG",
+    ]
 
 
 def test_static_extraction_edge_cases() -> None:
