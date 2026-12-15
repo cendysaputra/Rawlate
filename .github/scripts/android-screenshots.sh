@@ -64,9 +64,22 @@ tap_on 'Simpan & tes koneksi' || true
 sleep 4
 tap_on 'Browser' || true
 
+running() { adb shell pidof "$PKG" > /dev/null 2>&1; }
+crashlog() {
+  echo "----- crash log ($1) -----"
+  adb logcat -d -v brief AndroidRuntime:E ReactNativeJS:V ReactNative:V '*:F' | tail -80
+  echo "----- end -----"
+}
+
 # 2. A page open: one bar at the bottom, app tabs hidden
+adb logcat -c
+tap_on 'Webtoon' || true
+shot 02a-webtoon-dibuka 15
+running || { crashlog 'tap Webtoon'; adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 > /dev/null; sleep 10; }
+adb logcat -c
 adb shell am start -a android.intent.action.VIEW -d "rawlate:///?url=$(python3 -I -c 'import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1],safe=""))' "$PAGE_URL")" "$PKG" > /dev/null
 shot 02-halaman-dibuka 20
+running || crashlog 'deep link'
 
 # 3. Scroll down: bars step aside
 adb shell input swipe 540 1700 540 700 400
@@ -97,4 +110,5 @@ for f in "$OUT"/*.png; do
   echo "IMG-END $n"
 done
 
+running || crashlog 'end'
 echo done
