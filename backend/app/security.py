@@ -124,21 +124,22 @@ class ApiGuard:
         headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope.get("headers", [])}
         client = (scope.get("client") or ("unknown", 0))[0]
         if scope["path"] in self.open_paths and "x-api-key" in headers:
-            # No guessing oracle
-            if self.limiter.retry_after(client):
+            # No guessing oracle: wrong keys here count too
+            if key_status(self.settings, headers["x-api-key"]) == "invalid":
+                if not self.limiter.retry_after(client):
+                    self.limiter.record(client)
                 scope = {**scope, "headers": [h for h in scope["headers"] if h[0].lower() != b"x-api-key"]}
-            elif key_status(self.settings, headers["x-api-key"]) == "invalid":
-                self.limiter.record(client)
         elif method != "OPTIONS" and scope["path"] not in self.open_paths:
-            wait = self.limiter.retry_after(client)
-            if wait:
-                await reject(429, "Too many wrong API keys, try again later", {"retry-after": str(wait)})
-                return
+            # Key first: the right key is never locked out (clients may share a proxy IP)
             status = key_status(self.settings, headers.get("x-api-key"))
             if status == "unset":
                 await reject(503, "API_KEY is not set in backend/.env (or is still the example value)")
                 return
             if status == "invalid":
+                wait = self.limiter.retry_after(client)
+                if wait:
+                    await reject(429, "Too many wrong API keys, try again later", {"retry-after": str(wait)})
+                    return
                 self.limiter.record(client)
                 logger.warning("Rejected request with a missing or wrong API key from %s", client)
                 await reject(401, "Missing or invalid X-API-Key")

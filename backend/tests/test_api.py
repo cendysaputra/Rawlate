@@ -368,9 +368,31 @@ def test_wrong_keys_are_rate_limited(tmp_path: Path) -> None:
     with make_client(tmp_path, auth_max_failures=3) as client:
         for _ in range(3):
             assert client.get("/library", headers={"X-API-Key": "salah"}).status_code == 401
-        blocked = client.get("/library", headers=KEY)  # still blocked
+        blocked = client.get("/library", headers={"X-API-Key": "salah"})
         assert blocked.status_code == 429 and int(blocked.headers["retry-after"]) > 0
+        assert client.get("/library").status_code == 429  # missing key too
+        # The right key is never locked out (clients may share a proxy IP)
+        assert client.get("/library", headers=KEY).status_code == 200
+        assert client.get("/library", headers={"X-API-Key": "salah"}).status_code == 429
         assert client.get("/health").status_code == 200
+
+
+def test_lockout_is_per_forwarded_client(tmp_path: Path) -> None:
+    from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+
+    settings = Settings(
+        _env_file=None, api_key="rahasia", storage_dir=tmp_path, database_url=f"sqlite:///{tmp_path}/t.db", auth_max_failures=2
+    )
+    app = create_app(settings, processor=FakeProcessor(), db=get_engine(settings.database_url), start_worker=False)
+    # What uvicorn does with --proxy-headers and FORWARDED_ALLOW_IPS=*
+    with TestClient(ProxyHeadersMiddleware(app, trusted_hosts="*")) as client:  # type: ignore[arg-type]
+        stranger = {"X-API-Key": "salah", "X-Forwarded-For": "203.0.113.7"}
+        for _ in range(2):
+            assert client.get("/library", headers=stranger).status_code == 401
+        assert client.get("/library", headers=stranger).status_code == 429
+        other = {"X-API-Key": "salah", "X-Forwarded-For": "198.51.100.9"}
+        assert client.get("/library", headers=other).status_code == 401  # not blocked
+        assert client.get("/library", headers={**KEY, "X-Forwarded-For": "203.0.113.7"}).status_code == 200
 
 
 def test_health_hides_details_without_key(env: tuple[TestClient, FakeProcessor]) -> None:
@@ -425,8 +447,12 @@ def test_health_is_not_a_key_oracle(tmp_path: Path) -> None:
     with make_client(tmp_path, auth_max_failures=2) as client:
         for _ in range(2):
             assert "llm" not in client.get("/health", headers={"X-API-Key": "salah"}).json()
-        assert "llm" not in client.get("/health", headers=KEY).json()  # blocked
-        assert client.get("/library", headers=KEY).status_code == 429
+        # Blocked: wrong keys are no longer counted or answered differently
+        assert "llm" not in client.get("/health", headers={"X-API-Key": "salah"}).json()
+        assert client.get("/library", headers={"X-API-Key": "salah"}).status_code == 429
+        # The right key still works
+        assert "llm" in client.get("/health", headers=KEY).json()
+        assert client.get("/library", headers=KEY).status_code == 200
 
 
 def test_cors_preflight_needs_no_key(env: tuple[TestClient, FakeProcessor]) -> None:
