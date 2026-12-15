@@ -68,6 +68,21 @@ PY
   sleep 1
 }
 
+running() { adb shell pidof "$PKG" > /dev/null 2>&1; }
+crashlog() {
+  echo "----- crash log ($1) -----"
+  adb logcat -d -v brief AndroidRuntime:E ReactNativeJS:V ReactNative:V '*:F' | tail -80
+  echo "----- end -----"
+}
+# After a step: if the app is gone, print why and start it again
+check() {
+  running && return 0
+  crashlog "$1"
+  adb logcat -c
+  adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 > /dev/null
+  sleep 10
+}
+
 adb install -r "$APK"
 adb shell settings put global window_animation_scale 0
 adb shell settings put global transition_animation_scale 0
@@ -75,8 +90,10 @@ adb shell settings put global transition_animation_scale 0
 adb shell settings put global hide_error_dialogs 1 || true
 
 # 1. Home: the app's tabs are there
+adb logcat -c
 adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 > /dev/null
 shot 01-beranda-tab-app 25
+check launch
 
 # Point the app at the stand-in server the workflow started (host is 10.0.2.2 from the emulator)
 python3 -I "$(dirname "$0")/mock-server.py" &
@@ -112,45 +129,43 @@ PY
 # 6. Settings: server address and key hidden, eye to show
 tap_on 'Pengaturan' || true
 sleep 2
+check 'open settings'
 fill_field 0 'http://10.0.2.2:8099'
+check 'type server'
 fill_field 1 'demo'
-adb shell input keyevent 111
-sleep 1
-tap_on 'Simpan & tes koneksi' || true
+check 'type key'
+tap_on 'Simpan & tes koneksi' || { adb shell input keyevent 4; sleep 1; tap_on 'Simpan & tes koneksi' || true; }
+check 'save'
 shot 06-pengaturan-tersamar 5
 tap_on 'Tampilkan Alamat server' || true
 shot 07-pengaturan-ikon-mata 2
+check 'eye'
 tap_on 'Sembunyikan Alamat server' || true
 
 # 8. Library: one folder per series, closed until tapped
 tap_on 'Pustaka' || true
 shot 08-pustaka-folder-tertutup 6
+check 'library'
 tap_on 'Buka folder Contoh Seri A, 3 chapter' || true
 shot 09-pustaka-folder-dibuka 3
+check 'open folder'
 
 tap_on 'Browser' || true
-
-running() { adb shell pidof "$PKG" > /dev/null 2>&1; }
-crashlog() {
-  echo "----- crash log ($1) -----"
-  adb logcat -d -v brief AndroidRuntime:E ReactNativeJS:V ReactNative:V '*:F' | tail -80
-  echo "----- end -----"
-}
 
 # 2. A page open: one bar at the bottom, app tabs hidden
 adb logcat -c
 tap_on 'Webtoon' || true
 shot 02a-webtoon-dibuka 15
-running || { crashlog 'tap Webtoon'; adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 > /dev/null; sleep 10; }
-adb logcat -c
+check 'tap Webtoon'
 adb shell am start -a android.intent.action.VIEW -d "rawlate:///?url=$(python3 -I -c 'import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1],safe=""))' "$PAGE_URL")" "$PKG" > /dev/null
 shot 02-halaman-dibuka 20
-running || crashlog 'deep link'
+check 'deep link'
 
 # 3. Scroll down: bars step aside
 adb shell input swipe 540 1700 540 700 400
 adb shell input swipe 540 1700 540 700 400
 shot 03-scroll-turun-bar-hilang 3
+check 'scroll'
 
 # 4. Scroll up a little: bars come back
 adb shell input swipe 540 900 540 1500 300
