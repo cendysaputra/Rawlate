@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, useFocusEffect } from 'expo-router';
 
@@ -7,8 +7,30 @@ import { Body, Button, Chips, ErrorText, Field, Label, Screen, Section, Select, 
 import { api, LANG_LABELS } from '@/lib/api';
 import { clockTime, megabytes } from '@/lib/format';
 import { clearImageCache } from '@/lib/cleanup';
+import { isInsecureRemoteUrl } from '@/lib/serverUrl';
 import { normalizeServerUrl, useSettings } from '@/lib/settings';
 import type { Health, Honorifics, ReaderMode, SourceLang, TitleInfo } from '@/lib/types';
+
+const INSECURE_TITLE = 'Koneksi tidak terenkripsi';
+const INSECURE_MESSAGE =
+  'Alamat ini memakai http:// dan bukan alamat jaringan lokal, jadi API key dan gambar dikirim tanpa enkripsi ' +
+  'dan bisa dibaca orang lain di jaringan. Pakai https:// jika server mendukungnya. Tetap simpan?';
+
+/** Ask before saving an http:// address outside the local network. */
+function confirmInsecure(): Promise<boolean> {
+  if (Platform.OS === 'web') return Promise.resolve(globalThis.confirm?.(`${INSECURE_TITLE}\n\n${INSECURE_MESSAGE}`) ?? false);
+  return new Promise((resolve) =>
+    Alert.alert(
+      INSECURE_TITLE,
+      INSECURE_MESSAGE,
+      [
+        { text: 'Batal', style: 'cancel', onPress: () => resolve(false) },
+        { text: 'Tetap simpan', style: 'destructive', onPress: () => resolve(true) },
+      ],
+      { cancelable: true, onDismiss: () => resolve(false) },
+    ),
+  );
+}
 
 export default function SettingsScreen() {
   const c = useColors();
@@ -37,10 +59,11 @@ export default function SettingsScreen() {
   useFocusEffect(loadTitles);
 
   const saveAndTest = async () => {
+    const conn = { serverUrl: normalizeServerUrl(serverUrl), apiKey: apiKey.trim() };
+    if (isInsecureRemoteUrl(conn.serverUrl) && !(await confirmInsecure())) return;
     setTesting(true);
     setError(null);
     setHealth(null);
-    const conn = { serverUrl: normalizeServerUrl(serverUrl), apiKey: apiKey.trim() };
     try {
       await update({ serverUrl: conn.serverUrl, apiKey: conn.apiKey, model: model.trim() });
       const h = await api.health(conn);
