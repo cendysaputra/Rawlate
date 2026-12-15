@@ -259,6 +259,7 @@ async def create_from_images(
         raise HTTPException(422, str(e)) from e
     if options.font and options.font not in available_fonts():
         raise HTTPException(422, f"Unknown font: {options.font}")
+    _take_image_budget(fetcher, settings)
 
     limit = settings.max_upload_mb * 1024 * 1024
     try:
@@ -293,8 +294,15 @@ async def create_from_images(
         source="browser",
         source_url=normalize_source_url(page_url),
     )
+    fetcher.image_budget.cover(job.id)  # more pages for it are free this hour
     worker.wake()
     return job_to_dict(session, job, with_pages=True)
+
+
+def _take_image_budget(fetcher: LinkFetcher, settings: Settings, job_id: str | None = None) -> None:
+    """Same hourly budget as /jobs/from-url (FETCH_MAX_JOBS_PER_HOUR), counted per job."""
+    if not fetcher.image_budget.take(settings.fetch_max_jobs_per_hour, job_id):
+        raise HTTPException(429, "Too many server downloads this hour, try again later", headers={"Retry-After": "600"})
 
 
 class MoreImages(BaseModel):
@@ -357,11 +365,14 @@ async def add_pages_from_images(
     job = load_job(session, job_id)
     if settings.fetch_max_jobs_per_hour <= 0:
         raise HTTPException(403, "Fetching from links is disabled on this server")
+    if len(body.image_urls) > settings.max_pages_per_job:
+        raise HTTPException(422, f"Too many pages ({len(body.image_urls)} > {settings.max_pages_per_job})")
     try:
         page_url = check_url(body.page_url.strip())
         urls = [check_url(u.strip()) for u in body.image_urls]
     except BlockedUrlError as e:
         raise HTTPException(422, str(e)) from e
+    _take_image_budget(fetcher, settings, job.id)
     limit = settings.max_upload_mb * 1024 * 1024
     try:
         files, failed = await fetcher.download_listed(urls, page_url)

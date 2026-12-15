@@ -379,3 +379,42 @@ def test_more_images_join_the_same_job(link_env: tuple[TestClient, list[httpx.Re
     assert client.get(f"/jobs/{job['id']}", headers=KEY).json()["done_pages"] == 2
     blocked = {"page_url": PAGE, "image_urls": ["http://127.0.0.1/a.png"]}
     assert client.post(f"/jobs/{job['id']}/pages/from-images", headers=KEY, json=blocked).status_code == 422
+
+
+def test_from_images_share_the_hourly_budget(link_env: tuple[TestClient, list[httpx.Request], dict]) -> None:
+    client, requests, behaviour = link_env  # FETCH_MAX_JOBS_PER_HOUR=3
+    body = {"page_url": PAGE, "image_urls": [f"{CDN}01.png"]}
+    first = client.post("/jobs/from-images", headers=KEY, json=body).json()
+    # More pages for a job the server already downloaded for are free
+    more = {"page_url": PAGE, "image_urls": [f"{CDN}02.png"]}
+    for _ in range(3):
+        assert client.post(f"/jobs/{first['id']}/pages/from-images", headers=KEY, json=more).status_code == 201
+    # A job made by upload uses one unit the first time only
+    shot = io.BytesIO()
+    Image.new("RGB", (40, 60), "navy").save(shot, "PNG")
+    uploaded = client.post("/jobs", headers=KEY, files=[("files", ("0001.png", shot.getvalue()))]).json()
+    for _ in range(2):
+        assert client.post(f"/jobs/{uploaded['id']}/pages/from-images", headers=KEY, json=more).status_code == 201
+    behaviour["missing"] = 1  # failed downloads still count
+    assert client.post("/jobs/from-images", headers=KEY, json=body).status_code == 422
+    sent = len(requests)
+    r = client.post("/jobs/from-images", headers=KEY, json=body)
+    assert r.status_code == 429 and r.headers["retry-after"] == "600"
+    other = client.post("/jobs", headers=KEY, files=[("files", ("0001.png", shot.getvalue()))]).json()
+    assert client.post(f"/jobs/{other['id']}/pages/from-images", headers=KEY, json=more).status_code == 429
+    assert len(requests) == sent  # nothing downloaded
+    assert client.post(f"/jobs/{first['id']}/pages/from-images", headers=KEY, json=more).status_code == 201
+    too_many = {"page_url": PAGE, "image_urls": [f"{CDN}01.png"] * 501}
+    assert client.post(f"/jobs/{first['id']}/pages/from-images", headers=KEY, json=too_many).status_code == 422
+
+
+def test_hourly_budget_expires(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services.fetcher import runner
+
+    now = [100.0]
+    monkeypatch.setattr(runner.time, "monotonic", lambda: now[0])
+    budget = runner.HourlyBudget(window=60)
+    assert budget.take(2) and budget.take(2, "job") and not budget.take(2)
+    assert budget.take(2, "job")  # covered
+    now[0] += 60
+    assert budget.take(2) and budget.take(2) and not budget.take(2, "job")

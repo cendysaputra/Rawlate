@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
+from collections import deque
 from collections.abc import Callable
 from urllib.parse import urlsplit
 
@@ -28,6 +30,42 @@ NO_IMAGES = (
 )
 
 
+class HourlyBudget:
+    """Jobs whose images the server downloads, per hour (in memory).
+
+    One unit covers a job for the hour: more pages for the same job are free.
+    """
+
+    def __init__(self, window: float = 3600.0) -> None:
+        self.window = window
+        self._uses: deque[float] = deque()
+        self._covered: dict[str, float] = {}
+
+    def _prune(self, now: float) -> None:
+        while self._uses and now - self._uses[0] >= self.window:
+            self._uses.popleft()
+        for job_id, at in list(self._covered.items()):
+            if now - at >= self.window:
+                del self._covered[job_id]
+
+    def take(self, limit: int, job_id: str | None = None) -> bool:
+        """Use one unit (unless job_id is covered); False when the hour's budget is spent."""
+        now = time.monotonic()
+        self._prune(now)
+        if job_id is not None and job_id in self._covered:
+            return True
+        if len(self._uses) >= limit:
+            return False
+        self._uses.append(now)
+        if job_id is not None:
+            self._covered[job_id] = now
+        return True
+
+    def cover(self, job_id: str) -> None:
+        """Job made by a request that already used a unit."""
+        self._covered[job_id] = time.monotonic()
+
+
 class LinkFetcher:
     """Runs link jobs on the server event loop."""
 
@@ -49,6 +87,8 @@ class LinkFetcher:
         # Jobs using or waiting on each lock
         self._domain_users: dict[str, int] = {}
         self._slots = asyncio.Semaphore(settings.fetch_parallel_jobs)
+        # POST /jobs/from-images and /jobs/{id}/pages/from-images
+        self.image_budget = HourlyBudget()
 
     def recover(self) -> int:
         """Fail fetches cut by a restart."""
