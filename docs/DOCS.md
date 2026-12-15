@@ -53,7 +53,7 @@ Code: `app/pipeline/llm_translator.py`, `app/pipeline/prompt.py`, provider selec
 - `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY`: the default provider, the model name as that provider names it, and its key.
 - `LLM_BASE_URL`: for another OpenAI-compatible server (`LLM_PROVIDER=openai`), or to override the default URL.
 - `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENAI_API_BASE`: provider-specific keys. If set, a job may choose that provider even if it is not the default.
-- `LLM_ALLOWED_MODELS`: models that may be requested per job (comma-separated). Empty means any.
+- `LLM_ALLOWED_MODELS`: models that may be requested per job (comma-separated). Empty means any model of the configured providers, so anyone with the API key can pick the most expensive one; list the models you want to pay for. `LLM_MODEL` is always allowed.
 - `LLM_EFFORT`: Claude only.
 
 The per-job model is set in the app's Settings: `nama-model` (default provider) or `provider:nama-model`, for example `claude:claude-haiku-5-5`. A prefix is treated as a provider only if the name is known, so ids like `llama3:8b` stay intact. Keys and base URLs always come from `.env`; the app cannot send a URL.
@@ -150,6 +150,7 @@ The queue, cache, quota, and storage stay on this server. Each page is sent to a
 - `/docs` and `/openapi.json` are off unless `ENABLE_DOCS=true`.
 - The Docker image runs the server as the unprivileged user `rawlate`. `backend/entrypoint.py` starts as root, hands the storage folder, the engine model folder (`ENGINE_MODEL_DIR`), `engine/result` and the SQLite folder to that user (so volumes written by older root containers keep working; the first start after the update may take a little longer on a big volume), then drops root and sets `HOME=/home/rawlate` for model caches. If a folder cannot be handed over (e.g. a read-only mount), it logs why and keeps running as root. `RAWLATE_RUN_AS_ROOT=1` skips the switch.
 - The backend API key never reaches site pages in the WebView or the extension's content script; messages from the page are validated before use.
+- `CORS_ORIGINS` (default `*`) only matters for the web version of the app: the phone app and the extension's background page are not limited by CORS. With `*`, any web page can send requests, but they still need the API key. Set it to your web app's origin, or leave it empty (CORS off) if you don't use the web version.
 - Do not expose the backend to the internet without HTTPS. Use a VPN (e.g. Tailscale) or a reverse proxy with TLS.
 
 ## 5. App (`mobile/`)
