@@ -116,11 +116,13 @@ async def create(
             raise HTTPException(413, f"Upload exceeds {settings.max_upload_mb} MB")
         raw.append((f.filename or "page.png", data))
     try:
-        pages = collect_pages(raw, max_total_bytes=limit, max_pages=settings.max_pages_per_job)
+        pages = collect_pages(
+            raw, max_total_bytes=limit, max_pages=settings.max_pages_per_job, max_pixels=settings.max_image_pixels
+        )
     except UploadError as e:
         raise HTTPException(422, str(e)) from e
     if stitch:
-        pages = await run_in_threadpool(stitch_webtoon, pages)
+        pages = await run_in_threadpool(stitch_webtoon, pages, max_group_pixels=settings.max_stitch_pixels)
 
     job = create_job(
         session,
@@ -269,13 +271,17 @@ async def create_from_images(
         raise HTTPException(422, f"Server could not download {len(failed)} of {len(urls)} images")
     try:
         pages = await run_in_threadpool(
-            collect_pages, files, max_total_bytes=limit, max_pages=settings.max_pages_per_job
+            collect_pages,
+            files,
+            max_total_bytes=limit,
+            max_pages=settings.max_pages_per_job,
+            max_pixels=settings.max_image_pixels,
         )
     except UploadError as e:
         raise HTTPException(422, str(e)) from e
     del files
     if body.stitch:
-        pages = await run_in_threadpool(stitch_webtoon, pages)
+        pages = await run_in_threadpool(stitch_webtoon, pages, max_group_pixels=settings.max_stitch_pixels)
 
     job = create_job(
         session,
@@ -335,7 +341,9 @@ async def add_pages_upload(
             raise HTTPException(413, f"Upload exceeds {settings.max_upload_mb} MB")
         raw.append((f.filename or "page.png", data))
     try:
-        pages = collect_pages(raw, max_total_bytes=limit, max_pages=settings.max_pages_per_job)
+        pages = collect_pages(
+            raw, max_total_bytes=limit, max_pages=settings.max_pages_per_job, max_pixels=settings.max_image_pixels
+        )
     except UploadError as e:
         raise HTTPException(422, str(e)) from e
     return _append(session, storage, worker, settings, job, pages)
@@ -365,7 +373,11 @@ async def add_pages_from_images(
         raise HTTPException(422, f"Server could not download {len(failed)} of {len(urls)} images")
     try:
         pages = await run_in_threadpool(
-            collect_pages, files, max_total_bytes=limit, max_pages=settings.max_pages_per_job
+            collect_pages,
+            files,
+            max_total_bytes=limit,
+            max_pages=settings.max_pages_per_job,
+            max_pixels=settings.max_image_pixels,
         )
     except UploadError as e:
         raise HTTPException(422, str(e)) from e

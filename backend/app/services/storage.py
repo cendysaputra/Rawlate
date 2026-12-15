@@ -27,8 +27,10 @@ IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"} | ({".avif"} if 
 ARCHIVE_EXTS = {".cbz", ".zip"}
 # Allowed decoders
 IMAGE_FORMATS = ("JPEG", "PNG", "WEBP", "BMP", "GIF") + (("AVIF",) if AVIF else ())
-# Decompression bomb guard
+# Decompression bomb guard (hard limit for every decode)
 Image.MAX_IMAGE_PIXELS = 200_000_000
+# Default page limit (Settings.max_image_megapixels), checked from the header before decoding
+DEFAULT_MAX_PAGE_PIXELS = 50_000_000
 # Encoder size limits
 WEBP_MAX_SIDE = 16383
 JPEG_MAX_SIDE = 65500
@@ -102,24 +104,33 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def validate_image(data: bytes, name: str) -> None:
+def validate_image(data: bytes, name: str, *, max_pixels: int = DEFAULT_MAX_PAGE_PIXELS) -> None:
+    size = (0, 0)
     try:
         with warnings.catch_warnings():
             # Strict pixel limit
             warnings.simplefilter("error", Image.DecompressionBombWarning)
             with open_image(data) as img:
-                img.verify()
+                size = img.size  # from the header
+                if size[0] * size[1] <= max_pixels:
+                    img.verify()
     except (UnidentifiedImageError, Image.DecompressionBombWarning, Image.DecompressionBombError) as e:
         raise UploadError(f"Not a valid image: {name}") from e
     except Exception as e:  # noqa: BLE001
         raise UploadError(f"Not a valid image: {name}") from e
+    if size[0] * size[1] > max_pixels:
+        raise UploadError(
+            f"Image too large: {name} ({size[0]}x{size[1]} px; limit {max_pixels / 1_000_000:g} million pixels)"
+        )
 
 
 def _is_junk(path: PurePosixPath) -> bool:
     return any(part.startswith(".") or part == "__MACOSX" for part in path.parts)
 
 
-def extract_archive(data: bytes, *, max_total_bytes: int, max_pages: int) -> list[PageFile]:
+def extract_archive(
+    data: bytes, *, max_total_bytes: int, max_pages: int, max_pixels: int = DEFAULT_MAX_PAGE_PIXELS
+) -> list[PageFile]:
     try:
         zf = zipfile.ZipFile(io.BytesIO(data))
     except zipfile.BadZipFile as e:
@@ -150,13 +161,13 @@ def extract_archive(data: bytes, *, max_total_bytes: int, max_pages: int) -> lis
                 content = zf.read(info)
             except (zipfile.BadZipFile, OSError, RuntimeError, NotImplementedError, EOFError) as e:
                 raise UploadError(f"Cannot read {name} from the archive") from e
-            validate_image(content, name)
+            validate_image(content, name, max_pixels=max_pixels)
             pages.append(PageFile(name=PurePosixPath(name).name, data=content, ext=PurePosixPath(name).suffix.lower()))
         return pages
 
 
 def collect_pages(
-    files: list[tuple[str, bytes]], *, max_total_bytes: int, max_pages: int
+    files: list[tuple[str, bytes]], *, max_total_bytes: int, max_pages: int, max_pixels: int = DEFAULT_MAX_PAGE_PIXELS
 ) -> list[PageFile]:
     """Collect ordered pages."""
     if not files:
@@ -173,10 +184,15 @@ def collect_pages(
             if used >= max_total_bytes or len(pages) >= max_pages:
                 raise UploadError("Upload too large when extracted")
             pages.extend(
-                extract_archive(data, max_total_bytes=max_total_bytes - used, max_pages=max_pages - len(pages))
+                extract_archive(
+                    data,
+                    max_total_bytes=max_total_bytes - used,
+                    max_pages=max_pages - len(pages),
+                    max_pixels=max_pixels,
+                )
             )
         elif ext in IMAGE_EXTS:
-            validate_image(data, name)
+            validate_image(data, name, max_pixels=max_pixels)
             pages.append(PageFile(name=PurePosixPath(name).name, data=data, ext=ext))
         else:
             raise UploadError(f"Unsupported format: {name} (use JPG/PNG/WEBP or CBZ/ZIP)")

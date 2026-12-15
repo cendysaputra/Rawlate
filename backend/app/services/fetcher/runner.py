@@ -150,7 +150,7 @@ class LinkFetcher:
     def _prepare(
         self, files: list[tuple[str, bytes]], failed: list[str], stitch: bool
     ) -> tuple[list[tuple[str, bytes]], int]:
-        valid = _valid_only(files)
+        valid = _valid_only(files, self.settings.max_image_pixels)
         skipped = len(failed) + len(files) - len(valid)
         if not valid:
             raise FetchError("Gambar chapter tidak bisa diunduh (situs menolak server). Pakai app atau ekstensi.")
@@ -158,8 +158,11 @@ class LinkFetcher:
             valid,
             max_total_bytes=self.settings.max_upload_mb * 1024 * 1024,
             max_pages=self.settings.max_pages_per_job,
+            max_pixels=self.settings.max_image_pixels,
         )
-        return (stitch_webtoon(pages) if stitch else pages), skipped
+        if stitch:
+            pages = stitch_webtoon(pages, max_group_pixels=self.settings.max_stitch_pixels)
+        return pages, skipped
 
     def _persist(self, job_id: str, pages: list[tuple[str, bytes]], skipped: int, title: str) -> None:
         with Session(self.db) as s:
@@ -183,11 +186,11 @@ class LinkFetcher:
                 s.commit()
 
 
-def _valid_only(files: list[tuple[str, bytes]]) -> list[tuple[str, bytes]]:
+def _valid_only(files: list[tuple[str, bytes]], max_pixels: int) -> list[tuple[str, bytes]]:
     out = []
     for name, data in files:
         try:
-            validate_image(data, name)
+            validate_image(data, name, max_pixels=max_pixels)
         except UploadError:
             continue
         out.append((name, data))

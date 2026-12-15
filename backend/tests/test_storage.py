@@ -124,6 +124,24 @@ def test_pixel_limit_is_strict(monkeypatch: pytest.MonkeyPatch) -> None:
     assert collect_pages([("ok.png", png_bytes(size=(20, 20)))], **LIMITS)
 
 
+def test_page_pixel_limit_is_checked_before_decoding(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A real long webtoon strip (800x20000 = 16 MP) passes the default limit
+    assert collect_pages([("long.png", png_bytes(size=(800, 20_000)))], **LIMITS)
+    with pytest.raises(UploadError, match=r"too large: big.png \(30x20 px; limit 0.0005 million pixels\)"):
+        collect_pages([("big.png", png_bytes(size=(30, 20)))], **LIMITS, max_pixels=500)
+    archive = make_zip({"1.png": png_bytes(size=(30, 20))})
+    with pytest.raises(UploadError, match="too large"):
+        collect_pages([("a.cbz", archive)], **LIMITS, max_pixels=500)
+    assert collect_pages([("ok.png", png_bytes(size=(20, 20)))], **LIMITS, max_pixels=500)
+
+    def no_decode(self: Image.Image) -> None:
+        raise AssertionError("decoded")
+
+    monkeypatch.setattr(Image.Image, "verify", no_decode)
+    with pytest.raises(UploadError, match="too large"):  # rejected from the header alone
+        collect_pages([("big.png", png_bytes(size=(30, 20)))], **LIMITS, max_pixels=500)
+
+
 def test_storage_delete_stays_inside_root(tmp_path: Path) -> None:
     storage = Storage(tmp_path / "s")
     outside = tmp_path / "secret.txt"

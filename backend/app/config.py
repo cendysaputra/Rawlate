@@ -84,6 +84,12 @@ class Settings(BaseSettings):
     # Server
     max_upload_mb: int = Field(default=200, ge=1, description="Max upload per job")
     max_pages_per_job: int = Field(default=500, ge=1)
+    max_image_megapixels: float = Field(
+        default=50, gt=0, description="Largest page (width x height, million pixels), checked before decoding"
+    )
+    max_stitch_megapixels: float = Field(
+        default=100, gt=0, description="Webtoon slices decoded at once when stitching; bigger groups are split"
+    )
     cors_origins: str = Field(default="*", description="Comma-separated web origins")
 
     # Fetch chapter from link
@@ -128,6 +134,14 @@ class Settings(BaseSettings):
     def model_dir(self) -> Path:
         """Engine model folder in use."""
         return Path(self.engine_model_dir) if self.engine_model_dir else BACKEND_DIR / "engine" / "models"
+
+    @property
+    def max_image_pixels(self) -> int:
+        return int(self.max_image_megapixels * 1_000_000)
+
+    @property
+    def max_stitch_pixels(self) -> int:
+        return int(self.max_stitch_megapixels * 1_000_000)
 
     @property
     def api_key_usable(self) -> bool:

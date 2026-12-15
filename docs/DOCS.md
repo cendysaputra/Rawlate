@@ -145,6 +145,7 @@ The queue, cache, quota, and storage stay on this server. Each page is sent to a
 - Request size is limited while streaming: `MAX_UPLOAD_MB` for uploads (`POST /jobs` and `POST /jobs/{id}/pages`), 1 MB for other endpoints.
 - The app uploads in batches, 8 files per request to the same job, and repeats requests whose connection dropped once the server answers again (max 3 times). CBZ/ZIP and stitched webtoons are still one request.
 - Only JPEG/PNG/WEBP/BMP/GIF (and AVIF if Pillow supports it) are decoded; the pixel limit and the archive extraction limit apply to the whole upload.
+- Each page may have at most `MAX_IMAGE_MEGAPIXELS` million pixels (default 50, e.g. a 1,000 × 50,000 px strip), read from the image header before anything is decoded; bigger pages are rejected (422, `Image too large`). Webtoon stitching decodes at most `MAX_STITCH_MEGAPIXELS` million pixels at once (default 100); a longer chapter is stitched in consecutive parts, so a part boundary falls between two original slices.
 - `/docs` and `/openapi.json` are off unless `ENABLE_DOCS=true`.
 - The backend API key never reaches site pages in the WebView or the extension's content script; messages from the page are validated before use.
 - Do not expose the backend to the internet without HTTPS. Use a VPN (e.g. Tailscale) or a reverse proxy with TLS.

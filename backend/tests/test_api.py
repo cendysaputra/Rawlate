@@ -697,3 +697,12 @@ def test_append_pages_respects_limits(env: tuple[TestClient, FakeProcessor]) -> 
     assert client.post(f"/jobs/{job['id']}/pages", headers=KEY, files=more).status_code == 422
     bad = [("files", ("0002.txt", b"x"))]
     assert client.post(f"/jobs/{job['id']}/pages", headers=KEY, files=bad).status_code == 422
+
+
+def test_oversized_page_is_rejected(tmp_path: Path) -> None:
+    with make_client(tmp_path, max_image_megapixels=0.001) as client:  # 1000 px
+        big = [("files", ("big.png", png_bytes(size=(40, 30))))]
+        r = client.post("/jobs", headers=KEY, files=big)
+        assert r.status_code == 422 and "Image too large: big.png" in r.json()["detail"]
+        ok = [("files", ("ok.png", png_bytes(size=(20, 30))))]
+        assert client.post("/jobs", headers=KEY, files=ok).status_code == 201
