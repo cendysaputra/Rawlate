@@ -22,10 +22,6 @@
 
 <br>
 
-<p align="center">
-  <img src="docs/img/screens.png" width="820" alt="Rawlate app: browser home, library, reader, and upload screens">
-</p>
-
 <table align="center">
   <tr>
     <td align="center" valign="top">
