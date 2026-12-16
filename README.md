@@ -26,6 +26,19 @@
   <img src="docs/img/screens.png" width="820" alt="Rawlate app: browser home, library, reader, and upload screens">
 </p>
 
+<table align="center">
+  <tr>
+    <td align="center" valign="top">
+      <img src="docs/img/demo-app.gif" width="260" alt="Rawlate app: translating a manga chapter in the built-in browser and switching between original and translation"><br>
+      <sub><b>Android app</b>: translate in the built-in browser</sub>
+    </td>
+    <td align="center" valign="top">
+      <img src="docs/img/demo-extension.gif" width="520" alt="Rawlate extension: translating a manga chapter in Chrome with the floating Rawlate bar"><br>
+      <sub><b>Browser extension</b>: translate in Chrome, Edge, or Firefox</sub>
+    </td>
+  </tr>
+</table>
+
 > [!WARNING]
 > **Personal use only. Do not republish anything Rawlate translates.** See the [disclaimer](#disclaimer).
 
