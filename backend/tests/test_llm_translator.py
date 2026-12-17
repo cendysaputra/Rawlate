@@ -126,6 +126,65 @@ def test_names_must_be_on_the_page_and_used() -> None:
     assert [n.target for n in kept] == ["Sung Jin-woo"]
 
 
+@pytest.mark.parametrize(
+    "data",
+    [
+        {"translations": [{"id": 0, "translated": "Halo"}, {"index": 1, "translation": "Dah"}]},
+        {"results": [{"id": 0, "translation": "Halo"}, {"id": "1", "text": "안녕", "terjemahan": "Dah"}]},
+        {"translations": {"0": "Halo", "1": "Dah"}},
+        {"translation": [{"id": 0, "translation": "Halo"}, {"id": 1, "translation": "Dah"}]},
+    ],
+)
+def test_parse_accepts_common_key_variants(data: dict) -> None:
+    assert parse_translations(json.dumps(data), [0, 1]) == {0: "Halo", 1: "Dah"}
+
+
+def test_parse_null_translation_is_empty() -> None:
+    raw = json.dumps({"translations": [{"id": 0, "translation": None}, {"id": 1, "translation": "Dah"}]})
+    assert parse_translations(raw, [0, 1]) == {0: "", 1: "Dah"}
+
+
+def test_parse_does_not_take_the_source_text_as_translation() -> None:
+    raw = json.dumps({"translations": [{"id": 0, "text": "안녕"}]})
+    with pytest.raises(InvalidOutputError, match=r"Field required \(translations\.0\.translation\)"):
+        parse_translations(raw, [0])
+
+
+def test_parse_error_names_the_missing_field() -> None:
+    with pytest.raises(InvalidOutputError, match=r"Field required \(translations\)"):
+        parse_translations('{"foo": 1}', [0])
+
+
+def test_parse_lenient_fills_gaps() -> None:
+    raw = json.dumps(
+        {"translations": [{"id": 0, "translation": "Halo"}, {"id": 1}, {"translation": "?"}, {"id": 0, "translation": "x"}, {"id": 9, "translation": "?"}]}
+    )
+    with pytest.raises(InvalidOutputError):
+        parse_translations(raw, [0, 1, 2])
+    assert parse_translations(raw, [0, 1, 2], lenient=True) == {0: "Halo", 1: "", 2: ""}
+
+
+def test_parse_lenient_still_needs_something_usable() -> None:
+    with pytest.raises(InvalidOutputError, match="no entry"):
+        parse_translations(json.dumps({"translations": []}), [0, 1], lenient=True)
+    with pytest.raises(InvalidOutputError, match="Wrong JSON shape"):
+        parse_translations('{"foo": 1}', [0], lenient=True)
+
+
+async def test_last_attempt_keeps_the_page_when_one_entry_is_missing() -> None:
+    incomplete = json.dumps({"translations": [{"id": 0, "translation": "Halo"}, {"id": 1}]})
+    fake = FakeTranslator([incomplete, incomplete, incomplete])
+    assert await fake.translate_page(["안녕", "쾅"], TranslationOptions()) == ["Halo", ""]
+    assert fake.usage.retries == 2
+
+
+async def test_earlier_attempts_stay_strict() -> None:
+    incomplete = json.dumps({"translations": [{"id": 0, "translation": "Halo"}, {"id": 1}]})
+    fake = FakeTranslator([incomplete, _resp({0: "Halo", 1: "BRAK"})])
+    assert await fake.translate_page(["안녕", "쾅"], TranslationOptions()) == ["Halo", "BRAK"]
+    assert "translations.1.translation" in fake.prompts[1]
+
+
 async def test_translate_page_learns_names_for_a_series() -> None:
     answer = json.dumps(
         {"translations": [{"id": 0, "translation": "Jin-woo, lari!"}], "names": [{"source": "진우", "target": "Jin-woo"}]}

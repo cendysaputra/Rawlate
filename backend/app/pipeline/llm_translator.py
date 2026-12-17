@@ -72,25 +72,97 @@ def _load_json(raw: str) -> object:
         raise InvalidOutputError(f"Invalid JSON: {e.msg}") from e
 
 
-def parse_translations(raw: str, expected_ids: list[int]) -> dict[int, str]:
-    """Validate LLM output."""
-    data = _load_json(raw)
+# Names models use in place of the expected keys
+_LIST_KEYS = ("translations", "translation", "results", "items", "data", "output")
+_ID_KEYS = ("id", "index", "idx")
+_TRANSLATION_KEYS = (
+    "translation",
+    "translated",
+    "translated_text",
+    "translation_text",
+    "terjemahan",
+    "target",
+    "output",
+    "result",
+)
+
+
+def _normalize(data: object) -> object:
+    """Map common key variants onto the expected shape; anything unknown is left for validation."""
     if isinstance(data, list):  # bare array
         data = {"translations": data}
+    if not isinstance(data, dict):
+        return data
+    items = next((data[k] for k in _LIST_KEYS if isinstance(data.get(k), list)), None)
+    mapping = data.get("translations")
+    if items is None and isinstance(mapping, dict) and all(isinstance(v, str) for v in mapping.values()):
+        # {"translations": {"0": "Halo", ...}}
+        items = [{"id": k, "translation": v} for k, v in mapping.items()]
+    if items is None:
+        return data
+    fixed: list[object] = []
+    for item in items:
+        if isinstance(item, dict):
+            out = dict(item)
+            if "id" not in out:
+                key = next((k for k in _ID_KEYS if k in out), None)
+                if key is not None:
+                    out["id"] = out[key]
+            if "translation" not in out or not isinstance(out["translation"], str):
+                key = next((k for k in _TRANSLATION_KEYS if isinstance(out.get(k), str)), None)
+                if key is not None:
+                    out["translation"] = out[key]
+                elif "translation" in out and out["translation"] is None:
+                    out["translation"] = ""  # null means nothing to write
+            item = out
+        fixed.append(item)
+    return {**data, "translations": fixed}
+
+
+def _shape_error(e: ValidationError) -> str:
+    err = e.errors()[0]
+    where = ".".join(str(part) for part in err.get("loc", ()))
+    return f"Wrong JSON shape: {err['msg']}" + (f" ({where})" if where else "")
+
+
+def parse_translations(raw: str, expected_ids: list[int], *, lenient: bool = False) -> dict[int, str]:
+    """Validate LLM output.
+
+    `lenient` is for the last attempt: entries without a translation, missing ids and
+    unknown ids no longer fail the page; those texts stay untranslated instead.
+    """
+    data = _normalize(_load_json(raw))
+    if lenient and isinstance(data, dict) and isinstance(data.get("translations"), list):
+        kept = []
+        for item in data["translations"]:
+            if not isinstance(item, dict) or "id" not in item:
+                continue  # nothing to place it by
+            if not isinstance(item.get("translation"), str):
+                item = {**item, "translation": ""}
+            kept.append(item)
+        data = {**data, "translations": kept}
     try:
         parsed = TranslationResponse.model_validate(data)
     except ValidationError as e:
-        raise InvalidOutputError(f"Wrong JSON shape: {e.errors()[0]['msg']}") from e
+        raise InvalidOutputError(_shape_error(e)) from e
 
     result: dict[int, str] = {}
     for item in parsed.translations:
         if item.id in result:
+            if lenient:
+                continue  # keep the first
             raise InvalidOutputError(f"id {item.id} appears more than once")
         result[item.id] = item.translation.strip()
 
     expected = set(expected_ids)
     missing = sorted(expected - result.keys())
     extra = sorted(result.keys() - expected)
+    if lenient:
+        if not expected & result.keys():
+            raise InvalidOutputError("no entry matches the page's ids")
+        if missing or extra:
+            logger.warning("Accepting incomplete LLM output: missing ids %s, unknown ids %s", missing, extra)
+        return {i: result.get(i, "") for i in expected_ids}
     if missing or extra:
         detail = []
         if missing:
@@ -167,9 +239,11 @@ class LLMTranslator(ABC):
             if attempt:
                 self.usage.retries += 1
                 logger.warning("Translation retry %d: %s", attempt, last_error)
+            last_attempt = attempt == self.settings.llm_max_retries
             try:
                 raw = await self._complete_with_backoff(system, prompt)
-                translated = parse_translations(raw, expected_ids)
+                # Last try: an entry or two left empty beats losing the whole page
+                translated = parse_translations(raw, expected_ids, lenient=last_attempt)
             except InvalidOutputError as e:
                 last_error = str(e)
                 continue
