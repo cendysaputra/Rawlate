@@ -11,7 +11,8 @@ from pydantic import BaseModel, Field
 from sqlmodel import Session, col, select
 
 from app.models import GlossaryEntry, Job, Page, PageCache, Title
-from app.pipeline.schemas import HonorificMode, SourceLang, TranslationOptions
+from app.pipeline.prompt import relevant_terms
+from app.pipeline.schemas import GlossaryTerm, HonorificMode, SourceLang, TranslationOptions
 from app.services.glossary import get_or_create_title, terms_for_title
 from app.services.series import series_from_title
 from app.services.storage import PageFile, Storage, sha256
@@ -152,6 +153,12 @@ def cache_key(image_hash: str, options: TranslationOptions, *, font: str | None,
         "model": model,
     }
     return sha256(json.dumps(fingerprint, sort_keys=True, ensure_ascii=False).encode())
+
+
+def page_terms(glossary: list[GlossaryTerm], texts: list[str]) -> str:
+    """Glossary terms on a page, as stable JSON: a cached page is only reused while these stay the same."""
+    terms = sorted({(t.source, t.target) for t in relevant_terms(glossary, texts)})
+    return json.dumps(terms, ensure_ascii=False)
 
 
 def refresh_job_status(session: Session, job: Job) -> None:
