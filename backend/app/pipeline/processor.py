@@ -4,14 +4,14 @@ from __future__ import annotations
 
 import io
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
 from PIL import Image
 
 from app.config import BACKEND_DIR, Settings, get_settings
-from app.pipeline.schemas import TranslationOptions
+from app.pipeline.schemas import GlossaryTerm, TranslationOptions
 
 if TYPE_CHECKING:
     from app.pipeline.llm_translator import LLMTranslator
@@ -34,6 +34,8 @@ class ProcessedPage:
     png: bytes
     # All OCR regions
     regions: list[Region]
+    # Names the LLM used (glossary learning)
+    terms: list[GlossaryTerm] = field(default_factory=list)
 
 
 @dataclass
@@ -43,6 +45,7 @@ class OverlayPage:
     regions: list[Region]
     overlay: dict[str, Any] | None
     png: bytes | None = None
+    terms: list[GlossaryTerm] = field(default_factory=list)
 
 
 class PageProcessor(Protocol):
@@ -134,7 +137,7 @@ class EngineProcessor:
         buf = io.BytesIO()
         result.convert("RGB").save(buf, format="PNG")
         regions = [Region(text=r.text, translation=r.translation) for r in self._engine.last_dispatch]
-        return ProcessedPage(png=buf.getvalue(), regions=regions)
+        return ProcessedPage(png=buf.getvalue(), regions=regions, terms=list(self._engine.last_terms))
 
     async def overlay(
         self,
@@ -150,13 +153,14 @@ class EngineProcessor:
         self._engine.llm = self._translator(model)
         out = await self._engine.translate_image(image.convert("RGB"), self._config, overlay_only=True)
         regions = [Region(text=r.text, translation=r.translation) for r in self._engine.last_dispatch]
+        terms = list(self._engine.last_terms)
         if out.overlay is not None:
-            return OverlayPage(regions=regions, overlay=out.overlay)
+            return OverlayPage(regions=regions, overlay=out.overlay, terms=terms)
         # Nothing to translate: the page is already final
         result = out.image if out.image is not None else image
         buf = io.BytesIO()
         result.convert("RGB").save(buf, format="PNG")
-        return OverlayPage(regions=regions, overlay=None, png=buf.getvalue())
+        return OverlayPage(regions=regions, overlay=None, png=buf.getvalue(), terms=terms)
 
 
 def make_processor(settings: Settings) -> PageProcessor:

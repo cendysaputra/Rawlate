@@ -3,8 +3,15 @@
 from __future__ import annotations
 
 import json
+import re
+import unicodedata
 
-from app.pipeline.schemas import SOURCE_LANG_NAMES, TextItem, TranslationOptions
+from app.pipeline.schemas import (
+    SOURCE_LANG_NAMES,
+    GlossaryTerm,
+    TextItem,
+    TranslationOptions,
+)
 
 _BASE_SYSTEM = """\
 Kamu penerjemah komik profesional (manga, manhwa, manhua) ke Bahasa Indonesia.
@@ -56,11 +63,40 @@ Efek suara (SFX/onomatope): terjemahkan ke onomatope Indonesia yang wajar \
 (mis. ドキドキ → deg-deg, 쾅 → BRAK, ゴゴゴ → GRRR)."""
 
 
-def build_system_prompt(options: TranslationOptions) -> str:
+_NAMES = """\
+Daftar nama:
+- Tambahkan juga "names": [{{"source": "<teks sumber>", "target": "<terjemahan>"}}] di JSON yang sama.
+- Isi dengan nama orang, julukan, nama tempat, organisasi, jurus, atau istilah khusus cerita \
+yang muncul di halaman ini, persis seperti teks sumbernya dan persis seperti kamu menulisnya di terjemahan.
+- Jangan masukkan kata umum, seruan, atau SFX. Kosongkan ([]) kalau tidak ada nama.
+- Nama di glosarium tidak perlu diulang di sini."""
+
+
+def match_form(text: str) -> str:
+    """Case, width and spacing ignored: OCR splits names over lines."""
+    return re.sub(r"\s+", "", unicodedata.normalize("NFKC", text).casefold())
+
+
+def relevant_terms(glossary: list[GlossaryTerm], texts: list[str], limit: int = 0) -> list[GlossaryTerm]:
+    """Glossary terms whose source text appears on the page, in glossary order.
+
+    Keeps the prompt short when a series has hundreds of terms. limit 0 keeps all matches.
+    """
+    page = match_form(" ".join(texts))
+    if not page:
+        return []
+    out = [t for t in glossary if (form := match_form(t.source)) and form in page]
+    return out[:limit] if limit > 0 else out
+
+
+def build_system_prompt(options: TranslationOptions, *, learn_names: bool = False) -> str:
+    """System prompt; learn_names also asks for the names used on the page."""
     system = _BASE_SYSTEM.format(
         honorifics=_HONORIFICS_KEEP if options.honorifics == "keep" else _HONORIFICS_ADAPT,
         sfx=_SFX_TRANSLATE if options.translate_sfx else _SFX_SKIP,
     )
+    if learn_names:
+        system += "\n\n" + _NAMES.format()
     if options.extra_instructions:
         system += f"\n\nInstruksi tambahan dari pengguna:\n{options.extra_instructions.strip()}"
     return system

@@ -18,7 +18,8 @@ from app.config import Settings
 from app.models import Job
 from app.services.fetcher.client import FetchError, download_images, fetch_html, make_client
 from app.services.fetcher.extract import extract_image_urls, page_title, pick_static_images
-from app.services.jobs import add_pages, now, refresh_job_status
+from app.services.glossary import get_or_create_title
+from app.services.jobs import add_pages, now, refresh_job_status, series_title_for
 from app.services.storage import Storage, UploadError, collect_pages, validate_image
 from app.services.webtoon import stitch_webtoon
 
@@ -215,6 +216,9 @@ class LinkFetcher:
                 job.fetch_error = f"{skipped} gambar gagal diunduh dan dilewati"
             if title:
                 job.name = title[:200]
+                series = series_title_for(None, title) if job.title_id is None else None
+                if series:
+                    job.title_id = get_or_create_title(s, series[:200]).id
             refresh_job_status(s, job)
             s.commit()
 

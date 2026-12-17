@@ -22,6 +22,7 @@ from app.routes.deps import get_app_settings, get_db, get_fetcher, get_storage, 
 from app.services.fetcher.client import FetchError
 from app.services.fetcher.guard import BlockedUrlError, check_url
 from app.services.fetcher.runner import LinkFetcher
+from app.services.glossary import get_or_create_title
 from app.services.jobs import (
     JobOptions,
     append_pages,
@@ -484,6 +485,26 @@ def update_page_text(job_id: str, index: int, body: TextUpdate, session: DB, wor
     session.commit()
     worker.wake()
     return {"index": page.index, "rerender_pending": True, "regions": regions}
+
+
+class TitleUpdate(BaseModel):
+    title: str | None = Field(default=None, max_length=MAX_NAME_LEN)
+
+
+@router.put("/{job_id}/title")
+def set_title(job_id: str, body: TitleUpdate, session: DB) -> dict[str, Any]:
+    """Move a chapter to another series (or none), so it uses that series' glossary.
+
+    Pages already translated keep their text; pages still waiting use the new glossary.
+    """
+    job = load_job(session, job_id)
+    name = (body.title or "").strip()
+    job.title_id = get_or_create_title(session, name).id if name else None
+    job.updated_at = now()
+    session.add(job)
+    session.commit()
+    session.refresh(job)
+    return job_to_dict(session, job)
 
 
 class FontUpdate(BaseModel):

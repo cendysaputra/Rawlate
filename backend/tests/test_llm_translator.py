@@ -11,6 +11,8 @@ from app.pipeline.llm_translator import (
     InvalidOutputError,
     LLMTranslator,
     TranslationError,
+    names_on_page,
+    parse_names,
     parse_translations,
 )
 from app.pipeline.prompt import build_system_prompt, build_user_prompt
@@ -79,6 +81,75 @@ async def test_translate_page_ignores_mismatched_bubble_flags() -> None:
     fake = FakeTranslator([_resp({0: "Halo"})])
     assert await fake.translate_page(["やあ"], TranslationOptions(source_lang="ja"), [True, True]) == ["Halo"]
     assert "balon" not in fake.prompts[0]
+
+
+async def test_prompt_only_carries_terms_on_the_page() -> None:
+    fake = FakeTranslator([_resp({0: "Jin-woo, lari!"})])
+    glossary = [
+        GlossaryTerm(source="성진우", target="Sung Jin-woo"),
+        GlossaryTerm(source="유진호", target="Yoo Jin-ho"),
+        GlossaryTerm(source="헌터", target="Hunter"),
+    ]
+    await fake.translate_page(["성진우, 도망쳐!"], TranslationOptions(source_lang="ko", glossary=glossary))
+    assert "Sung Jin-woo" in fake.prompts[0]
+    assert "Yoo Jin-ho" not in fake.prompts[0] and "Hunter" not in fake.prompts[0]
+
+
+async def test_prompt_glossary_is_capped() -> None:
+    fake = FakeTranslator([_resp({0: "x"})])
+    fake.settings = Settings(glossary_prompt_limit=1, _env_file=None)
+    glossary = [GlossaryTerm(source="A", target="Alpha"), GlossaryTerm(source="B", target="Beta")]
+    await fake.translate_page(["A B"], TranslationOptions(source_lang="en", glossary=glossary))
+    assert "Alpha" in fake.prompts[0] and "Beta" not in fake.prompts[0]
+
+
+def test_parse_names_is_forgiving() -> None:
+    raw = json.dumps(
+        {
+            "translations": [],
+            "names": [{"source": "성진우", "target": "Sung Jin-woo"}, {"source": "x"}, "junk", {"source": " ", "target": "y"}],
+        }
+    )
+    assert [(t.source, t.target) for t in parse_names(raw)] == [("성진우", "Sung Jin-woo")]
+    assert parse_names("not json") == []
+    assert parse_names(json.dumps({"translations": []})) == []
+    assert parse_names(json.dumps({"names": "oops"})) == []
+
+
+def test_names_must_be_on_the_page_and_used() -> None:
+    names = [
+        GlossaryTerm(source="성진우", target="Sung Jin-woo"),
+        GlossaryTerm(source="유진호", target="Yoo Jin-ho"),  # not on the page
+        GlossaryTerm(source="헌터", target="Pemburu"),  # not in the translation
+    ]
+    kept = names_on_page(names, ["성진우! 헌터가 온다"], ["Sung Jin-woo! Hunter datang"])
+    assert [n.target for n in kept] == ["Sung Jin-woo"]
+
+
+async def test_translate_page_learns_names_for_a_series() -> None:
+    answer = json.dumps(
+        {"translations": [{"id": 0, "translation": "Jin-woo, lari!"}], "names": [{"source": "진우", "target": "Jin-woo"}]}
+    )
+    fake = FakeTranslator([answer, answer])
+    await fake.translate_page(["진우, 도망쳐!"], TranslationOptions(source_lang="ko", title="Solo Leveling"))
+    assert [(t.source, t.target) for t in fake.last_terms] == [("진우", "Jin-woo")]
+    # No series: no names asked, none kept
+    await fake.translate_page(["진우, 도망쳐!"], TranslationOptions(source_lang="ko"))
+    assert fake.last_terms == []
+
+
+def test_system_prompt_asks_for_names_only_when_learning() -> None:
+    options = TranslationOptions(source_lang="ko")
+    assert '"names"' in build_system_prompt(options, learn_names=True)
+    assert '"names"' not in build_system_prompt(options)
+
+
+async def test_learning_can_be_switched_off() -> None:
+    answer = json.dumps({"translations": [{"id": 0, "translation": "Jin-woo"}], "names": [{"source": "진우", "target": "Jin-woo"}]})
+    fake = FakeTranslator([answer])
+    fake.settings = Settings(glossary_auto_learn=False, _env_file=None)
+    await fake.translate_page(["진우"], TranslationOptions(source_lang="ko", title="Solo Leveling"))
+    assert fake.last_terms == []
 
 
 async def test_translate_page_retries_with_feedback() -> None:
@@ -186,6 +257,15 @@ async def test_claude_request_shape_and_usage() -> None:
     assert call["output_config"]["format"]["type"] == "json_schema"
     assert call["fallbacks"] == "default"
     assert tr.usage.requests == 1 and tr.usage.input_tokens == 100 and tr.usage.output_tokens == 20
+
+
+async def test_claude_asks_for_names_schema_for_a_series() -> None:
+    client = FakeAnthropic([_claude_response(_resp({0: "Halo"})), _claude_response(_resp({0: "Halo"}))])
+    tr = ClaudeTranslator(Settings(_env_file=None), client=client)  # type: ignore[arg-type]
+    await tr.translate_page(["안녕"], TranslationOptions(source_lang="ko", title="Solo"))
+    await tr.translate_page(["안녕"], TranslationOptions(source_lang="ko"))
+    with_names, plain = (c["output_config"]["format"]["schema"] for c in client.calls)
+    assert "names" in with_names["required"] and "names" not in plain["properties"]
 
 
 async def test_claude_truncated_then_ok() -> None:

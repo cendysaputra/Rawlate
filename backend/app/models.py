@@ -31,7 +31,10 @@ class GlossaryEntry(SQLModel, table=True):
     source: str = Field(description="Source text, e.g. 先輩")
     target: str = Field(description="Fixed translation, e.g. Senpai")
     note: str | None = Field(default=None, description="Optional context note")
+    auto: bool = Field(default=False, description="Learned from translations, not set by the user")
+    hits: int = Field(default=0, description="Pages the term was seen on")
     created_at: datetime = Field(default_factory=_now)
+    updated_at: datetime | None = Field(default=None)
 
 
 class Job(SQLModel, table=True):
