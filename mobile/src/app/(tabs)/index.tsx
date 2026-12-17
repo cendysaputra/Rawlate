@@ -19,7 +19,7 @@ import {
 } from '@/components/WebViewCompat';
 import { buildAdblockScript, decideNavigation, decidePopup, GRACE_MS, type NavIntent } from '@/lib/adblock';
 import { addPages, api, ApiError, authHeaders, createJob, pageImageUrl, resultType, wakeServer } from '@/lib/api';
-import { cachedChapterByJob, cachedPageUri, keepPage } from '@/lib/chapterCache';
+import { cachedChapterByJob, cachedPageUri, keepPage, rememberChapter } from '@/lib/chapterCache';
 import { clockTime } from '@/lib/format';
 import { useFolders } from '@/lib/folders';
 import { seriesForChapter } from '@/lib/library';
@@ -376,8 +376,21 @@ function NativeBrowser() {
     return res;
   };
 
+  /** Note the chapter in the phone cache, so its pages can be kept. */
+  const remember = (job: Job, pageUrl: string) => {
+    if (!settings.cacheTranslations) return;
+    rememberChapter({
+      jobId: job.id,
+      sourceUrl: normalizeSourceUrl(pageUrl),
+      name: job.name,
+      totalPages: job.total_pages,
+      stitched: isStitched(job),
+    });
+  };
+
   /** Map the scanned images to the job's pages, then watch it. */
   const begin = async (job: Job, scan: Scan, token: number) => {
+    remember(job, scan.pageUrl);
     const pages = job.pages ?? [];
     slots.current.clear();
     pageOfSrc.current.clear();
@@ -479,6 +492,8 @@ function NativeBrowser() {
       }
       if (token !== run.current) return;
       if (finished) {
+        // Final page count, for chapters that grew while being read
+        remember(job, job.source_url ?? follow.current?.pageUrl ?? '');
         setPhase({ kind: 'done', job, showing: shown.size > 0, scanned: scannedCount });
         return;
       }
