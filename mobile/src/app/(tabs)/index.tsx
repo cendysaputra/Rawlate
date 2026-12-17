@@ -65,7 +65,7 @@ type Phase =
   | { kind: 'fetching' }
   | { kind: 'uploading'; progress: number }
   | { kind: 'translating'; job: Job; replaced: number; overlaid: number }
-  | { kind: 'done'; job: Job; showing: boolean; scanned: number };
+  | { kind: 'done'; job: Job; showing: boolean; scanned: number; local?: boolean };
 
 const ACTIVE = new Set(['queued', 'processing']);
 /** A job reopened in a paged viewer: ask the server which pages these few images are */
@@ -564,7 +564,7 @@ function NativeBrowser() {
       return false;
     }
     markChapterUsed(job.id);
-    setPhase({ kind: 'done', job, showing: true, scanned: scan.images.length });
+    setPhase({ kind: 'done', job, showing: true, scanned: scan.images.length, local: true });
     return true;
   };
 
@@ -1116,6 +1116,7 @@ function DockAction({
       const j = phase.job;
       return (
         <>
+          {phase.local && phase.showing ? <LocalMark /> : null}
           {phase.showing ? (
             <Pill title="Asli" icon="image-outline" label="Lihat asli" onPress={() => onRestore(j)} />
           ) : (
@@ -1131,6 +1132,16 @@ function DockAction({
       );
     }
   }
+}
+
+/** The translation on screen came from the phone, not the server. */
+function LocalMark() {
+  const c = useColors();
+  return (
+    <View accessible accessibilityLabel="Terjemahan dari HP" style={styles.localMark}>
+      <Ionicons name="phone-portrait-outline" size={14} color={c.muted} />
+    </View>
+  );
 }
 
 /** Card over the page for what needs an answer: an error, or the images found. */
@@ -1227,6 +1238,7 @@ const styles = StyleSheet.create({
   },
   pillIcon: { width: 34, paddingHorizontal: 0, justifyContent: 'center', flexShrink: 0 },
   pillText: { fontSize: 13, fontWeight: '600', flexShrink: 1 },
+  localMark: { width: 22, height: 34, alignItems: 'center', justifyContent: 'center' },
   progressTrack: { position: 'absolute', left: 0, right: 0, top: 0, height: 2 },
   progressFill: { height: 2 },
   row: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
