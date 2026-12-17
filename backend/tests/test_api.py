@@ -15,7 +15,7 @@ from app.config import Settings
 from app.db import get_engine
 from app.main import create_app
 from app.pipeline.processor import OverlayPage, ProcessedPage, Region
-from app.pipeline.schemas import TranslationOptions
+from app.pipeline.schemas import GlossaryTerm, TranslationOptions
 from app.services.storage import AVIF
 from tests.test_storage import make_zip, png_bytes
 
@@ -277,6 +277,35 @@ def test_chapter_name_picks_the_series(env: tuple[TestClient, FakeProcessor]) ->
     assert titles == {"Solo Leveling": 2, "Ore dake": 1}
     drain(client)
     assert proc.calls[0]["options"].title == "Solo Leveling"
+
+
+class NamingProcessor(FakeProcessor):
+    """Reports a name on every page, like the LLM does for a series."""
+
+    async def process(self, image: Image.Image, options: TranslationOptions, **kwargs: object) -> ProcessedPage:
+        out = await super().process(image, options, **kwargs)  # type: ignore[arg-type]
+        if kwargs.get("fixed_translations") is None:
+            out.terms = [GlossaryTerm(source="성진우", target="Sung Jin-woo")]
+        return out
+
+
+def test_worker_learns_names_for_the_series(tmp_path: Path) -> None:
+    settings = Settings(_env_file=None, api_key="rahasia", storage_dir=tmp_path, database_url=f"sqlite:///{tmp_path}/t.db")
+    proc = NamingProcessor()
+    app = create_app(settings, processor=proc, db=get_engine(settings.database_url), start_worker=False)
+    with TestClient(app) as client:
+        client.app_state = app.state  # type: ignore[attr-defined]
+        upload(client, [("1.png", png_bytes("white"))], name="Solo Leveling Chapter 1")
+        upload(client, [("1.png", png_bytes("black"))], name="Bab 5")  # no series: nothing to keep
+        drain(client)
+        titles = client.get("/titles", headers=KEY).json()["items"]
+        assert [(t["name"], t["terms"]) for t in titles] == [("Solo Leveling", 1)]
+        items = client.get(f"/titles/{titles[0]['id']}/glossary", headers=KEY).json()["items"]
+        assert items[0]["source"] == "성진우" and items[0]["target"] == "Sung Jin-woo"
+        # The next chapter sends it to the LLM
+        upload(client, [("2.png", png_bytes("red"))], name="Solo Leveling Chapter 2")
+        drain(client)
+        assert proc.calls[-1]["options"].glossary[0].target == "Sung Jin-woo"
 
 
 def test_stitch_option_merges_webtoon_slices(env: tuple[TestClient, FakeProcessor]) -> None:
