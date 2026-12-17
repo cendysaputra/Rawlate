@@ -28,6 +28,7 @@ from app.services.jobs import (
     append_pages,
     create_job,
     find_job_with_images,
+    prefetch_queue,
     delete_job_data,
     job_options,
     job_to_dict,
@@ -63,6 +64,14 @@ def _next_url(raw: str | None) -> str | None:
     if len(url) > MAX_URL_LEN or not re.match(r"https?://", url, re.IGNORECASE):
         raise HTTPException(422, "next_url must be an http(s) URL")
     return normalize_source_url(url)
+
+
+def _check_prefetch(session: Session, settings: Settings) -> None:
+    """A chapter made ahead waits behind everything else; refuse it when off or when enough wait."""
+    if not settings.prefetch_enabled:
+        raise HTTPException(403, "Chapters made ahead are turned off on this server")
+    if prefetch_queue(session) >= settings.prefetch_max_queued:
+        raise HTTPException(429, "Enough chapters are being made ahead already", headers={"Retry-After": "120"})
 
 
 def _default_name(files: list[UploadFile]) -> str:
@@ -240,6 +249,7 @@ class FromImages(BaseModel):
     name: str | None = Field(default=None, max_length=MAX_NAME_LEN)
     stitch: bool = False
     next_url: str | None = Field(default=None, max_length=MAX_URL_LEN)
+    prefetch: bool = Field(default=False, description="Next chapter made ahead: lowest priority")
 
 
 @router.post("/from-images", status_code=201)
@@ -276,6 +286,8 @@ async def create_from_images(
     if options.font and options.font not in available_fonts():
         raise HTTPException(422, f"Unknown font: {options.font}")
     next_link = _next_url(body.next_url)
+    if body.prefetch:
+        _check_prefetch(session, settings)
     _take_image_budget(fetcher, settings)
 
     limit = settings.max_upload_mb * 1024 * 1024
@@ -315,6 +327,7 @@ async def create_from_images(
         source="browser",
         source_url=normalize_source_url(page_url),
         next_url=next_link,
+        prefetch=body.prefetch,
     )
     fetcher.image_budget.cover(job.id)  # more pages for it are free this hour
     worker.wake()
