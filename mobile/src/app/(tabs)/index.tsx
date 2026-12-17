@@ -617,6 +617,8 @@ function NativeBrowser() {
         // Series for the glossary: its Pustaka folder, or the one in the page title
         title: seriesForChapter(scan.title, folders)?.slice(0, 120) || undefined,
         stitch: useStitch,
+        // Lets the reader and the app find the next chapter later
+        next_url: scan.nextUrl,
       };
       // Server downloads first: no upload on slow data
       if (scan.images.every((img) => /^https?:\/\//i.test(img.src))) {
