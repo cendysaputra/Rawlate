@@ -193,6 +193,7 @@ Plan v1 and the code of plan v2 are implemented. Not yet fully tested:
 - the extension on live manga sites and in Firefox;
 - the real LLM APIs across providers;
 - the typesetter on a wide range of real pages.
+- the 1.2.0 features (series glossary, kept chapters, next chapter prepared ahead) on a real phone and real comic sites.
 
 Issues and pull requests are welcome.
 
