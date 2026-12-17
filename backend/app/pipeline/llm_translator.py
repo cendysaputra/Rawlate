@@ -17,9 +17,18 @@ from pydantic import ValidationError
 
 from app.config import Settings, get_settings
 from app.pipeline.errors import RateLimitedError
-from app.pipeline.prompt import build_retry_note, build_system_prompt, build_user_prompt
+from app.pipeline.prompt import (
+    build_retry_note,
+    build_system_prompt,
+    build_user_prompt,
+    match_form,
+    relevant_terms,
+)
 from app.pipeline.schemas import (
     TRANSLATION_JSON_SCHEMA,
+    TRANSLATION_WITH_NAMES_JSON_SCHEMA,
+    GlossaryTerm,
+    NameItem,
     TextItem,
     TranslationOptions,
     TranslationResponse,
@@ -92,10 +101,39 @@ def parse_translations(raw: str, expected_ids: list[int]) -> dict[int, str]:
     return result
 
 
+def parse_names(raw: str) -> list[GlossaryTerm]:
+    """Names list from the LLM output; anything malformed is dropped, never retried."""
+    try:
+        data = _load_json(raw)
+    except InvalidOutputError:
+        return []
+    items = data.get("names") if isinstance(data, dict) else None
+    if not isinstance(items, list):
+        return []
+    out: list[GlossaryTerm] = []
+    for item in items:
+        try:
+            name = NameItem.model_validate(item)
+        except ValidationError:
+            continue
+        if name.source.strip() and name.target.strip():
+            out.append(GlossaryTerm(source=name.source.strip(), target=name.target.strip()))
+    return out
+
+
+def names_on_page(names: list[GlossaryTerm], texts: list[str], translations: list[str]) -> list[GlossaryTerm]:
+    """Keep names whose source is on the page and whose translation was really used."""
+    used = match_form(" ".join(translations))
+    return [n for n in relevant_terms(names, texts) if match_form(n.target) in used]
+
+
 class LLMTranslator(ABC):
     def __init__(self, settings: Settings | None = None) -> None:
         self.settings = settings or get_settings()
         self.usage = UsageStats()
+        # Names used on the last translated page (glossary learning)
+        self.last_terms: list[GlossaryTerm] = []
+        self._want_names = False
 
     @abstractmethod
     async def _complete(self, system: str, user: str) -> str:
@@ -105,6 +143,7 @@ class LLMTranslator(ABC):
         self, texts: list[str], options: TranslationOptions, in_bubble: list[bool] | None = None
     ) -> list[str]:
         """Translate one page; `in_bubble` marks texts inside speech bubbles."""
+        self.last_terms = []
         flags = in_bubble if in_bubble is not None and len(in_bubble) == len(texts) else [False] * len(texts)
         items = [
             TextItem(id=i, text=t.strip(), in_bubble=flags[i]) for i, t in enumerate(texts) if t and t.strip()
@@ -112,7 +151,13 @@ class LLMTranslator(ABC):
         if not items:
             return ["" for _ in texts]
 
-        system = build_system_prompt(options)
+        if options.glossary:
+            # Only the terms on this page, so a long series glossary keeps the prompt small
+            page_terms = relevant_terms(options.glossary, [it.text for it in items], self.settings.glossary_prompt_limit)
+            options = options.model_copy(update={"glossary": page_terms})
+        # Names are only kept for a series
+        self._want_names = self.settings.glossary_auto_learn and bool(options.title)
+        system = build_system_prompt(options, learn_names=self._want_names)
         user = build_user_prompt(items, options)
         expected_ids = [it.id for it in items]
 
@@ -128,7 +173,10 @@ class LLMTranslator(ABC):
             except InvalidOutputError as e:
                 last_error = str(e)
                 continue
-            return [translated.get(i, "") for i in range(len(texts))]
+            out = [translated.get(i, "") for i in range(len(texts))]
+            if self._want_names:
+                self.last_terms = names_on_page(parse_names(raw), [it.text for it in items], out)
+            return out
 
         raise TranslationError(
             f"LLM output still invalid after {self.settings.llm_max_retries + 1} attempts: {last_error}"
@@ -187,7 +235,10 @@ class ClaudeTranslator(LLMTranslator):
             thinking={"type": "adaptive"},
             output_config={
                 "effort": self.settings.llm_effort,
-                "format": {"type": "json_schema", "schema": TRANSLATION_JSON_SCHEMA},
+                "format": {
+                    "type": "json_schema",
+                    "schema": TRANSLATION_WITH_NAMES_JSON_SCHEMA if self._want_names else TRANSLATION_JSON_SCHEMA,
+                },
             },
             # Refusal fallback
             betas=["server-side-fallback-2026-07-01"],

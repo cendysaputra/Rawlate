@@ -15,7 +15,7 @@ from app.config import Settings
 from app.db import get_engine
 from app.main import create_app
 from app.pipeline.processor import OverlayPage, ProcessedPage, Region
-from app.pipeline.schemas import TranslationOptions
+from app.pipeline.schemas import GlossaryTerm, TranslationOptions
 from app.services.storage import AVIF
 from tests.test_storage import make_zip, png_bytes
 
@@ -262,6 +262,90 @@ def test_glossary_endpoints(env: tuple[TestClient, FakeProcessor]) -> None:
     assert client.delete(f"/titles/{tid}/glossary/성진우", headers=KEY).status_code == 204
     assert client.delete(f"/titles/{tid}/glossary/성진우", headers=KEY).status_code == 404
     assert client.get("/titles/999/glossary", headers=KEY).status_code == 404
+
+
+def test_chapter_name_picks_the_series(env: tuple[TestClient, FakeProcessor]) -> None:
+    client, proc = env
+    img = png_bytes("white")
+    first = upload(client, [("1.png", img)], name="Read Solo Leveling Chapter 12 | Site", source="browser")
+    second = upload(client, [("2.png", png_bytes("black"))], name="solo leveling ch. 13")
+    named = upload(client, [("3.png", png_bytes("red"))], name="Solo Leveling Chapter 14", title="Ore dake")
+    plain = upload(client, [("4.png", png_bytes("blue"))], name="Bab 5")
+    assert first["title"] == "Solo Leveling" and second["title"] == "Solo Leveling"
+    assert named["title"] == "Ore dake" and plain["title"] is None
+    titles = {t["name"]: t["chapters"] for t in client.get("/titles", headers=KEY).json()["items"]}
+    assert titles == {"Solo Leveling": 2, "Ore dake": 1}
+    drain(client)
+    assert proc.calls[0]["options"].title == "Solo Leveling"
+
+
+class NamingProcessor(FakeProcessor):
+    """Reports a name on every page, like the LLM does for a series."""
+
+    async def process(self, image: Image.Image, options: TranslationOptions, **kwargs: object) -> ProcessedPage:
+        out = await super().process(image, options, **kwargs)  # type: ignore[arg-type]
+        if kwargs.get("fixed_translations") is None:
+            out.terms = [GlossaryTerm(source="성진우", target="Sung Jin-woo")]
+        return out
+
+
+def test_worker_learns_names_for_the_series(tmp_path: Path) -> None:
+    settings = Settings(_env_file=None, api_key="rahasia", storage_dir=tmp_path, database_url=f"sqlite:///{tmp_path}/t.db")
+    proc = NamingProcessor()
+    app = create_app(settings, processor=proc, db=get_engine(settings.database_url), start_worker=False)
+    with TestClient(app) as client:
+        client.app_state = app.state  # type: ignore[attr-defined]
+        upload(client, [("1.png", png_bytes("white"))], name="Solo Leveling Chapter 1")
+        upload(client, [("1.png", png_bytes("black"))], name="Bab 5")  # no series: nothing to keep
+        drain(client)
+        titles = client.get("/titles", headers=KEY).json()["items"]
+        assert [(t["name"], t["terms"]) for t in titles] == [("Solo Leveling", 1)]
+        assert titles[0]["learned"] == 1
+        # Forgetting learned terms, then learning again
+        assert client.delete(f"/titles/{titles[0]['id']}/glossary", headers=KEY).json() == {"deleted": 1}
+        upload(client, [("9.png", png_bytes("green"))], name="Solo Leveling Chapter 9")
+        drain(client)
+        items = client.get(f"/titles/{titles[0]['id']}/glossary", headers=KEY).json()["items"]
+        assert items[0]["source"] == "성진우" and items[0]["target"] == "Sung Jin-woo"
+        assert items[0]["auto"] is True and items[0]["hits"] == 1
+        # Saving it makes it the user's
+        client.put(f"/titles/{titles[0]['id']}/glossary", headers=KEY, json={"source": "성진우", "target": "Jin-woo"})
+        assert client.get(f"/titles/{titles[0]['id']}/glossary", headers=KEY).json()["items"][0]["auto"] is False
+        # The next chapter sends it to the LLM
+        upload(client, [("2.png", png_bytes("red"))], name="Solo Leveling Chapter 2")
+        drain(client)
+        assert proc.calls[-1]["options"].glossary[0].target == "Jin-woo"
+
+
+def test_move_chapter_to_another_series(env: tuple[TestClient, FakeProcessor]) -> None:
+    client, _ = env
+    job = upload(client, [("1.png", png_bytes("white"))], name="Ore dake Level Up Chapter 3")
+    assert job["title"] == "Ore dake Level Up"
+    moved = client.put(f"/jobs/{job['id']}/title", headers=KEY, json={"title": " Solo Leveling "})
+    assert moved.status_code == 200 and moved.json()["title"] == "Solo Leveling"
+    assert client.get("/library?title=Solo Leveling", headers=KEY).json()["count"] == 1
+    cleared = client.put(f"/jobs/{job['id']}/title", headers=KEY, json={"title": None}).json()
+    assert cleared["title"] is None
+    assert client.put("/jobs/nope/title", headers=KEY, json={"title": "X"}).status_code == 404
+    assert client.put(f"/jobs/{job['id']}/title", headers=KEY, json={"title": "x" * 201}).status_code == 422
+
+
+def test_merge_series_moves_chapters_and_terms(env: tuple[TestClient, FakeProcessor]) -> None:
+    client, _ = env
+    upload(client, [("1.png", png_bytes("white"))], name="Ore dake Level Up Chapter 1")
+    upload(client, [("2.png", png_bytes("black"))], name="Solo Leveling Chapter 2")
+    ids = {t["name"]: t["id"] for t in client.get("/titles", headers=KEY).json()["items"]}
+    client.put(f"/titles/{ids['Ore dake Level Up']}/glossary", headers=KEY, json={"source": "성진우", "target": "Jinwoo"})
+    client.put(f"/titles/{ids['Ore dake Level Up']}/glossary", headers=KEY, json={"source": "유진호", "target": "Jinho"})
+    client.put(f"/titles/{ids['Solo Leveling']}/glossary", headers=KEY, json={"source": "성진우", "target": "Sung Jin-woo"})
+    r = client.post(f"/titles/{ids['Ore dake Level Up']}/merge", headers=KEY, json={"into": "Solo Leveling"})
+    assert r.status_code == 200 and r.json() == {"id": ids["Solo Leveling"], "name": "Solo Leveling", "moved_chapters": 1}
+    titles = client.get("/titles", headers=KEY).json()["items"]
+    assert [(t["name"], t["chapters"], t["terms"]) for t in titles] == [("Solo Leveling", 2, 2)]
+    terms = {e["source"]: e["target"] for e in client.get(f"/titles/{ids['Solo Leveling']}/glossary", headers=KEY).json()["items"]}
+    assert terms == {"성진우": "Sung Jin-woo", "유진호": "Jinho"}
+    assert client.post("/titles/999/merge", headers=KEY, json={"into": "X"}).status_code == 404
+    assert client.post(f"/titles/{ids['Solo Leveling']}/merge", headers=KEY, json={"into": " "}).status_code == 422
 
 
 def test_stitch_option_merges_webtoon_slices(env: tuple[TestClient, FakeProcessor]) -> None:

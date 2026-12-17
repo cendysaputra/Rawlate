@@ -208,7 +208,7 @@ export default function SettingsScreen() {
             >
               <Text style={{ color: c.text, flex: 1, fontSize: 15 }}>{t.name}</Text>
               <Text style={{ color: c.muted, fontSize: 13 }}>
-                {t.terms} istilah · {t.chapters} ch
+                {t.terms} istilah{t.learned ? ` (${t.learned} otomatis)` : ''} · {t.chapters} ch
               </Text>
               <Ionicons name="chevron-forward" size={16} color={c.muted} />
             </Pressable>

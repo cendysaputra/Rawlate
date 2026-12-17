@@ -13,6 +13,7 @@ from sqlmodel import Session, col, select
 from app.models import GlossaryEntry, Job, Page, PageCache, Title
 from app.pipeline.schemas import HonorificMode, SourceLang, TranslationOptions
 from app.services.glossary import get_or_create_title, terms_for_title
+from app.services.series import series_from_title
 from app.services.storage import PageFile, Storage, sha256
 
 CACHE_VERSION = "6"  # bump to invalidate
@@ -33,6 +34,11 @@ def now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def series_title_for(title: str | None, name: str | None) -> str | None:
+    """Series of a chapter: the title sent, else the one in its name ("X Chapter 3")."""
+    return (title or "").strip() or series_from_title(name)
+
+
 def create_job(
     session: Session,
     storage: Storage,
@@ -45,7 +51,8 @@ def create_job(
     source_url: str | None = None,
     stage: str | None = None,
 ) -> Job:
-    title_row = get_or_create_title(session, title.strip()) if title and title.strip() else None
+    series = series_title_for(title, name)
+    title_row = get_or_create_title(session, series[:200]) if series else None
     job = Job(
         id=uuid.uuid4().hex,
         name=name.strip() or "Untitled",
@@ -258,5 +265,12 @@ def job_to_dict(session: Session, job: Job, *, with_pages: bool = False) -> dict
 
 
 def glossary_entry_to_dict(entry: GlossaryEntry) -> dict[str, Any]:
-    return {"id": entry.id, "source": entry.source, "target": entry.target, "note": entry.note}
+    return {
+        "id": entry.id,
+        "source": entry.source,
+        "target": entry.target,
+        "note": entry.note,
+        "auto": entry.auto,
+        "hits": entry.hits,
+    }
 

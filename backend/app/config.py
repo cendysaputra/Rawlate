@@ -52,6 +52,10 @@ class Settings(BaseSettings):
     llm_max_retries: int = Field(default=2, ge=0, description="Retries on invalid JSON")
     llm_timeout_seconds: float = 120.0
 
+    # Glossary per series
+    glossary_auto_learn: bool = Field(default=True, description="Keep the names the LLM uses as learned terms")
+    glossary_prompt_limit: int = Field(default=60, ge=0, description="Glossary terms per page prompt; 0: all")
+
     # Provider credentials
     anthropic_api_key: str | None = None
     openai_api_key: str | None = None
