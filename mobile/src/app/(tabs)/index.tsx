@@ -604,7 +604,9 @@ function NativeBrowser() {
       const sourceUrl = normalizeSourceUrl(scan.pageUrl);
       const existing = (await api.jobsBySourceUrl(settings, sourceUrl)).find((j) => j.status !== 'failed');
       if (existing) {
-        await begin(await api.job(settings, existing.id), scan, token);
+        // Opened now: a chapter made ahead gets normal priority; an older server lacks the call
+        const job = await api.openJob(settings, existing.id, scan.nextUrl).catch(() => api.job(settings, existing.id));
+        await begin(job, scan, token);
         return;
       }
       const options = {
