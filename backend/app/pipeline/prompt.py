@@ -3,8 +3,15 @@
 from __future__ import annotations
 
 import json
+import re
+import unicodedata
 
-from app.pipeline.schemas import SOURCE_LANG_NAMES, TextItem, TranslationOptions
+from app.pipeline.schemas import (
+    SOURCE_LANG_NAMES,
+    GlossaryTerm,
+    TextItem,
+    TranslationOptions,
+)
 
 _BASE_SYSTEM = """\
 Kamu penerjemah komik profesional (manga, manhwa, manhua) ke Bahasa Indonesia.
@@ -54,6 +61,23 @@ Ini hanya berlaku untuk SFX murni; onomatope yang diucapkan karakter di dalam di
 _SFX_TRANSLATE = """\
 Efek suara (SFX/onomatope): terjemahkan ke onomatope Indonesia yang wajar \
 (mis. ドキドキ → deg-deg, 쾅 → BRAK, ゴゴゴ → GRRR)."""
+
+
+def _match_form(text: str) -> str:
+    """Case, width and spacing ignored: OCR splits names over lines."""
+    return re.sub(r"\s+", "", unicodedata.normalize("NFKC", text).casefold())
+
+
+def relevant_terms(glossary: list[GlossaryTerm], texts: list[str], limit: int = 0) -> list[GlossaryTerm]:
+    """Glossary terms whose source text appears on the page, in glossary order.
+
+    Keeps the prompt short when a series has hundreds of terms. limit 0 keeps all matches.
+    """
+    page = _match_form(" ".join(texts))
+    if not page:
+        return []
+    out = [t for t in glossary if (form := _match_form(t.source)) and form in page]
+    return out[:limit] if limit > 0 else out
 
 
 def build_system_prompt(options: TranslationOptions) -> str:
