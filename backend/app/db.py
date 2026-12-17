@@ -71,6 +71,10 @@ MIGRATIONS = [
     _indexes,
     _normalize_source_urls,  # rules v2: unicode paths, IDNA hosts, hash routes
     _add_columns("page", {"overlay_json": "VARCHAR", "spans_json": "VARCHAR"}),
+    _add_columns(
+        "glossaryentry",
+        {"auto": "BOOLEAN NOT NULL DEFAULT 0", "hits": "INTEGER NOT NULL DEFAULT 0", "updated_at": "DATETIME"},
+    ),
 ]
 
 
