@@ -51,6 +51,10 @@ export interface Job {
   reused?: boolean;
   /** Held by the daily LLM limit until */
   quota_wait_until?: string;
+  /** Made ahead as the next chapter and not opened yet. */
+  prefetch?: boolean;
+  /** Next chapter link seen on its page. */
+  next_url?: string | null;
   created_at: string;
   updated_at: string;
   pages?: PageInfo[];
@@ -69,6 +73,8 @@ export interface Health {
   storage?: { free_mb: number; total_mb: number; low: boolean; models_mb: number; models_on_volume: boolean };
   /** Shared page cache on the server. */
   cache?: { pages: number; size_mb: number; reused: number };
+  /** Chapters made ahead. */
+  prefetch?: { enabled: boolean; queued: number; max_queued: number };
 }
 
 export interface TitleInfo {
