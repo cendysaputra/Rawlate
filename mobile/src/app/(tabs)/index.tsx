@@ -19,7 +19,7 @@ import {
 } from '@/components/WebViewCompat';
 import { buildAdblockScript, decideNavigation, decidePopup, GRACE_MS, type NavIntent } from '@/lib/adblock';
 import { addPages, api, ApiError, authHeaders, createJob, pageImageUrl, resultType, wakeServer } from '@/lib/api';
-import { cachedPageUri } from '@/lib/chapterCache';
+import { cachedChapterByJob, cachedPageUri, keepPage } from '@/lib/chapterCache';
 import { clockTime } from '@/lib/format';
 import { useFolders } from '@/lib/folders';
 import { seriesForChapter } from '@/lib/library';
@@ -317,7 +317,12 @@ function NativeBrowser() {
         { headers: authHeaders(settings), idempotent: true },
       );
       b64 = await file.base64();
-      file.delete();
+      // Keep it for next time; without a chapter entry or a version it is just deleted
+      const kept =
+        settings.cacheTranslations && version && cachedChapterByJob(job.id)
+          ? await keepPage(job.id, pageIndex, version, file).catch(() => null)
+          : null;
+      if (!kept && file.exists) file.delete();
     }
     if (token !== run.current) return; // page changed
     inject(runReplace(mode, k, `data:${mime};base64,${b64}`, total));
