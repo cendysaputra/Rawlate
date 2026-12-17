@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import { loadTs } from './load.mjs';
@@ -28,29 +29,10 @@ test('groups by title, then site, ungrouped last', () => {
   );
 });
 
-test('series name drops chapter, site and filler words', () => {
-  const cases = [
-    ['Solo Leveling Chapter 12 - Asura Scans', 'Solo Leveling'],
-    ['Read Solo Leveling Chapter 12.5 | MangaSite', 'Solo Leveling'],
-    ['Chapter 12 - Solo Leveling', 'Solo Leveling'],
-    ['Komik Solo Leveling Chapter 12 Bahasa Indonesia - Kiryuu', 'Solo Leveling'],
-    ['Omniscient Reader Ch. 101 - Reaper Scans', 'Omniscient Reader'],
-    ['Tower of God Ep. 5', 'Tower of God'],
-    ['Tower of God - Episode 6', 'Tower of God'],
-    ['One Piece Vol. 3 Ch. 20', 'One Piece'],
-    ['Kagurabachi Bab 45 | Komiku', 'Kagurabachi'],
-    ['나 혼자만 레벨업 12화', '나 혼자만 레벨업'],
-    ['ワンピース 第1050話', 'ワンピース'],
-    ['Re:Zero Chapter 3', 'Re:Zero'],
-  ];
-  for (const [raw, want] of cases) assert.equal(seriesFromTitle(raw), want, raw);
-});
-
-test('titles without a chapter keep no series', () => {
-  assert.equal(seriesFromTitle('Asura Scans'), null);
-  assert.equal(seriesFromTitle('Upload 5 halaman'), null);
-  assert.equal(seriesFromTitle('Step 3 of the guide'), null);
-  assert.equal(seriesFromTitle(''), null);
+test('series names match the shared fixture', () => {
+  const cases = JSON.parse(readFileSync(new URL('../../shared/fixtures/series/titles.json', import.meta.url), 'utf8'));
+  assert.ok(cases.length > 10);
+  for (const { in: raw, out } of cases) assert.equal(seriesFromTitle(raw), out, raw);
 });
 
 test('chapters of one series share a group', () => {
