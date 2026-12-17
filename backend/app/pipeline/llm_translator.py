@@ -26,6 +26,7 @@ from app.pipeline.prompt import (
 )
 from app.pipeline.schemas import (
     TRANSLATION_JSON_SCHEMA,
+    TRANSLATION_WITH_NAMES_JSON_SCHEMA,
     GlossaryTerm,
     NameItem,
     TextItem,
@@ -234,7 +235,10 @@ class ClaudeTranslator(LLMTranslator):
             thinking={"type": "adaptive"},
             output_config={
                 "effort": self.settings.llm_effort,
-                "format": {"type": "json_schema", "schema": TRANSLATION_JSON_SCHEMA},
+                "format": {
+                    "type": "json_schema",
+                    "schema": TRANSLATION_WITH_NAMES_JSON_SCHEMA if self._want_names else TRANSLATION_JSON_SCHEMA,
+                },
             },
             # Refusal fallback
             betas=["server-side-fallback-2026-07-01"],
