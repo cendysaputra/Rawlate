@@ -152,6 +152,12 @@ export default function SettingsScreen() {
                       </Body>
                     )
                   ) : null}
+                  {health.cache?.pages ? (
+                    <Body muted>
+                      Cache server: {health.cache.pages} halaman ({megabytes(health.cache.size_mb)}), dipakai ulang{' '}
+                      {health.cache.reused} kali tanpa LLM
+                    </Body>
+                  ) : null}
                 </>
               ) : null}
             </View>
