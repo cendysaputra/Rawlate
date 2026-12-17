@@ -102,6 +102,16 @@ export default function ReaderScreen() {
     Image.prefetch(urls, { cachePolicy: 'memory-disk', headers }).catch(() => undefined);
   }, [busy, usingOffline, pages, current, settings, id, headers]);
 
+  // Reading a chapter made ahead: it gets normal priority from now on
+  const opened = useRef(false);
+  useEffect(() => {
+    if (!data?.prefetch || opened.current) return;
+    opened.current = true;
+    api.openJob(settings, id).catch(() => {
+      opened.current = false;
+    });
+  }, [data?.prefetch, settings, id]);
+
   // Near the end of a chapter, prepare the next one
   const ahead = useAhead();
   const nextLink = job?.next_url ? normalizeSourceUrl(job.next_url) : null;
