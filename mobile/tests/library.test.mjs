@@ -4,7 +4,7 @@ import test from 'node:test';
 
 import { loadTs } from './load.mjs';
 
-const { groupJobs, seriesFromTitle, folderNames, moveJob, mergeGroup, EMPTY_FOLDERS } = await loadTs(
+const { groupJobs, seriesFromTitle, seriesForChapter, folderNames, moveJob, mergeGroup, EMPTY_FOLDERS } = await loadTs(
   '../src/lib/library.ts',
 );
 
@@ -82,4 +82,12 @@ test('manual folder wins over auto, merge keeps new chapters together', () => {
   assert.deepEqual(state, { assign: {}, merge: {} });
   // Back to auto
   assert.deepEqual(moveJob(moveJob(EMPTY_FOLDERS, '1', 'X'), '1', null), { assign: {}, merge: {} });
+});
+
+test('new chapters take the folder their series was moved into', () => {
+  const folders = { assign: { x: 'Elsewhere' }, merge: { 't:ore dake level up': 'Solo Leveling' } };
+  assert.equal(seriesForChapter('Ore dake Level Up Chapter 4 | Site', folders), 'Solo Leveling');
+  assert.equal(seriesForChapter('Tower of God Ep. 5', folders), 'Tower of God');
+  assert.equal(seriesForChapter('Asura Scans', folders), null);
+  assert.equal(seriesForChapter(null), null);
 });

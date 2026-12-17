@@ -180,3 +180,13 @@ export function mergeGroup(state: FolderState, group: JobGroup, folder: string |
   else delete merge[group.key];
   return { assign, merge };
 }
+
+/**
+ * Series to send with a new chapter: its Pustaka folder when the series was
+ * moved into one, else the series in the page title. Null: let the server decide.
+ */
+export function seriesForChapter(pageTitle: string | null | undefined, folders: FolderState = EMPTY_FOLDERS): string | null {
+  const series = seriesFromTitle(pageTitle);
+  if (!series) return null;
+  return folders.merge[`t:${seriesKey(series)}`]?.trim() || series;
+}
