@@ -376,6 +376,20 @@ def test_pages_that_taught_names_stay_cached(tmp_path: Path) -> None:
         assert client.get(f"/jobs/{again['id']}", headers=KEY).json()["pages"][0]["from_cache"] is True
 
 
+def test_cache_rows_without_a_file_are_dropped(env: tuple[TestClient, FakeProcessor]) -> None:
+    client, _ = env
+    upload(client, [("1.png", png_bytes("white"))])
+    upload(client, [("2.png", png_bytes("black"))])
+    drain(client)
+    storage = client.app_state.storage  # type: ignore[attr-defined]
+    worker = client.app_state.worker  # type: ignore[attr-defined]
+    first = sorted(storage.abs("cache").iterdir())[0]
+    first.unlink()
+    assert worker.purge_dangling_cache() == 1
+    assert worker.purge_dangling_cache() == 0
+    assert client.get("/health", headers=KEY).json()["cache"]["pages"] == 1
+
+
 def test_stitch_option_merges_webtoon_slices(env: tuple[TestClient, FakeProcessor]) -> None:
     client, _ = env
     slices = [(f"{i:02d}.png", png_bytes("white", (20, 30))) for i in range(5)]
