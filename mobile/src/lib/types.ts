@@ -67,6 +67,8 @@ export interface Health {
   queue?: { pending_pages: number; current: { job_id: string; page: number } | null };
   quota?: { daily_limit: number; used_today: number; remaining: number | null; exhausted: boolean; resets_at: string };
   storage?: { free_mb: number; total_mb: number; low: boolean; models_mb: number; models_on_volume: boolean };
+  /** Shared page cache on the server. */
+  cache?: { pages: number; size_mb: number; reused: number };
 }
 
 export interface TitleInfo {

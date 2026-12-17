@@ -6,6 +6,7 @@ import { router, useFocusEffect } from 'expo-router';
 import { Body, Button, Chips, ErrorText, Field, Label, Screen, Section, Select, Toggle, useColors } from '@/components/ui';
 import { api, LANG_LABELS } from '@/lib/api';
 import { clockTime, megabytes } from '@/lib/format';
+import { chapterCacheStats, clearChapterCache, loadChapterCache, trimChapterCache } from '@/lib/chapterCache';
 import { clearImageCache } from '@/lib/cleanup';
 import { isInsecureRemoteUrl } from '@/lib/serverUrl';
 import { normalizeServerUrl, useSettings } from '@/lib/settings';
@@ -44,6 +45,14 @@ export default function SettingsScreen() {
   const [titles, setTitles] = useState<TitleInfo[]>([]);
   const [newTitle, setNewTitle] = useState('');
   const [cacheNote, setCacheNote] = useState<string | null>(null);
+  const [phoneCache, setPhoneCache] = useState<{ chapters: number; mb: number } | null>(null);
+
+  const loadPhoneCache = useCallback(() => {
+    loadChapterCache()
+      .then(() => setPhoneCache(chapterCacheStats()))
+      .catch(() => setPhoneCache(null));
+  }, []);
+  useFocusEffect(loadPhoneCache);
 
   useEffect(() => {
     setServerUrl(settings.serverUrl);
@@ -152,6 +161,12 @@ export default function SettingsScreen() {
                       </Body>
                     )
                   ) : null}
+                  {health.cache?.pages ? (
+                    <Body muted>
+                      Cache server: {health.cache.pages} halaman ({megabytes(health.cache.size_mb)}), dipakai ulang{' '}
+                      {health.cache.reused} kali tanpa LLM
+                    </Body>
+                  ) : null}
                 </>
               ) : null}
             </View>
@@ -232,6 +247,37 @@ export default function SettingsScreen() {
             }}
           />
           {cacheNote ? <Body muted>{cacheNote}</Body> : null}
+          <Body muted>
+            Terjemahan di HP: {phoneCache?.chapters ?? 0} chapter ({megabytes(Math.round(phoneCache?.mb ?? 0))}). Chapter
+            yang pernah dibaca langsung tampil tanpa menunggu server.
+          </Body>
+          <Toggle
+            label="Simpan terjemahan di HP"
+            hint="Halaman terjemahan disimpan di folder cache HP. Yang paling lama tidak dibuka dihapus duluan."
+            value={settings.cacheTranslations}
+            onChange={(v) => update({ cacheTranslations: v })}
+          />
+          {settings.cacheTranslations ? (
+            <Chips<string>
+              value={String(settings.cacheLimitMb)}
+              onChange={(v) => {
+                const mb = Number(v);
+                void update({ cacheLimitMb: mb });
+                trimChapterCache(mb);
+                setPhoneCache(chapterCacheStats());
+              }}
+              options={[100, 300, 1000].map((mb) => ({ value: String(mb), label: `Maks ${megabytes(mb)}` }))}
+            />
+          ) : null}
+          <Button
+            title="Hapus terjemahan di HP"
+            kind="secondary"
+            disabled={!phoneCache?.chapters}
+            onPress={() => {
+              clearChapterCache();
+              setPhoneCache({ chapters: 0, mb: 0 });
+            }}
+          />
         </Section>
 
       </ScrollView>

@@ -9,6 +9,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { ShareHandler } from '@/components/ShareHandler';
 import { useColors } from '@/components/ui';
+import { loadChapterCache } from '@/lib/chapterCache';
 import { cleanTempFiles } from '@/lib/cleanup';
 import { SettingsProvider } from '@/lib/settings';
 
@@ -37,6 +38,8 @@ function RootStack() {
 
 // Startup cleanup
 cleanTempFiles();
+// Read the phone translation index early, so a chapter read before opens at once
+void loadChapterCache();
 // Logo stays up until the first screen has drawn
 SplashScreen.preventAutoHideAsync().catch(() => {});
 SplashScreen.setOptions({ fade: true, duration: 250 });

@@ -15,6 +15,10 @@ export interface Settings {
   readerMode: ReaderMode;
   /** In-app browser ad blocking */
   adBlock: boolean;
+  /** Keep translated chapters on the phone */
+  cacheTranslations: boolean;
+  /** Size limit for those, in MB */
+  cacheLimitMb: number;
 }
 
 /** Rawlate backend on Railway. Used when no address has been saved. */
@@ -30,6 +34,8 @@ export const DEFAULT_SETTINGS: Settings = {
   font: '',
   readerMode: 'vertical',
   adBlock: true,
+  cacheTranslations: true,
+  cacheLimitMb: 300,
 };
 
 const STORAGE_KEY = 'rawlate.settings';

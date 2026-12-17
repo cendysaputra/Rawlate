@@ -8,15 +8,16 @@ from datetime import datetime, timezone
 from typing import Any
 
 from pydantic import BaseModel, Field
-from sqlmodel import Session, col, select
+from sqlmodel import Session, col, func, select
 
 from app.models import GlossaryEntry, Job, Page, PageCache, Title
-from app.pipeline.schemas import HonorificMode, SourceLang, TranslationOptions
+from app.pipeline.prompt import relevant_terms
+from app.pipeline.schemas import GlossaryTerm, HonorificMode, SourceLang, TranslationOptions
 from app.services.glossary import get_or_create_title, terms_for_title
 from app.services.series import series_from_title
 from app.services.storage import PageFile, Storage, sha256
 
-CACHE_VERSION = "6"  # bump to invalidate
+CACHE_VERSION = "7"  # bump to invalidate
 
 
 class JobOptions(BaseModel):
@@ -116,6 +117,22 @@ def append_pages(session: Session, storage: Storage, job: Job, pages: list[PageF
     return out
 
 
+def find_job_with_images(session: Session, pages: list[PageFile]) -> Job | None:
+    """A job that is not failed and has exactly these images, in this order (same chapter, other link)."""
+    if not pages:
+        return None
+    hashes = [sha256(p.data) for p in pages]
+    firsts = session.exec(select(Page).where(Page.image_hash == hashes[0], Page.index == 1))
+    for first in firsts:
+        job = session.get(Job, first.job_id)
+        if job is None or job.status == "failed" or job.stage in ("fetching", "downloading"):
+            continue
+        rows = session.exec(select(Page.image_hash).where(Page.job_id == job.id).order_by(col(Page.index)))
+        if list(rows) == hashes:
+            return job
+    return None
+
+
 def job_options(job: Job) -> JobOptions:
     return JobOptions.model_validate_json(job.options_json)
 
@@ -142,16 +159,34 @@ def translation_options(session: Session, job: Job) -> TranslationOptions:
 
 
 def cache_key(image_hash: str, options: TranslationOptions, *, font: str | None, provider: str, model: str) -> str:
-    """Page cache key."""
+    """Page cache key.
+
+    The glossary is left out: it grows with every chapter of a series, so a hit is
+    checked against the terms on that page instead (see page_terms).
+    """
     fingerprint = {
         "v": CACHE_VERSION,
         "image": image_hash,
-        "options": options.model_dump(mode="json"),
+        "options": options.model_dump(mode="json", exclude={"glossary"}),
         "font": font,
         "provider": provider,
         "model": model,
     }
     return sha256(json.dumps(fingerprint, sort_keys=True, ensure_ascii=False).encode())
+
+
+def page_terms(glossary: list[GlossaryTerm], texts: list[str]) -> str:
+    """Glossary terms on a page, as stable JSON: a cached page is only reused while these stay the same."""
+    terms = sorted({(t.source, t.target) for t in relevant_terms(glossary, texts)})
+    return json.dumps(terms, ensure_ascii=False)
+
+
+def cache_stats(session: Session) -> dict[str, Any]:
+    """Pages in the shared cache, their size and how often they were reused."""
+    pages, size, hits = session.exec(
+        select(func.count(), func.coalesce(func.sum(PageCache.size_bytes), 0), func.coalesce(func.sum(PageCache.hits), 0))
+    ).one()
+    return {"pages": pages, "size_mb": round(size / 1_048_576, 1), "reused": hits}
 
 
 def refresh_job_status(session: Session, job: Job) -> None:

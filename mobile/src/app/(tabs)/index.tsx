@@ -19,6 +19,19 @@ import {
 } from '@/components/WebViewCompat';
 import { buildAdblockScript, decideNavigation, decidePopup, GRACE_MS, type NavIntent } from '@/lib/adblock';
 import { addPages, api, ApiError, authHeaders, createJob, pageImageUrl, resultType, wakeServer } from '@/lib/api';
+import {
+  cachedChapterByJob,
+  cachedChapterByUrl,
+  cachedPageUri,
+  forgetChapter,
+  jobFromCache,
+  keepPage,
+  loadChapterCache,
+  markChapterUsed,
+  rememberChapter,
+  trimChapterCache,
+} from '@/lib/chapterCache';
+import { isComplete } from '@/lib/chapterCacheIndex';
 import { clockTime } from '@/lib/format';
 import { useFolders } from '@/lib/folders';
 import { seriesForChapter } from '@/lib/library';
@@ -54,7 +67,7 @@ type Phase =
   | { kind: 'fetching' }
   | { kind: 'uploading'; progress: number }
   | { kind: 'translating'; job: Job; replaced: number; overlaid: number }
-  | { kind: 'done'; job: Job; showing: boolean; scanned: number };
+  | { kind: 'done'; job: Job; showing: boolean; scanned: number; local?: boolean };
 
 const ACTIVE = new Set(['queued', 'processing']);
 /** A job reopened in a paged viewer: ask the server which pages these few images are */
@@ -302,15 +315,27 @@ function NativeBrowser() {
     token: number,
   ) => {
     const { ext, mime } = resultType(version);
-    const dir = new Directory(Paths.cache, 'browser-result');
-    if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
-    const file = await File.downloadFileAsync(
-      pageImageUrl(settings, job.id, pageIndex, version),
-      new File(dir, `${job.id}-${pageIndex}.${ext}`),
-      { headers: authHeaders(settings), idempotent: true },
-    );
-    const b64 = await file.base64();
-    file.delete();
+    // Already on the phone: no download
+    const local = settings.cacheTranslations ? cachedPageUri(job.id, pageIndex, version) : null;
+    let b64: string;
+    if (local) {
+      b64 = await new File(local).base64();
+    } else {
+      const dir = new Directory(Paths.cache, 'browser-result');
+      if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
+      const file = await File.downloadFileAsync(
+        pageImageUrl(settings, job.id, pageIndex, version),
+        new File(dir, `${job.id}-${pageIndex}.${ext}`),
+        { headers: authHeaders(settings), idempotent: true },
+      );
+      b64 = await file.base64();
+      // Keep it for next time; without a chapter entry or a version it is just deleted
+      const kept =
+        settings.cacheTranslations && version && cachedChapterByJob(job.id)
+          ? await keepPage(job.id, pageIndex, version, file).catch(() => null)
+          : null;
+      if (!kept && file.exists) file.delete();
+    }
     if (token !== run.current) return; // page changed
     inject(runReplace(mode, k, `data:${mime};base64,${b64}`, total));
   };
@@ -363,8 +388,21 @@ function NativeBrowser() {
     return res;
   };
 
+  /** Note the chapter in the phone cache, so its pages can be kept. */
+  const remember = (job: Job, pageUrl: string) => {
+    if (!settings.cacheTranslations) return;
+    rememberChapter({
+      jobId: job.id,
+      sourceUrl: normalizeSourceUrl(pageUrl),
+      name: job.name,
+      totalPages: job.total_pages,
+      stitched: isStitched(job),
+    });
+  };
+
   /** Map the scanned images to the job's pages, then watch it. */
   const begin = async (job: Job, scan: Scan, token: number) => {
+    remember(job, scan.pageUrl);
     const pages = job.pages ?? [];
     slots.current.clear();
     pageOfSrc.current.clear();
@@ -466,6 +504,9 @@ function NativeBrowser() {
       }
       if (token !== run.current) return;
       if (finished) {
+        // Final page count, for chapters that grew while being read
+        remember(job, job.source_url ?? follow.current?.pageUrl ?? '');
+        if (settings.cacheTranslations) trimChapterCache(settings.cacheLimitMb, job.id);
         setPhase({ kind: 'done', job, showing: shown.size > 0, scanned: scannedCount });
         return;
       }
@@ -500,11 +541,60 @@ function NativeBrowser() {
     });
   };
 
+  /** A chapter read before: show the copy on the phone at once, without waking the server. */
+  const showFromPhone = async (scan: Scan, token: number): Promise<boolean> => {
+    if (!settings.cacheTranslations) return false;
+    await loadChapterCache();
+    const cached = cachedChapterByUrl(normalizeSourceUrl(scan.pageUrl));
+    // Each image needs its page, unless the results replace the whole chapter
+    if (!cached || !isComplete(cached) || (!cached.stitched && cached.pages.length !== scan.images.length)) return false;
+    const job = jobFromCache(cached);
+    slots.current.clear();
+    pageOfSrc.current.clear();
+    shownSlots.current.clear();
+    boxedSlots.current.clear();
+    follow.current = null;
+    try {
+      for (const [k, page] of cached.pages.entries()) {
+        if (cached.stitched) await injectResult(job, page.index, page.version, 'insert', k, cached.pages.length, token);
+        else await injectResult(job, page.index, page.version, 'swap', scan.images[k].i, 0, token);
+        if (token !== run.current) return true;
+        shownSlots.current.add(cached.stitched ? k : scan.images[k].i);
+      }
+    } catch {
+      inject(runRestore()); // a file went missing: start over with the server
+      shownSlots.current.clear();
+      return false;
+    }
+    markChapterUsed(job.id);
+    setPhase({ kind: 'done', job, showing: true, scanned: scan.images.length, local: true });
+    void checkWithServer(job, scan, token);
+    return true;
+  };
+
+  /** After showing the phone copy: redraw pages the server rendered again since. */
+  const checkWithServer = async (local: Job, scan: Scan, token: number) => {
+    try {
+      const fresh = await api.job(settings, local.id);
+      if (token !== run.current) return;
+      const saved = new Map((local.pages ?? []).map((p) => [p.index, p.version]));
+      const changed =
+        fresh.total_pages !== local.total_pages ||
+        (fresh.pages ?? []).some((p) => p.status === 'done' && p.version !== saved.get(p.index));
+      if (changed) await begin(fresh, scan, token);
+    } catch (e) {
+      // Deleted on the server: what is on screen stays, the copy goes
+      if (e instanceof ApiError && e.status === 404) forgetChapter(local.id);
+    }
+  };
+
   /** Reuse or upload. */
   const translate = async (scan: Scan, useStitch: boolean) => {
     // New run: a second tap replaces the first
     const token = ++run.current;
     setError(null);
+    if (await showFromPhone(scan, token).catch(() => false)) return;
+    if (token !== run.current) return;
     setPhase({ kind: 'downloading', done: 0, total: scan.images.length });
     try {
       await wakeServer(settings, () => {
@@ -1046,6 +1136,7 @@ function DockAction({
       const j = phase.job;
       return (
         <>
+          {phase.local && phase.showing ? <LocalMark /> : null}
           {phase.showing ? (
             <Pill title="Asli" icon="image-outline" label="Lihat asli" onPress={() => onRestore(j)} />
           ) : (
@@ -1061,6 +1152,16 @@ function DockAction({
       );
     }
   }
+}
+
+/** The translation on screen came from the phone, not the server. */
+function LocalMark() {
+  const c = useColors();
+  return (
+    <View accessible accessibilityLabel="Terjemahan dari HP" style={styles.localMark}>
+      <Ionicons name="phone-portrait-outline" size={14} color={c.muted} />
+    </View>
+  );
 }
 
 /** Card over the page for what needs an answer: an error, or the images found. */
@@ -1157,6 +1258,7 @@ const styles = StyleSheet.create({
   },
   pillIcon: { width: 34, paddingHorizontal: 0, justifyContent: 'center', flexShrink: 0 },
   pillText: { fontSize: 13, fontWeight: '600', flexShrink: 1 },
+  localMark: { width: 22, height: 34, alignItems: 'center', justifyContent: 'center' },
   progressTrack: { position: 'absolute', left: 0, right: 0, top: 0, height: 2 },
   progressFill: { height: 2 },
   row: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
