@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
-from sqlmodel import Session, select
+from datetime import UTC, datetime
+
+from sqlmodel import Session, col, select
 
 from app.models import GlossaryEntry, Title
 from app.pipeline.schemas import GlossaryTerm
 from app.services.series import series_key
+
+# Learned terms kept per series; new ones beyond this are dropped
+MAX_AUTO_TERMS = 300
+MAX_TERM_LEN = 80
 
 
 def get_or_create_title(session: Session, name: str, source_lang: str | None = None) -> Title:
@@ -40,10 +46,47 @@ def upsert_entry(session: Session, title: Title, source: str, target: str, note:
     else:
         entry.target = target
         entry.note = note
+    # Saved by the user: no longer a learned guess
+    entry.auto = False
+    entry.updated_at = datetime.now(UTC)
     session.add(entry)
     session.commit()
     session.refresh(entry)
     return entry
+
+
+def learn_terms(session: Session, title: Title, terms: list[GlossaryTerm]) -> int:
+    """Add names the LLM used on a page as learned terms; returns how many are new.
+
+    Terms the user saved are never changed, and a learned term keeps its first
+    translation, so a name stays the same in later chapters.
+    """
+    assert title.id is not None
+    existing = {e.source: e for e in session.exec(select(GlossaryEntry).where(GlossaryEntry.title_id == title.id))}
+    auto_count = sum(e.auto for e in existing.values())
+    stamp = datetime.now(UTC)
+    added = 0
+    for term in terms:
+        source, target = term.source.strip(), term.target.strip()
+        if not source or not target or len(source) > MAX_TERM_LEN or len(target) > MAX_TERM_LEN:
+            continue
+        if source.casefold() == target.casefold():
+            continue  # nothing to keep consistent
+        entry = existing.get(source)
+        if entry is not None:
+            entry.hits += 1
+            entry.updated_at = stamp
+            session.add(entry)
+            continue
+        if auto_count >= MAX_AUTO_TERMS:
+            continue
+        entry = GlossaryEntry(title_id=title.id, source=source, target=target, auto=True, hits=1, updated_at=stamp)
+        session.add(entry)
+        existing[source] = entry
+        auto_count += 1
+        added += 1
+    session.commit()
+    return added
 
 
 def delete_entry(session: Session, title: Title, source: str) -> bool:
@@ -60,7 +103,7 @@ def delete_entry(session: Session, title: Title, source: str) -> bool:
 def list_entries(session: Session, title: Title) -> list[GlossaryEntry]:
     return list(
         session.exec(
-            select(GlossaryEntry).where(GlossaryEntry.title_id == title.id).order_by(GlossaryEntry.source)
+            select(GlossaryEntry).where(GlossaryEntry.title_id == title.id).order_by(col(GlossaryEntry.source))
         )
     )
 
