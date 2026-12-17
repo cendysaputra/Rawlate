@@ -17,7 +17,7 @@ from pydantic import ValidationError
 
 from app.config import Settings, get_settings
 from app.pipeline.errors import RateLimitedError
-from app.pipeline.prompt import build_retry_note, build_system_prompt, build_user_prompt
+from app.pipeline.prompt import build_retry_note, build_system_prompt, build_user_prompt, relevant_terms
 from app.pipeline.schemas import (
     TRANSLATION_JSON_SCHEMA,
     TextItem,
@@ -112,6 +112,10 @@ class LLMTranslator(ABC):
         if not items:
             return ["" for _ in texts]
 
+        if options.glossary:
+            # Only the terms on this page, so a long series glossary keeps the prompt small
+            page_terms = relevant_terms(options.glossary, [it.text for it in items], self.settings.glossary_prompt_limit)
+            options = options.model_copy(update={"glossary": page_terms})
         system = build_system_prompt(options)
         user = build_user_prompt(items, options)
         expected_ids = [it.id for it in items]
