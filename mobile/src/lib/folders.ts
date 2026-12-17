@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 import { loadJson, saveJson } from './jsonStore';
 import { EMPTY_FOLDERS, type FolderState } from './library';
@@ -19,29 +19,41 @@ function clean(raw: unknown): FolderState {
   return { assign: pick(r.assign), merge: pick(r.merge) };
 }
 
-/** Manual Pustaka folders, kept on the device. */
+// One copy for every screen: the browser files new chapters by the folders Pustaka sets
+let current: FolderState = EMPTY_FOLDERS;
+let loading: Promise<void> | null = null;
+let touched = false;
+const listeners = new Set<(s: FolderState) => void>();
+
+function publish(next: FolderState): void {
+  current = next;
+  listeners.forEach((l) => l(next));
+}
+
+function load(): Promise<void> {
+  loading ??= loadJson<unknown>(STORE, EMPTY_FOLDERS).then((raw) => {
+    if (!touched) publish(clean(raw)); // keep newer changes
+  });
+  return loading;
+}
+
+/** Manual Pustaka folders, kept on the device and shared by all screens. */
 export function useFolders(): [FolderState, (next: (s: FolderState) => FolderState) => void] {
-  const [state, setState] = useState<FolderState>(EMPTY_FOLDERS);
-  const current = useRef<FolderState>(EMPTY_FOLDERS);
-  const touched = useRef(false);
+  const [state, setState] = useState<FolderState>(current);
 
   useEffect(() => {
-    let alive = true;
-    loadJson<unknown>(STORE, EMPTY_FOLDERS).then((raw) => {
-      if (!alive || touched.current) return; // keep newer changes
-      current.current = clean(raw);
-      setState(current.current);
-    });
+    listeners.add(setState);
+    setState(current);
+    void load();
     return () => {
-      alive = false;
+      listeners.delete(setState);
     };
   }, []);
 
   const change = useCallback((next: (s: FolderState) => FolderState) => {
-    touched.current = true;
-    current.current = next(current.current);
-    setState(current.current);
-    void saveJson(STORE, current.current);
+    touched = true;
+    publish(next(current));
+    void saveJson(STORE, current);
   }, []);
 
   return [state, change];
