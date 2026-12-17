@@ -59,3 +59,14 @@ test('failed sends are explained, and 403 stops further tries', () => {
   assert.equal(a.describeAheadFailure(0, 'Tidak bisa terhubung').reason, 'Tidak bisa terhubung');
   assert.match(a.describeAheadFailure(500, '').reason, /Gagal/);
 });
+
+test('the next button shows how far the next chapter got', () => {
+  assert.deepEqual(a.nextButton('ready'), {
+    icon: 'play-skip-forward',
+    primary: true,
+    label: 'Chapter berikutnya, terjemahannya siap',
+  });
+  assert.equal(a.nextButton('sending').icon, 'hourglass-outline');
+  assert.equal(a.nextButton('waiting').primary, false);
+  for (const status of [null, 'failed', 'skipped']) assert.equal(a.nextButton(status).label, 'Chapter berikutnya', String(status));
+});
