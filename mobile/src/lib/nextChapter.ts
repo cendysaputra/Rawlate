@@ -53,3 +53,19 @@ export function nextChapterFromHtml(html: string, pageUrl: string): string | nul
   }
   return pickNextChapter(links, pageUrl);
 }
+
+/** Text of the page's <title>, as the in-page scan reports document.title. */
+export function pageTitleFromHtml(html: string): string {
+  const m = html.match(/<title\b[^>]*>([\s\S]*?)<\/title\s*>/i);
+  if (!m) return '';
+  return m[1]
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#0*39;|&apos;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 200);
+}

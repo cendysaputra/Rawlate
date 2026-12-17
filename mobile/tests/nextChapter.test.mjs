@@ -35,3 +35,8 @@ test('next chapter link from HTML', () => {
   assert.equal(next.nextChapterFromHtml('<a href="https://other.test/x">Next chapter</a>', page), null);
   assert.equal(next.nextChapterFromHtml('', page), null);
 });
+
+test('page title from HTML', () => {
+  assert.equal(next.pageTitleFromHtml('<head><title>\n Solo Leveling Chapter 13 &amp; more | Site </title></head>'), 'Solo Leveling Chapter 13 & more | Site');
+  assert.equal(next.pageTitleFromHtml('<p>no title</p>'), '');
+});
