@@ -18,6 +18,7 @@ import { PageImage } from '@/components/PageImage';
 import { ZoomableView } from '@/components/ZoomableView';
 import { api, authHeaders, originalImageUrl, pageImageUrl } from '@/lib/api';
 import { usePolling } from '@/lib/hooks';
+import { cachedPageUri, loadChapterCache } from '@/lib/chapterCache';
 import { offlinePageUri, readOffline, type OfflineMeta } from '@/lib/offline';
 import { nearbyPages } from '@/lib/prefetch';
 import { useSettings } from '@/lib/settings';
@@ -41,8 +42,13 @@ export default function ReaderScreen() {
   const [offline, setOffline] = useState<OfflineMeta | null>(null);
   const listRef = useRef<FlatList<PageInfo>>(null);
 
+  const [phoneCacheReady, setPhoneCacheReady] = useState(false);
+
   useEffect(() => {
     readOffline(id).then(setOffline).catch(() => undefined);
+    loadChapterCache()
+      .then(() => setPhoneCacheReady(true))
+      .catch(() => undefined);
   }, [id]);
 
   const { data, error } = usePolling(() => api.job(settings, id), {
@@ -68,9 +74,12 @@ export default function ReaderScreen() {
         const savedVersion = offline.job.pages?.find((x) => x.index === p.index)?.version;
         if (local && (usingOffline || savedVersion === p.version)) return local;
       }
+      // Kept by the browser: same version, no download
+      const kept = phoneCacheReady ? cachedPageUri(id, p.index, p.version) : null;
+      if (kept) return kept;
       return pageImageUrl(settings, id, p.index, p.version);
     },
-    [showOriginal, usingOffline, settings, id, offline],
+    [showOriginal, usingOffline, settings, id, offline, phoneCacheReady],
   );
 
   // Warm the originals near the page being read, so the switch is instant.
