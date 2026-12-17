@@ -407,6 +407,7 @@ function JobRow({
             <Badge text={`${job.done_pages}/${job.total_pages} hlm`} />
             {job.failed_pages ? <Badge text={`${job.failed_pages} gagal`} color={c.danger} /> : null}
             {offline ? <Badge text="offline" color={c.ok} /> : null}
+            {job.prefetch ? <Badge text="disiapkan" color={c.accent} /> : null}
             {job.source !== 'upload' ? <Badge text={job.source} /> : null}
           </View>
           {ACTIVE.has(job.status) ? <ProgressBar value={job.progress} /> : null}
