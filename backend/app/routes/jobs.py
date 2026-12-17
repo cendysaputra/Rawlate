@@ -55,6 +55,16 @@ MAX_NAME_LEN = 200
 MAX_URL_LEN = 2000
 
 
+def _next_url(raw: str | None) -> str | None:
+    """Next chapter link from the client: http(s) only, normalized like source URLs."""
+    url = (raw or "").strip()
+    if not url:
+        return None
+    if len(url) > MAX_URL_LEN or not re.match(r"https?://", url, re.IGNORECASE):
+        raise HTTPException(422, "next_url must be an http(s) URL")
+    return normalize_source_url(url)
+
+
 def _default_name(files: list[UploadFile]) -> str:
     first = files[0].filename or "Chapter"
     stem = PurePosixPath(first).stem
@@ -79,6 +89,7 @@ async def create(
     source: Annotated[str, Form()] = "upload",
     source_url: Annotated[str | None, Form()] = None,
     stitch: Annotated[bool, Form(description="Restitch webtoon strips")] = False,
+    next_url: Annotated[str | None, Form(description="Next chapter link")] = None,
 ) -> dict[str, Any]:
     try:
         options = JobOptions(
@@ -107,6 +118,7 @@ async def create(
     for label, value in (("name", name), ("title", title)):
         if value and len(value) > MAX_NAME_LEN:
             raise HTTPException(422, f"{label} is too long (max {MAX_NAME_LEN} characters)")
+    next_link = _next_url(next_url)
 
     limit = settings.max_upload_mb * 1024 * 1024
     raw: list[tuple[str, bytes]] = []
@@ -135,6 +147,7 @@ async def create(
         title=title,
         source=source,
         source_url=source_url,
+        next_url=next_link,
     )
     worker.wake()
     return job_to_dict(session, job, with_pages=True)
@@ -226,6 +239,7 @@ class FromImages(BaseModel):
     title: str | None = Field(default=None, max_length=MAX_NAME_LEN)
     name: str | None = Field(default=None, max_length=MAX_NAME_LEN)
     stitch: bool = False
+    next_url: str | None = Field(default=None, max_length=MAX_URL_LEN)
 
 
 @router.post("/from-images", status_code=201)
@@ -261,6 +275,7 @@ async def create_from_images(
         raise HTTPException(422, str(e)) from e
     if options.font and options.font not in available_fonts():
         raise HTTPException(422, f"Unknown font: {options.font}")
+    next_link = _next_url(body.next_url)
     _take_image_budget(fetcher, settings)
 
     limit = settings.max_upload_mb * 1024 * 1024
@@ -299,6 +314,7 @@ async def create_from_images(
         title=body.title,
         source="browser",
         source_url=normalize_source_url(page_url),
+        next_url=next_link,
     )
     fetcher.image_budget.cover(job.id)  # more pages for it are free this hour
     worker.wake()
