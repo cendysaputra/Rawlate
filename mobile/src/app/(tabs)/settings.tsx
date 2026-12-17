@@ -213,6 +213,15 @@ export default function SettingsScreen() {
           />
         </Section>
 
+        <Section title="Chapter berikutnya">
+          <Toggle
+            label="Siapkan chapter berikutnya"
+            hint="Selagi kamu baca, chapter berikutnya diterjemahkan di server. Giliran chapter yang sedang dibaca tetap duluan; kuota LLM ikut terpakai."
+            value={settings.prefetchNext}
+            onChange={(v) => update({ prefetchNext: v })}
+          />
+        </Section>
+
         <Section title="Glosarium">
           {titles.length === 0 ? <Body muted>Belum ada judul.</Body> : null}
           {titles.map((t) => (
