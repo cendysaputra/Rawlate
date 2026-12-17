@@ -149,6 +149,18 @@ export const api = {
     request<GlossaryEntry>(c, `/titles/${titleId}/glossary`, { method: 'PUT', ...json(entry) }),
   deleteGlossary: (c: Conn, titleId: number, source: string) =>
     request<void>(c, `/titles/${titleId}/glossary/${encodeURIComponent(source)}`, { method: 'DELETE' }),
+  /** Forget learned terms; the user's own stay. */
+  clearLearned: (c: Conn, titleId: number) =>
+    request<{ deleted: number }>(c, `/titles/${titleId}/glossary`, { method: 'DELETE' }),
+  /** Move a whole series, glossary included, into another one. */
+  mergeTitle: (c: Conn, titleId: number, into: string) =>
+    request<{ id: number; name: string; moved_chapters: number }>(c, `/titles/${titleId}/merge`, {
+      method: 'POST',
+      ...json({ into }),
+    }),
+  /** Put a chapter in a series (null: none). */
+  setJobTitle: (c: Conn, jobId: string, title: string | null) =>
+    request<Job>(c, `/jobs/${jobId}/title`, { method: 'PUT', ...json({ title }) }),
 };
 
 async function appendFile(form: FormData, file: UploadFile): Promise<void> {
