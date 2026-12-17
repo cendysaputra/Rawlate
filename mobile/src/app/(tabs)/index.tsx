@@ -801,6 +801,8 @@ function NativeBrowser() {
   // Next chapter ahead: once this one has all its text, so it never waits behind it
   const aheadUrl = nextUrl ? normalizeSourceUrl(nextUrl) : null;
   const aheadEntry = ahead.entry(aheadUrl);
+  /** This page is a chapter made ahead */
+  const hereEntry = ahead.entry(nav?.url ? normalizeSourceUrl(nav.url) : null);
   useEffect(() => {
     const job = phase.kind === 'translating' || phase.kind === 'done' ? phase.job : null;
     const send = shouldSendAhead({
@@ -1012,6 +1014,7 @@ function NativeBrowser() {
                   configured={configured}
                   nextUrl={nextUrl}
                   nextStatus={aheadEntry?.status ?? null}
+                  readyHere={hereEntry?.status === 'ready'}
                   onScan={startScan}
                   onCancel={cancel}
                   onRestore={(job) => {
@@ -1131,6 +1134,7 @@ function DockAction({
   configured,
   nextUrl,
   nextStatus,
+  readyHere,
   onScan,
   onCancel,
   onRestore,
@@ -1142,6 +1146,8 @@ function DockAction({
   nextUrl: string | null;
   /** How far the next chapter made ahead got */
   nextStatus: AheadStatus | null;
+  /** The page on screen was made ahead and its text is ready */
+  readyHere: boolean;
   onScan: () => void;
   onCancel: () => void;
   onRestore: (job: Job) => void;
@@ -1151,7 +1157,11 @@ function DockAction({
   if (!configured) return <Pill title="Atur server" icon="settings-outline" onPress={() => router.navigate('/settings')} />;
   switch (phase.kind) {
     case 'idle':
-      return <Pill title="Terjemahkan" icon="language-outline" primary onPress={onScan} />;
+      return readyHere ? (
+        <Pill title="Terjemahan siap" icon="checkmark-circle-outline" primary label="Tampilkan terjemahan yang sudah siap" onPress={onScan} />
+      ) : (
+        <Pill title="Terjemahkan" icon="language-outline" primary onPress={onScan} />
+      );
     case 'scanning':
       return <DockStatus text="Mencari gambar…" />;
     case 'waking':
