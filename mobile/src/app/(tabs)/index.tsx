@@ -19,7 +19,17 @@ import {
 } from '@/components/WebViewCompat';
 import { buildAdblockScript, decideNavigation, decidePopup, GRACE_MS, type NavIntent } from '@/lib/adblock';
 import { addPages, api, ApiError, authHeaders, createJob, pageImageUrl, resultType, wakeServer } from '@/lib/api';
-import { cachedChapterByJob, cachedPageUri, keepPage, rememberChapter } from '@/lib/chapterCache';
+import {
+  cachedChapterByJob,
+  cachedChapterByUrl,
+  cachedPageUri,
+  jobFromCache,
+  keepPage,
+  loadChapterCache,
+  markChapterUsed,
+  rememberChapter,
+} from '@/lib/chapterCache';
+import { isComplete } from '@/lib/chapterCacheIndex';
 import { clockTime } from '@/lib/format';
 import { useFolders } from '@/lib/folders';
 import { seriesForChapter } from '@/lib/library';
@@ -528,11 +538,43 @@ function NativeBrowser() {
     });
   };
 
+  /** A chapter read before: show the copy on the phone at once, without waking the server. */
+  const showFromPhone = async (scan: Scan, token: number): Promise<boolean> => {
+    if (!settings.cacheTranslations) return false;
+    await loadChapterCache();
+    const cached = cachedChapterByUrl(normalizeSourceUrl(scan.pageUrl));
+    // Each image needs its page, unless the results replace the whole chapter
+    if (!cached || !isComplete(cached) || (!cached.stitched && cached.pages.length !== scan.images.length)) return false;
+    const job = jobFromCache(cached);
+    slots.current.clear();
+    pageOfSrc.current.clear();
+    shownSlots.current.clear();
+    boxedSlots.current.clear();
+    follow.current = null;
+    try {
+      for (const [k, page] of cached.pages.entries()) {
+        if (cached.stitched) await injectResult(job, page.index, page.version, 'insert', k, cached.pages.length, token);
+        else await injectResult(job, page.index, page.version, 'swap', scan.images[k].i, 0, token);
+        if (token !== run.current) return true;
+        shownSlots.current.add(cached.stitched ? k : scan.images[k].i);
+      }
+    } catch {
+      inject(runRestore()); // a file went missing: start over with the server
+      shownSlots.current.clear();
+      return false;
+    }
+    markChapterUsed(job.id);
+    setPhase({ kind: 'done', job, showing: true, scanned: scan.images.length });
+    return true;
+  };
+
   /** Reuse or upload. */
   const translate = async (scan: Scan, useStitch: boolean) => {
     // New run: a second tap replaces the first
     const token = ++run.current;
     setError(null);
+    if (await showFromPhone(scan, token).catch(() => false)) return;
+    if (token !== run.current) return;
     setPhase({ kind: 'downloading', done: 0, total: scan.images.length });
     try {
       await wakeServer(settings, () => {

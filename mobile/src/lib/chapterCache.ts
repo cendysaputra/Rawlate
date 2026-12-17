@@ -15,6 +15,7 @@ import {
   type CachedChapter,
   type CacheIndex,
 } from './chapterCacheIndex';
+import type { Job } from './types';
 
 // Translated chapters kept on the phone, so a chapter read before opens without the server.
 // Kept in the cache folder: the system may clear it when space runs low, and the index copes.
@@ -138,4 +139,38 @@ export function clearChapterCache(): void {
   index = EMPTY_INDEX;
   const dir = new Directory(Paths.cache, ROOT);
   if (dir.exists) dir.delete();
+}
+
+/** A finished job built from the phone copy, for showing it before the server answers. */
+export function jobFromCache(chapter: CachedChapter): Job {
+  const at = new Date(chapter.usedAt || Date.now()).toISOString();
+  return {
+    id: chapter.jobId,
+    name: chapter.name,
+    title: null,
+    source: 'browser',
+    source_url: chapter.sourceUrl || null,
+    options: { source_lang: 'auto', honorifics: 'keep', translate_sfx: false, instructions: null, font: null, model: null },
+    status: 'done',
+    total_pages: chapter.totalPages,
+    done_pages: chapter.pages.length,
+    failed_pages: 0,
+    progress: 1,
+    error: null,
+    stage: 'done',
+    created_at: at,
+    updated_at: at,
+    pages: chapter.pages.map((p) => ({
+      index: p.index,
+      name: chapter.stitched ? `strip-${String(p.index).padStart(3, '0')}.png` : `${p.index}`,
+      status: 'done',
+      error: null,
+      seconds: null,
+      from_cache: true,
+      edited: false,
+      version: p.version,
+      rerender_pending: false,
+      overlay: true,
+    })),
+  };
 }
