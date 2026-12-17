@@ -121,7 +121,7 @@ export default function ReaderScreen() {
     if (!job || !nextLink || !nearEnd || usingOffline) return;
     const send = shouldSendAhead({
       enabled: settings.prefetchNext,
-      serverAllows: !aheadServerOff(),
+      serverAllows: !aheadServerOff(settings.serverUrl),
       nextUrl: nextLink,
       current: job,
       entry: nextEntry,

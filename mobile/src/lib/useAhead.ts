@@ -51,8 +51,20 @@ async function poll(conn: Pick<Settings, 'serverUrl' | 'apiKey'>, url: string, j
   }
 }
 
+/** Server the entries belong to: another server knows none of these jobs. */
+let server = '';
+
+function switchServer(serverUrl: string): void {
+  if (serverUrl === server) return;
+  server = serverUrl;
+  serverOff = false;
+  entries = [];
+  listeners.forEach((l) => l(entries));
+}
+
 /** Send a next chapter and follow it until its text is ready. */
 export async function startAhead(settings: Settings, req: AheadRequest): Promise<void> {
+  switchServer(settings.serverUrl);
   const before = findEntry(entries, req.url);
   if (before && (before.status === 'sending' || before.status === 'waiting' || before.status === 'ready')) return;
   const attempts = (before?.attempts ?? 0) + 1;
@@ -72,8 +84,8 @@ export async function startAhead(settings: Settings, req: AheadRequest): Promise
   if (status === 'waiting') void poll(settings, req.url, res.job.id);
 }
 
-export function aheadServerOff(): boolean {
-  return serverOff;
+export function aheadServerOff(serverUrl?: string): boolean {
+  return serverOff && (serverUrl === undefined || serverUrl === server);
 }
 
 /** Entries as React state. */

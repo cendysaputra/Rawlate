@@ -807,7 +807,7 @@ function NativeBrowser() {
     const job = phase.kind === 'translating' || phase.kind === 'done' ? phase.job : null;
     const send = shouldSendAhead({
       enabled: settings.prefetchNext && configured,
-      serverAllows: !aheadServerOff(),
+      serverAllows: !aheadServerOff(settings.serverUrl),
       nextUrl: aheadUrl,
       current: job,
       entry: aheadEntry,
