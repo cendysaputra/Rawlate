@@ -107,3 +107,22 @@ def test_merge_keeps_the_users_version(tmp_path: Path) -> None:
         assert entry.target == "Jin-woo" and not entry.auto and entry.hits == 1
         assert find_title(s, "Old") is None
         assert merge_titles(s, new, new) == 0
+
+
+def test_migration_adds_cache_columns(tmp_path: Path) -> None:
+    import sqlite3
+
+    path = tmp_path / "old.db"
+    con = sqlite3.connect(path)
+    con.execute(
+        "CREATE TABLE pagecache (key VARCHAR PRIMARY KEY, result_path VARCHAR NOT NULL,"
+        " regions_json VARCHAR NOT NULL, created_at DATETIME NOT NULL)"
+    )
+    con.execute("PRAGMA user_version = 7")
+    con.commit()
+    con.close()
+    get_engine(f"sqlite:///{path}")
+    con = sqlite3.connect(path)
+    cols = {row[1] for row in con.execute("PRAGMA table_info(pagecache)")}
+    assert {"terms_json", "size_bytes", "hits", "last_used_at"} <= cols
+    con.close()

@@ -94,4 +94,8 @@ class PageCache(SQLModel, table=True):
     key: str = Field(primary_key=True)
     result_path: str
     regions_json: str
+    terms_json: str | None = Field(default=None, description="Glossary terms on the page when it was translated")
+    size_bytes: int = Field(default=0, description="Result file size")
+    hits: int = Field(default=0, description="Times the result was reused")
     created_at: datetime = Field(default_factory=_now)
+    last_used_at: datetime | None = Field(default=None, index=True)
