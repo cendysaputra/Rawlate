@@ -81,6 +81,26 @@ async def test_translate_page_ignores_mismatched_bubble_flags() -> None:
     assert "balon" not in fake.prompts[0]
 
 
+async def test_prompt_only_carries_terms_on_the_page() -> None:
+    fake = FakeTranslator([_resp({0: "Jin-woo, lari!"})])
+    glossary = [
+        GlossaryTerm(source="성진우", target="Sung Jin-woo"),
+        GlossaryTerm(source="유진호", target="Yoo Jin-ho"),
+        GlossaryTerm(source="헌터", target="Hunter"),
+    ]
+    await fake.translate_page(["성진우, 도망쳐!"], TranslationOptions(source_lang="ko", glossary=glossary))
+    assert "Sung Jin-woo" in fake.prompts[0]
+    assert "Yoo Jin-ho" not in fake.prompts[0] and "Hunter" not in fake.prompts[0]
+
+
+async def test_prompt_glossary_is_capped() -> None:
+    fake = FakeTranslator([_resp({0: "x"})])
+    fake.settings = Settings(glossary_prompt_limit=1, _env_file=None)
+    glossary = [GlossaryTerm(source="A", target="Alpha"), GlossaryTerm(source="B", target="Beta")]
+    await fake.translate_page(["A B"], TranslationOptions(source_lang="en", glossary=glossary))
+    assert "Alpha" in fake.prompts[0] and "Beta" not in fake.prompts[0]
+
+
 async def test_translate_page_retries_with_feedback() -> None:
     fake = FakeTranslator(["rusak", _resp({0: "Halo"})])
     out = await fake.translate_page(["안녕"], TranslationOptions(source_lang="ko"))
