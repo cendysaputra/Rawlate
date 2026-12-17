@@ -16,7 +16,7 @@ from sqlmodel import Session, col, select
 
 from app.config import Settings
 from app.models import Job, Page, PageCache, Title
-from app.pipeline.errors import RateLimitedError
+from app.pipeline.errors import ProviderBusyError, RateLimitedError
 from app.pipeline.processor import PageProcessor, Region
 from app.pipeline.schemas import GlossaryTerm
 from app.services.glossary import learn_terms
@@ -252,6 +252,7 @@ class Worker:
         from_cache = False
         error: str | None = None
         rate_limited = False
+        busy = False
         held = False
         overlay: dict[str, Any] | None = None
         raw: bytes | None = None
@@ -295,7 +296,8 @@ class Worker:
                     result_rel = self.storage.save_cache(key, data, ext)
                     self._store_cache(key, result_rel, regions, job_id, size=len(data))
         except RateLimitedError as e:
-            logger.warning("Rate limited on %s page %d: deferring", job_id, index)
+            busy = isinstance(e, ProviderBusyError)
+            logger.warning("%s on %s page %d: deferring", "LLM busy" if busy else "Rate limited", job_id, index)
             error = str(e)
             rate_limited = True
         except Exception as e:  # noqa: BLE001
@@ -350,10 +352,8 @@ class Worker:
                 page.deferrals += 1
                 page.retry_at = now() + timedelta(minutes=defer_minutes(page.deferrals))
                 page.status = "queued"
-                page.error = (
-                    f"Tertunda: batas LLM tercapai (429), dicoba lagi otomatis pukul "
-                    f"{page.retry_at:%H:%M} UTC"
-                )
+                reason = "server LLM sedang sibuk" if busy else "batas LLM tercapai (429)"
+                page.error = f"Tertunda: {reason}, dicoba lagi otomatis pukul {page.retry_at:%H:%M} UTC"
             elif rerender:
                 # Keep old result
                 page.status = "done" if page.result_path else "failed"

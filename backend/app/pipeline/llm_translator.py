@@ -16,7 +16,7 @@ import openai
 from pydantic import ValidationError
 
 from app.config import Settings, get_settings
-from app.pipeline.errors import RateLimitedError
+from app.pipeline.errors import ProviderBusyError, RateLimitedError
 from app.pipeline.prompt import (
     build_retry_note,
     build_system_prompt,
@@ -72,25 +72,97 @@ def _load_json(raw: str) -> object:
         raise InvalidOutputError(f"Invalid JSON: {e.msg}") from e
 
 
-def parse_translations(raw: str, expected_ids: list[int]) -> dict[int, str]:
-    """Validate LLM output."""
-    data = _load_json(raw)
+# Names models use in place of the expected keys
+_LIST_KEYS = ("translations", "translation", "results", "items", "data", "output")
+_ID_KEYS = ("id", "index", "idx")
+_TRANSLATION_KEYS = (
+    "translation",
+    "translated",
+    "translated_text",
+    "translation_text",
+    "terjemahan",
+    "target",
+    "output",
+    "result",
+)
+
+
+def _normalize(data: object) -> object:
+    """Map common key variants onto the expected shape; anything unknown is left for validation."""
     if isinstance(data, list):  # bare array
         data = {"translations": data}
+    if not isinstance(data, dict):
+        return data
+    items = next((data[k] for k in _LIST_KEYS if isinstance(data.get(k), list)), None)
+    mapping = data.get("translations")
+    if items is None and isinstance(mapping, dict) and all(isinstance(v, str) for v in mapping.values()):
+        # {"translations": {"0": "Halo", ...}}
+        items = [{"id": k, "translation": v} for k, v in mapping.items()]
+    if items is None:
+        return data
+    fixed: list[object] = []
+    for item in items:
+        if isinstance(item, dict):
+            out = dict(item)
+            if "id" not in out:
+                key = next((k for k in _ID_KEYS if k in out), None)
+                if key is not None:
+                    out["id"] = out[key]
+            if "translation" not in out or not isinstance(out["translation"], str):
+                key = next((k for k in _TRANSLATION_KEYS if isinstance(out.get(k), str)), None)
+                if key is not None:
+                    out["translation"] = out[key]
+                elif "translation" in out and out["translation"] is None:
+                    out["translation"] = ""  # null means nothing to write
+            item = out
+        fixed.append(item)
+    return {**data, "translations": fixed}
+
+
+def _shape_error(e: ValidationError) -> str:
+    err = e.errors()[0]
+    where = ".".join(str(part) for part in err.get("loc", ()))
+    return f"Wrong JSON shape: {err['msg']}" + (f" ({where})" if where else "")
+
+
+def parse_translations(raw: str, expected_ids: list[int], *, lenient: bool = False) -> dict[int, str]:
+    """Validate LLM output.
+
+    `lenient` is for the last attempt: entries without a translation, missing ids and
+    unknown ids no longer fail the page; those texts stay untranslated instead.
+    """
+    data = _normalize(_load_json(raw))
+    if lenient and isinstance(data, dict) and isinstance(data.get("translations"), list):
+        kept = []
+        for item in data["translations"]:
+            if not isinstance(item, dict) or "id" not in item:
+                continue  # nothing to place it by
+            if not isinstance(item.get("translation"), str):
+                item = {**item, "translation": ""}
+            kept.append(item)
+        data = {**data, "translations": kept}
     try:
         parsed = TranslationResponse.model_validate(data)
     except ValidationError as e:
-        raise InvalidOutputError(f"Wrong JSON shape: {e.errors()[0]['msg']}") from e
+        raise InvalidOutputError(_shape_error(e)) from e
 
     result: dict[int, str] = {}
     for item in parsed.translations:
         if item.id in result:
+            if lenient:
+                continue  # keep the first
             raise InvalidOutputError(f"id {item.id} appears more than once")
         result[item.id] = item.translation.strip()
 
     expected = set(expected_ids)
     missing = sorted(expected - result.keys())
     extra = sorted(result.keys() - expected)
+    if lenient:
+        if not expected & result.keys():
+            raise InvalidOutputError("no entry matches the page's ids")
+        if missing or extra:
+            logger.warning("Accepting incomplete LLM output: missing ids %s, unknown ids %s", missing, extra)
+        return {i: result.get(i, "") for i in expected_ids}
     if missing or extra:
         detail = []
         if missing:
@@ -167,9 +239,11 @@ class LLMTranslator(ABC):
             if attempt:
                 self.usage.retries += 1
                 logger.warning("Translation retry %d: %s", attempt, last_error)
+            last_attempt = attempt == self.settings.llm_max_retries
             try:
                 raw = await self._complete_with_backoff(system, prompt)
-                translated = parse_translations(raw, expected_ids)
+                # Last try: an entry or two left empty beats losing the whole page
+                translated = parse_translations(raw, expected_ids, lenient=last_attempt)
             except InvalidOutputError as e:
                 last_error = str(e)
                 continue
@@ -182,18 +256,31 @@ class LLMTranslator(ABC):
             f"LLM output still invalid after {self.settings.llm_max_retries + 1} attempts: {last_error}"
         )
 
+    BACKOFF_SECONDS = 5.0
+
     async def _complete_with_backoff(self, system: str, user: str) -> str:
-        """Extra rate-limit retries."""
-        delay = 5.0
+        """Extra retries for 429 and 5xx on top of the SDK's own quick ones.
+
+        Only the error path waits; a normal request goes straight through.
+        """
         for attempt in range(4):
             try:
                 return await self._complete(system, user)
             except (anthropic.RateLimitError, openai.RateLimitError) as e:
                 if attempt == 3:
                     raise RateLimitedError(f"LLM rate limit (429): {e}") from e
-                wait = delay * (2**attempt) + random.uniform(0, 1)
-                logger.warning("Rate limited, waiting %.0fs", wait)
-                await asyncio.sleep(wait)
+                reason = "Rate limited"
+            except (anthropic.InternalServerError, openai.InternalServerError) as e:
+                # 500/502/503/529: "model is experiencing high demand" and the like
+                if attempt == 3:
+                    raise ProviderBusyError(f"LLM server busy ({e.status_code}): {e}") from e
+                reason = f"LLM server busy ({e.status_code})"
+            except (anthropic.APIConnectionError, openai.APIConnectionError) as e:
+                # Timeouts included; the SDK already retried them, so the page waits in the queue instead
+                raise ProviderBusyError(f"LLM server unreachable or too slow: {type(e).__name__}") from e
+            wait = self.BACKOFF_SECONDS * (2**attempt) + random.uniform(0, 1)
+            logger.warning("%s, waiting %.0fs", reason, wait)
+            await asyncio.sleep(wait)
         raise AssertionError("unreachable")
 
 
@@ -293,27 +380,43 @@ class OpenAICompatTranslator(LLMTranslator):
         self.client = client or openai.AsyncOpenAI(
             api_key=api_key, base_url=base_url, timeout=self.settings.llm_timeout_seconds
         )
-        self._json_mode = True
+        # Output format, strictest first; a server that rejects one drops to the next for good
+        self._formats = list(self.FORMATS)
 
-    async def _create(self, system: str, user: str, *, json_mode: bool) -> Any:
+    FORMATS = ("json_schema", "json_object", "text")
+
+    def _response_format(self, kind: str) -> dict[str, Any] | None:
+        if kind == "json_schema":
+            # Structured output: the server keeps every required field in place
+            schema = TRANSLATION_WITH_NAMES_JSON_SCHEMA if self._want_names else TRANSLATION_JSON_SCHEMA
+            return {"type": "json_schema", "json_schema": {"name": "page_translation", "strict": True, "schema": schema}}
+        if kind == "json_object":
+            return {"type": "json_object"}
+        return None
+
+    async def _create(self, system: str, user: str, *, kind: str) -> Any:
         kwargs: dict[str, Any] = {
             "model": self.model,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
         }
-        if json_mode:
-            kwargs["response_format"] = {"type": "json_object"}
+        response_format = self._response_format(kind)
+        if response_format is not None:
+            kwargs["response_format"] = response_format
         return await self.client.chat.completions.create(**kwargs)
 
     async def _complete(self, system: str, user: str) -> str:
-        try:
-            response = await self._create(system, user, json_mode=self._json_mode)
-        except (openai.BadRequestError, openai.UnprocessableEntityError) as e:
-            if not self._json_mode:
-                raise
-            # No JSON mode
-            logger.warning("%s rejected JSON mode (%s); retrying without it", self.model, e.message)
-            response = await self._create(system, user, json_mode=False)
-            self._json_mode = False
+        while True:
+            kind = self._formats[0]
+            try:
+                response = await self._create(system, user, kind=kind)
+                break
+            except (openai.BadRequestError, openai.UnprocessableEntityError) as e:
+                if len(self._formats) == 1:
+                    raise
+                self._formats.pop(0)
+                logger.warning(
+                    "%s rejected %s output (%s); retrying with %s", self.model, kind, e.message, self._formats[0]
+                )
         self.usage.requests += 1
         if response.usage:
             self.usage.input_tokens += response.usage.prompt_tokens or 0

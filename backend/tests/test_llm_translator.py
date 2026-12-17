@@ -126,6 +126,65 @@ def test_names_must_be_on_the_page_and_used() -> None:
     assert [n.target for n in kept] == ["Sung Jin-woo"]
 
 
+@pytest.mark.parametrize(
+    "data",
+    [
+        {"translations": [{"id": 0, "translated": "Halo"}, {"index": 1, "translation": "Dah"}]},
+        {"results": [{"id": 0, "translation": "Halo"}, {"id": "1", "text": "안녕", "terjemahan": "Dah"}]},
+        {"translations": {"0": "Halo", "1": "Dah"}},
+        {"translation": [{"id": 0, "translation": "Halo"}, {"id": 1, "translation": "Dah"}]},
+    ],
+)
+def test_parse_accepts_common_key_variants(data: dict) -> None:
+    assert parse_translations(json.dumps(data), [0, 1]) == {0: "Halo", 1: "Dah"}
+
+
+def test_parse_null_translation_is_empty() -> None:
+    raw = json.dumps({"translations": [{"id": 0, "translation": None}, {"id": 1, "translation": "Dah"}]})
+    assert parse_translations(raw, [0, 1]) == {0: "", 1: "Dah"}
+
+
+def test_parse_does_not_take_the_source_text_as_translation() -> None:
+    raw = json.dumps({"translations": [{"id": 0, "text": "안녕"}]})
+    with pytest.raises(InvalidOutputError, match=r"Field required \(translations\.0\.translation\)"):
+        parse_translations(raw, [0])
+
+
+def test_parse_error_names_the_missing_field() -> None:
+    with pytest.raises(InvalidOutputError, match=r"Field required \(translations\)"):
+        parse_translations('{"foo": 1}', [0])
+
+
+def test_parse_lenient_fills_gaps() -> None:
+    raw = json.dumps(
+        {"translations": [{"id": 0, "translation": "Halo"}, {"id": 1}, {"translation": "?"}, {"id": 0, "translation": "x"}, {"id": 9, "translation": "?"}]}
+    )
+    with pytest.raises(InvalidOutputError):
+        parse_translations(raw, [0, 1, 2])
+    assert parse_translations(raw, [0, 1, 2], lenient=True) == {0: "Halo", 1: "", 2: ""}
+
+
+def test_parse_lenient_still_needs_something_usable() -> None:
+    with pytest.raises(InvalidOutputError, match="no entry"):
+        parse_translations(json.dumps({"translations": []}), [0, 1], lenient=True)
+    with pytest.raises(InvalidOutputError, match="Wrong JSON shape"):
+        parse_translations('{"foo": 1}', [0], lenient=True)
+
+
+async def test_last_attempt_keeps_the_page_when_one_entry_is_missing() -> None:
+    incomplete = json.dumps({"translations": [{"id": 0, "translation": "Halo"}, {"id": 1}]})
+    fake = FakeTranslator([incomplete, incomplete, incomplete])
+    assert await fake.translate_page(["안녕", "쾅"], TranslationOptions()) == ["Halo", ""]
+    assert fake.usage.retries == 2
+
+
+async def test_earlier_attempts_stay_strict() -> None:
+    incomplete = json.dumps({"translations": [{"id": 0, "translation": "Halo"}, {"id": 1}]})
+    fake = FakeTranslator([incomplete, _resp({0: "Halo", 1: "BRAK"})])
+    assert await fake.translate_page(["안녕", "쾅"], TranslationOptions()) == ["Halo", "BRAK"]
+    assert "translations.1.translation" in fake.prompts[1]
+
+
 async def test_translate_page_learns_names_for_a_series() -> None:
     answer = json.dumps(
         {"translations": [{"id": 0, "translation": "Jin-woo, lari!"}], "names": [{"source": "진우", "target": "Jin-woo"}]}
@@ -382,4 +441,106 @@ async def test_openai_compat_drops_json_mode_when_unsupported() -> None:
     tr = OpenAICompatTranslator(Settings(_env_file=None, llm_provider="openai"), client=client, model="local")  # type: ignore[arg-type]
     assert await tr.translate_page(["你好"], TranslationOptions()) == ["Halo"]
     assert await tr.translate_page(["你好"], TranslationOptions()) == ["Halo"]
-    assert ["response_format" in c for c in calls] == [True, False, False]
+    # json_schema, then json_object, then plain text; plain text sticks for later pages
+    assert ["response_format" in c for c in calls] == [True, True, False, False]
+
+
+async def test_openai_compat_asks_for_structured_output() -> None:
+    calls: list[dict] = []
+
+    async def create(**kwargs: object) -> SimpleNamespace:
+        calls.append(kwargs)
+        return SimpleNamespace(
+            choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content=_resp({0: "Halo"})))],
+            usage=None,
+            model=None,
+        )
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    tr = OpenAICompatTranslator(Settings(_env_file=None, llm_provider="gemini"), client=client, model="gemini-x")  # type: ignore[arg-type]
+    assert await tr.translate_page(["안녕"], TranslationOptions()) == ["Halo"]
+    await tr.translate_page(["진우"], TranslationOptions(title="Solo Leveling"))
+    plain, series = (c["response_format"] for c in calls)
+    assert plain["type"] == "json_schema" and plain["json_schema"]["strict"] is True
+    assert plain["json_schema"]["schema"]["required"] == ["translations"]
+    # A series also asks for the names list
+    assert series["json_schema"]["schema"]["required"] == ["translations", "names"]
+
+
+async def test_openai_compat_keeps_json_object_when_schema_is_rejected() -> None:
+    calls: list[dict] = []
+
+    async def create(**kwargs: object) -> SimpleNamespace:
+        calls.append(kwargs)
+        if kwargs.get("response_format", {}).get("type") == "json_schema":  # type: ignore[union-attr]
+            raise _bad_request(openai.BadRequestError, "json_schema is not supported")
+        return SimpleNamespace(
+            choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content=_resp({0: "Halo"})))],
+            usage=None,
+            model=None,
+        )
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    tr = OpenAICompatTranslator(Settings(_env_file=None, llm_provider="openai"), client=client, model="local")  # type: ignore[arg-type]
+    assert await tr.translate_page(["你好"], TranslationOptions()) == ["Halo"]
+    assert await tr.translate_page(["你好"], TranslationOptions()) == ["Halo"]
+    assert [c["response_format"]["type"] for c in calls] == ["json_schema", "json_object", "json_object"]
+
+
+# --- Busy provider (5xx, timeouts) ---
+
+from app.pipeline.errors import ProviderBusyError, RateLimitedError  # noqa: E402
+
+
+def _status_error(cls: type, status: int, message: str) -> Exception:
+    request = httpx.Request("POST", "https://example.invalid/v1")
+    return cls(message, response=httpx.Response(status, request=request), body={"error": {"message": message}})
+
+
+class FlakyTranslator(LLMTranslator):
+    """Raises the queued errors, then answers."""
+
+    BACKOFF_SECONDS = 0.0
+
+    def __init__(self, errors: list[Exception], answer: str) -> None:
+        super().__init__(Settings(llm_max_retries=2, _env_file=None))
+        self.errors = list(errors)
+        self.answer = answer
+        self.calls = 0
+
+    async def _complete(self, system: str, user: str) -> str:
+        self.calls += 1
+        if self.errors:
+            raise self.errors.pop(0)
+        return self.answer
+
+
+async def test_busy_server_is_retried_with_backoff() -> None:
+    busy = _status_error(openai.InternalServerError, 503, "This model is currently experiencing high demand.")
+    tr = FlakyTranslator([busy, busy], _resp({0: "Halo"}))
+    assert await tr.translate_page(["안녕"], TranslationOptions()) == ["Halo"]
+    assert tr.calls == 3
+
+
+async def test_busy_server_defers_the_page_in_the_end() -> None:
+    busy = _status_error(anthropic.InternalServerError, 529, "Overloaded")
+    tr = FlakyTranslator([busy] * 4, _resp({0: "Halo"}))
+    with pytest.raises(ProviderBusyError, match="529"):
+        await tr.translate_page(["안녕"], TranslationOptions())
+    assert tr.calls == 4
+
+
+async def test_timeout_defers_the_page_without_more_waiting() -> None:
+    timeout = openai.APITimeoutError(request=httpx.Request("POST", "https://example.invalid/v1"))
+    tr = FlakyTranslator([timeout], _resp({0: "Halo"}))
+    with pytest.raises(ProviderBusyError) as info:
+        await tr.translate_page(["안녕"], TranslationOptions())
+    assert isinstance(info.value, RateLimitedError) and tr.calls == 1
+
+
+async def test_rate_limit_still_reports_429() -> None:
+    limited = _status_error(openai.RateLimitError, 429, "quota")
+    tr = FlakyTranslator([limited] * 4, _resp({0: "Halo"}))
+    with pytest.raises(RateLimitedError, match="429") as info:
+        await tr.translate_page(["안녕"], TranslationOptions())
+    assert not isinstance(info.value, ProviderBusyError)
