@@ -40,7 +40,19 @@ def list_titles(session: DB) -> dict[str, Any]:
     for t in titles:
         n_terms = session.exec(select(func.count()).select_from(GlossaryEntry).where(GlossaryEntry.title_id == t.id)).one()
         n_jobs = session.exec(select(func.count()).select_from(Job).where(Job.title_id == t.id)).one()
-        out.append({"id": t.id, "name": t.name, "source_lang": t.source_lang, "terms": n_terms, "chapters": n_jobs})
+        n_learned = session.exec(
+            select(func.count()).select_from(GlossaryEntry).where(GlossaryEntry.title_id == t.id, GlossaryEntry.auto)
+        ).one()
+        out.append(
+            {
+                "id": t.id,
+                "name": t.name,
+                "source_lang": t.source_lang,
+                "terms": n_terms,
+                "learned": n_learned,
+                "chapters": n_jobs,
+            }
+        )
     return {"items": out}
 
 

@@ -300,12 +300,17 @@ def test_worker_learns_names_for_the_series(tmp_path: Path) -> None:
         drain(client)
         titles = client.get("/titles", headers=KEY).json()["items"]
         assert [(t["name"], t["terms"]) for t in titles] == [("Solo Leveling", 1)]
+        assert titles[0]["learned"] == 1
         items = client.get(f"/titles/{titles[0]['id']}/glossary", headers=KEY).json()["items"]
         assert items[0]["source"] == "성진우" and items[0]["target"] == "Sung Jin-woo"
+        assert items[0]["auto"] is True and items[0]["hits"] == 1
+        # Saving it makes it the user's
+        client.put(f"/titles/{titles[0]['id']}/glossary", headers=KEY, json={"source": "성진우", "target": "Jin-woo"})
+        assert client.get(f"/titles/{titles[0]['id']}/glossary", headers=KEY).json()["items"][0]["auto"] is False
         # The next chapter sends it to the LLM
         upload(client, [("2.png", png_bytes("red"))], name="Solo Leveling Chapter 2")
         drain(client)
-        assert proc.calls[-1]["options"].glossary[0].target == "Sung Jin-woo"
+        assert proc.calls[-1]["options"].glossary[0].target == "Jin-woo"
 
 
 def test_stitch_option_merges_webtoon_slices(env: tuple[TestClient, FakeProcessor]) -> None:

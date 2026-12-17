@@ -265,5 +265,12 @@ def job_to_dict(session: Session, job: Job, *, with_pages: bool = False) -> dict
 
 
 def glossary_entry_to_dict(entry: GlossaryEntry) -> dict[str, Any]:
-    return {"id": entry.id, "source": entry.source, "target": entry.target, "note": entry.note}
+    return {
+        "id": entry.id,
+        "source": entry.source,
+        "target": entry.target,
+        "note": entry.note,
+        "auto": entry.auto,
+        "hits": entry.hits,
+    }
 
