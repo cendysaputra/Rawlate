@@ -109,6 +109,7 @@ class Worker:
                         self._last_purge = time.monotonic()
                         try:
                             self.purge_expired()
+                            self.purge_unopened()
                             self.purge_dangling_cache()
                         except Exception:  # noqa: BLE001
                             logger.exception("Job cleanup failed")
@@ -131,6 +132,22 @@ class Worker:
                 delete_job_data(s, self.storage, job)
         if jobs:
             logger.info("Deleted %d jobs older than %d days", len(jobs), days)
+        return len(jobs)
+
+    def purge_unopened(self) -> int:
+        """Delete chapters made ahead that nobody opened within PREFETCH_KEEP_DAYS."""
+        days = self.settings.prefetch_keep_days
+        if days <= 0:
+            return 0
+        cutoff = now() - timedelta(days=days)
+        with Session(self.db) as s:
+            jobs = list(s.exec(select(Job).where(Job.prefetch, col(Job.updated_at) < cutoff)))
+            for job in jobs:
+                if self.current and self.current[0] == job.id:
+                    continue
+                delete_job_data(s, self.storage, job)
+        if jobs:
+            logger.info("Deleted %d chapters made ahead and never opened", len(jobs))
         return len(jobs)
 
     def purge_dangling_cache(self) -> int:
