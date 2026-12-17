@@ -354,6 +354,21 @@ def test_link_job_made_ahead(link_env: tuple[TestClient, list[httpx.Request], di
     assert other.status_code == 429
 
 
+def test_reading_a_chapter_made_ahead_promotes_it(link_env: tuple[TestClient, list[httpx.Request], dict]) -> None:
+    client, _, _ = link_env
+    ahead = {"page_url": PAGE, "image_urls": [f"{CDN}01.png"], "prefetch": True}
+    job = client.post("/jobs/from-images", headers=KEY, json=ahead).json()
+    assert job["prefetch"] is True
+    # The same images asked for reading (another link): same job, now being read
+    read = client.post("/jobs/from-images", headers=KEY, json={**ahead, "page_url": f"{PAGE}?r=1", "prefetch": False})
+    assert read.json()["id"] == job["id"] and read.json()["prefetch"] is False
+    # By link too
+    link = client.post("/jobs/from-url", headers=KEY, json={"url": f"{PAGE}?n=7", "prefetch": True}).json()
+    wait_fetch(client)
+    again = client.post("/jobs/from-url", headers=KEY, json={"url": f"{PAGE}?n=7"}).json()
+    assert again["id"] == link["id"] and again["prefetch"] is False
+
+
 def test_same_site_links_run_one_at_a_time(link_env: tuple[TestClient, list[httpx.Request], dict]) -> None:
     client, requests, behaviour = link_env
     behaviour["slow"] = 0.05
