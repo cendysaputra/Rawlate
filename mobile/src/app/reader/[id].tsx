@@ -18,7 +18,10 @@ import { PageImage } from '@/components/PageImage';
 import { ZoomableView } from '@/components/ZoomableView';
 import { api, authHeaders, originalImageUrl, pageImageUrl } from '@/lib/api';
 import { usePolling } from '@/lib/hooks';
+import { shouldSendAhead } from '@/lib/ahead';
 import { cachedPageUri, loadChapterCache } from '@/lib/chapterCache';
+import { aheadServerOff, startAhead, useAhead } from '@/lib/useAhead';
+import { normalizeSourceUrl } from '@/lib/browserScript';
 import { offlinePageUri, readOffline, type OfflineMeta } from '@/lib/offline';
 import { nearbyPages } from '@/lib/prefetch';
 import { useSettings } from '@/lib/settings';
@@ -98,6 +101,24 @@ export default function ReaderScreen() {
     urls.forEach((u) => prefetched.current.add(u));
     Image.prefetch(urls, { cachePolicy: 'memory-disk', headers }).catch(() => undefined);
   }, [busy, usingOffline, pages, current, settings, id, headers]);
+
+  // Near the end of a chapter, prepare the next one
+  const ahead = useAhead();
+  const nextLink = job?.next_url ? normalizeSourceUrl(job.next_url) : null;
+  const nextEntry = ahead.entry(nextLink);
+  const nearEnd = !!job && job.total_pages > 0 && current >= Math.max(1, job.total_pages - 2);
+  useEffect(() => {
+    if (!job || !nextLink || !nearEnd || usingOffline) return;
+    const send = shouldSendAhead({
+      enabled: settings.prefetchNext,
+      serverAllows: !aheadServerOff(),
+      nextUrl: nextLink,
+      current: job,
+      entry: nextEntry,
+      now: Date.now(),
+    });
+    if (send) void startAhead(settings, { url: nextLink, title: job.title ?? undefined, referer: job.source_url ?? undefined });
+  }, [job, nextLink, nextEntry, nearEnd, usingOffline, settings]);
 
   const changeMode = (m: ReaderMode) => {
     setMode(m);
