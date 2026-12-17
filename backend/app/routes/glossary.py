@@ -9,6 +9,7 @@ from sqlmodel import Session, col, func, select
 from app.models import GlossaryEntry, Job, Title
 from app.routes.deps import get_db
 from app.services.glossary import (
+    clear_learned,
     delete_entry,
     get_or_create_title,
     list_entries,
@@ -102,6 +103,12 @@ def put_entry(title_id: int, body: EntryIn, session: DB) -> dict[str, Any]:
         raise HTTPException(422, "source and target must not be blank")
     entry = upsert_entry(session, title, source, target, (body.note or "").strip() or None)
     return glossary_entry_to_dict(entry)
+
+
+@router.delete("/{title_id}/glossary")
+def remove_learned(title_id: int, session: DB) -> dict[str, Any]:
+    """Forget every learned term of a series; terms the user saved stay."""
+    return {"deleted": clear_learned(session, _load_title(session, title_id))}
 
 
 # Allow slashes

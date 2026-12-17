@@ -301,6 +301,10 @@ def test_worker_learns_names_for_the_series(tmp_path: Path) -> None:
         titles = client.get("/titles", headers=KEY).json()["items"]
         assert [(t["name"], t["terms"]) for t in titles] == [("Solo Leveling", 1)]
         assert titles[0]["learned"] == 1
+        # Forgetting learned terms, then learning again
+        assert client.delete(f"/titles/{titles[0]['id']}/glossary", headers=KEY).json() == {"deleted": 1}
+        upload(client, [("9.png", png_bytes("green"))], name="Solo Leveling Chapter 9")
+        drain(client)
         items = client.get(f"/titles/{titles[0]['id']}/glossary", headers=KEY).json()["items"]
         assert items[0]["source"] == "성진우" and items[0]["target"] == "Sung Jin-woo"
         assert items[0]["auto"] is True and items[0]["hits"] == 1

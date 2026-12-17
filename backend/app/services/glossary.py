@@ -120,6 +120,15 @@ def merge_titles(session: Session, source: Title, target: Title) -> int:
     return len(jobs)
 
 
+def clear_learned(session: Session, title: Title) -> int:
+    """Drop the learned terms of a series; the user's own stay."""
+    entries = list(session.exec(select(GlossaryEntry).where(GlossaryEntry.title_id == title.id, GlossaryEntry.auto)))
+    for entry in entries:
+        session.delete(entry)
+    session.commit()
+    return len(entries)
+
+
 def delete_entry(session: Session, title: Title, source: str) -> bool:
     entry = session.exec(
         select(GlossaryEntry).where(GlossaryEntry.title_id == title.id, GlossaryEntry.source == source)
