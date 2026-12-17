@@ -45,7 +45,11 @@ class FakeEngine:
         if self.error:
             raise self.error
         self.calls.append({"kind": "overlay", "size": image.size, "model": model})
-        return OverlayPage(regions=[Region("a", "b")], overlay={"boxes": [{"x": 1}]})
+        return OverlayPage(
+            regions=[Region("a", "b")],
+            overlay={"boxes": [{"x": 1}]},
+            terms=[GlossaryTerm(source="성진우", target="Sung Jin-woo")],
+        )
 
 
 class FakeCalls:
@@ -110,6 +114,7 @@ def test_llm_env_forwards_only_llm_settings() -> None:
     assert env["LLM_PROVIDER"] == "gemini" and env["LLM_MODEL"] == "gemini-3-flash" and env["LLM_API_KEY"] == "k"
     assert "API_KEY" not in env and "MODAL_TOKEN_SECRET" not in env and "LLM_BASE_URL" not in env
     assert all(isinstance(v, str) for v in env.values())
+    assert env["GLOSSARY_AUTO_LEARN"] == "True" and env["GLOSSARY_PROMPT_LIMIT"] == "60"
 
 
 def test_round_trip_process_and_overlay() -> None:
@@ -124,6 +129,7 @@ def test_round_trip_process_and_overlay() -> None:
     assert call["fixed"] == fixed
     first = asyncio.run(proc.overlay(image, OPTIONS, model=None))
     assert first.overlay == {"boxes": [{"x": 1}]} and first.png is None and first.regions == [Region("a", "b")]
+    assert first.terms == [GlossaryTerm(source="성진우", target="Sung Jin-woo")] and out.terms == []
     # No fixed translations stays None (not an empty list: that would skip the LLM)
     asyncio.run(proc.process(image, OPTIONS))
     assert engine.calls[-1]["fixed"] is None
