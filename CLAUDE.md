@@ -41,14 +41,15 @@ Install app dependencies with `npx expo install <package>` (not npm add) so the 
 - `app/security.py`: `ApiGuard` middleware (checks the API key before the body is read, limits wrong key attempts, limits request size).
 - `app/pipeline/prompt.py`: system prompt (style, honorifics, SFX) and per-page prompt (glossary).
 - `app/pipeline/engine.py`: engine subclass that replaces the translation stage with the LLM.
-- `app/services/glossary.py` + `app/models.py`: per-title glossary in SQLite.
-- `app/services/worker.py`: job queue (SQLite) + image hash cache; `app/services/webtoon.py`: stitches and re-slices webtoons.
+- `app/services/glossary.py` + `app/models.py`: glossary per series in SQLite, with names learned from translations; `app/services/series.py`: series name from a chapter title (same rules as the app, fixture `shared/fixtures/series/titles.json`).
+- `app/services/worker.py`: job queue (SQLite, chapters made ahead last) + image hash cache checked against the glossary terms on each page; `app/services/webtoon.py`: stitches and re-slices webtoons.
 - `app/routes/`: FastAPI endpoints (see docs/DOCS.md).
 
 ## App structure (`mobile/src`)
 - `app/(tabs)/index.tsx`: in-app browser (home screen); injection script in `lib/browserScript.ts`.
 - `app/(tabs)/library.tsx`, `upload.tsx`, `settings.tsx`; `app/job`, `app/reader`, `app/glossary`.
 - `lib/api.ts`: API client (`X-API-Key` header). The API key must never reach site pages in the WebView.
+- `lib/chapterCache.ts` (+ `chapterCacheIndex.ts`): translated chapters kept on the phone. `lib/ahead.ts`, `useAhead.ts`, `prefetchChapter.ts`, `nextChapter.ts`: the next chapter made ahead. `lib/glossary.ts`, `folders.ts`: glossary list and shared Pustaka folders.
 
 ## Shared code and extension
 - `shared/overlay.ts`: translated text boxes over the original image (validation, mapping webtoon strips to source images, DOM layer). Used by the app's WebView runtime.
