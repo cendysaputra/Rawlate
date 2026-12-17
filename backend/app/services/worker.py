@@ -261,7 +261,7 @@ class Worker:
                     result_rel = self.storage.save_result(job_id, index, data, ext, suffix=f"-e{n}")
                 else:
                     result_rel = self.storage.save_cache(key, data, ext)
-                    self._store_cache(key, result_rel, regions, job_id)
+                    self._store_cache(key, result_rel, regions, job_id, size=len(data))
         except RateLimitedError as e:
             logger.warning("Rate limited on %s page %d: deferring", job_id, index)
             error = str(e)
@@ -360,7 +360,7 @@ class Worker:
             s.commit()
             return hit.result_path, regions
 
-    def _store_cache(self, key: str, result_rel: str, regions: list[Region], job_id: str) -> None:
+    def _store_cache(self, key: str, result_rel: str, regions: list[Region], job_id: str, *, size: int = 0) -> None:
         with Session(self.db) as s:
             job = s.get(Job, job_id)
             # The glossary as it is now, names learned from this page included
@@ -369,6 +369,7 @@ class Worker:
             row.result_path = result_rel
             row.regions_json = regions_to_json(regions)
             row.terms_json = page_terms(glossary, [r.text for r in regions])
+            row.size_bytes = size
             row.created_at = now()
             row.last_used_at = row.created_at
             s.add(row)

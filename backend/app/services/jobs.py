@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from pydantic import BaseModel, Field
-from sqlmodel import Session, col, select
+from sqlmodel import Session, col, func, select
 
 from app.models import GlossaryEntry, Job, Page, PageCache, Title
 from app.pipeline.prompt import relevant_terms
@@ -163,6 +163,14 @@ def page_terms(glossary: list[GlossaryTerm], texts: list[str]) -> str:
     """Glossary terms on a page, as stable JSON: a cached page is only reused while these stay the same."""
     terms = sorted({(t.source, t.target) for t in relevant_terms(glossary, texts)})
     return json.dumps(terms, ensure_ascii=False)
+
+
+def cache_stats(session: Session) -> dict[str, Any]:
+    """Pages in the shared cache, their size and how often they were reused."""
+    pages, size, hits = session.exec(
+        select(func.count(), func.coalesce(func.sum(PageCache.size_bytes), 0), func.coalesce(func.sum(PageCache.hits), 0))
+    ).one()
+    return {"pages": pages, "size_mb": round(size / 1_048_576, 1), "reused": hits}
 
 
 def refresh_job_status(session: Session, job: Job) -> None:
