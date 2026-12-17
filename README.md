@@ -141,6 +141,8 @@ Edit `.env` and set at least:
 | `LLM_MODEL` | The model that translates. |
 | `LLM_API_KEY` | Your provider key. Never commit it. |
 
+The other settings in `.env.example` are optional and have working defaults, including the series glossary (`GLOSSARY_AUTO_LEARN`) and the next chapter prepared ahead (`PREFETCH_ENABLED`).
+
 **3. Run the server:**
 
 ```bash
@@ -149,7 +151,7 @@ docker compose up --build
 
 With an NVIDIA GPU, add `-f docker-compose.yml -f docker-compose.gpu.yml`. Without Docker, install `engine/requirements.txt` and `requirements.txt` with pip, then run `uvicorn app.main:app --host 0.0.0.0 --port 8000`.
 
-**4. Install the app.** It needs a development build and won't run in Expo Go:
+**4. Install the app.** The easiest way is the APK from the [latest release](https://github.com/cendysaputra/Rawlate/releases/latest). To build it yourself (a development build; it won't run in Expo Go):
 
 ```bash
 cd mobile && npm install && npx expo run:android
