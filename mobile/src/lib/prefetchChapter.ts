@@ -45,3 +45,43 @@ export async function fetchChapterHtml(url: string, userAgent?: string, referer?
     clearTimeout(timer);
   }
 }
+
+type Conn = Pick<Settings, 'serverUrl' | 'apiKey'>;
+type Options = Pick<Settings, 'sourceLang' | 'honorifics' | 'translateSfx' | 'font' | 'model'>;
+
+/**
+ * Send the next chapter so it is translated while nothing else waits.
+ * A chapter the server already has is reused; images the phone can read
+ * are downloaded by the server; otherwise the server fetches the page.
+ */
+export async function sendAhead(conn: Conn, options: Options, req: AheadRequest): Promise<AheadResult> {
+  try {
+    const known = (await api.jobsBySourceUrl(conn, req.url)).find((j) => j.status !== 'failed');
+    if (known) return { kind: 'sent', job: known };
+    const common = {
+      source_lang: options.sourceLang,
+      honorifics: options.honorifics,
+      translate_sfx: options.translateSfx,
+      font: options.font || undefined,
+      model: options.model || undefined,
+      title: req.title || undefined,
+      prefetch: true,
+    };
+    const html = await fetchChapterHtml(req.url, req.userAgent, req.referer);
+    const images = html ? staticChapterImages(html, req.url) : [];
+    if (html && images.length) {
+      const job = await api.fromImages(conn, {
+        ...common,
+        page_url: req.url,
+        image_urls: images,
+        name: pageTitleFromHtml(html).slice(0, 120) || undefined,
+        next_url: nextChapterFromHtml(html, req.url) ?? undefined,
+        stitch: false,
+      });
+      return { kind: 'sent', job };
+    }
+    return { kind: 'sent', job: await api.fromUrl(conn, { ...common, url: req.url }) };
+  } catch (e) {
+    return { kind: 'failed', reason: (e as Error).message };
+  }
+}
