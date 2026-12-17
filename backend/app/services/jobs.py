@@ -290,6 +290,8 @@ def job_to_dict(session: Session, job: Job, *, with_pages: bool = False) -> dict
         "error": job.error,
         "stage": job_stage(job),
         "fetch_error": job.fetch_error,
+        "prefetch": job.prefetch,
+        "next_url": job.next_url,
         "created_at": job.created_at.isoformat(),
         "updated_at": job.updated_at.isoformat(),
     }
