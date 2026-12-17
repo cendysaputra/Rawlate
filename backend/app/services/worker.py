@@ -109,6 +109,7 @@ class Worker:
                         self._last_purge = time.monotonic()
                         try:
                             self.purge_expired()
+                            self.purge_dangling_cache()
                         except Exception:  # noqa: BLE001
                             logger.exception("Job cleanup failed")
                     self._wake.wait(timeout=5.0)
@@ -131,6 +132,17 @@ class Worker:
         if jobs:
             logger.info("Deleted %d jobs older than %d days", len(jobs), days)
         return len(jobs)
+
+    def purge_dangling_cache(self) -> int:
+        """Drop cache rows whose result file is gone (e.g. a volume that was reset)."""
+        with Session(self.db) as s:
+            rows = [r for r in s.exec(select(PageCache)) if not self.storage.exists(r.result_path)]
+            for row in rows:
+                s.delete(row)
+            s.commit()
+        if rows:
+            logger.info("Dropped %d cache entries without a file", len(rows))
+        return len(rows)
 
     # --- one step ---
 
