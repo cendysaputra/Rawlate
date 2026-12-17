@@ -130,8 +130,29 @@ export const api = {
       /** Series, for the glossary */
       title?: string;
       stitch: boolean;
+      /** Next chapter link seen on the page */
+      next_url?: string;
+      /** Made ahead: translated only when nothing being read waits */
+      prefetch?: boolean;
     },
   ) => request<Job>(c, '/jobs/from-images', { method: 'POST', ...json(body) }, 330000),
+  /** Server fetches the chapter page itself (when the app cannot read it). */
+  fromUrl: (
+    c: Conn,
+    body: {
+      url: string;
+      source_lang: string;
+      honorifics: string;
+      translate_sfx: boolean;
+      font?: string;
+      model?: string;
+      title?: string;
+      prefetch?: boolean;
+    },
+  ) => request<Job>(c, '/jobs/from-url', { method: 'POST', ...json(body) }, 30000),
+  /** The reader opened this chapter: normal priority, and the next chapter link. */
+  openJob: (c: Conn, id: string, nextUrl?: string | null) =>
+    request<Job>(c, `/jobs/${id}/open`, { method: 'POST', ...json({ next_url: nextUrl || null }) }),
   /** Server downloads more images into a job; `added` is the page number of each URL. */
   moreImages: (c: Conn, id: string, body: { page_url: string; image_urls: string[] }) =>
     request<Job & { added: number[] }>(c, `/jobs/${id}/pages/from-images`, { method: 'POST', ...json(body) }, 330000),
@@ -276,6 +297,7 @@ export async function createJob(
     source: input.source ?? 'upload',
     source_url: input.source_url,
     stitch: input.stitch ? 'true' : undefined,
+    next_url: input.next_url,
   };
   // Stitching and archives need everything in one request
   const whole = input.stitch || input.files.length <= UPLOAD_BATCH || input.files.some((f) => ARCHIVE_RE.test(f.name));

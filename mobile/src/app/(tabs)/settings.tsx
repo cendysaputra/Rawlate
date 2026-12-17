@@ -213,6 +213,23 @@ export default function SettingsScreen() {
           />
         </Section>
 
+        <Section title="Chapter berikutnya">
+          <Toggle
+            label="Siapkan chapter berikutnya"
+            hint="Selagi kamu baca, chapter berikutnya diterjemahkan di server. Giliran chapter yang sedang dibaca tetap duluan; kuota LLM ikut terpakai."
+            value={settings.prefetchNext}
+            onChange={(v) => update({ prefetchNext: v })}
+          />
+          {health?.prefetch && !health.prefetch.enabled ? (
+            <Body muted>Server ini mematikan chapter yang disiapkan duluan (PREFETCH_ENABLED).</Body>
+          ) : null}
+          {health?.prefetch?.enabled && health.prefetch.queued ? (
+            <Body muted>
+              Sedang disiapkan: {health.prefetch.queued} dari maksimal {health.prefetch.max_queued} chapter.
+            </Body>
+          ) : null}
+        </Section>
+
         <Section title="Glosarium">
           {titles.length === 0 ? <Body muted>Belum ada judul.</Body> : null}
           {titles.map((t) => (

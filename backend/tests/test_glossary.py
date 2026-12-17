@@ -139,3 +139,4 @@ def test_page_terms_only_count_terms_on_the_page() -> None:
     assert page_terms([*glossary, GlossaryTerm(source="헌터", target="Hunter")], ["성진우!"]) == on_page
     assert page_terms([GlossaryTerm(source="성진우", target="Jinwoo")], ["성진우!"]) != on_page
     assert page_terms([], ["성진우!"]) == "[]"
+

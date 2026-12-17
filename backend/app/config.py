@@ -74,6 +74,14 @@ class Settings(BaseSettings):
     modal_idle_seconds: int = Field(default=120, ge=2, le=1200, description="Keep the GPU warm this long after a page")
     modal_fallback_local: bool = Field(default=True, description="Use the local CPU engine when Modal is unreachable")
 
+    # Next chapter made ahead
+    prefetch_enabled: bool = Field(default=True, description="Accept chapters made ahead (lowest priority)")
+    prefetch_max_queued: int = Field(default=2, ge=0, le=10, description="Unfinished chapters made ahead at once")
+    prefetch_quota_reserve: int = Field(
+        default=50, ge=0, description="With a daily limit, pages left for chapters being read before ahead ones wait"
+    )
+    prefetch_keep_days: int = Field(default=7, ge=0, description="Delete chapters made ahead and never opened; 0 keeps")
+
     # LLM quota
     daily_page_limit: int = Field(default=0, ge=0, description="Pages sent to the LLM per day; 0: no limit")
     daily_reset_hour_utc: int = Field(default=8, ge=0, le=23, description="Hour (UTC) the daily count resets")

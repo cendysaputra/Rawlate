@@ -31,7 +31,9 @@ import {
   rememberChapter,
   trimChapterCache,
 } from '@/lib/chapterCache';
+import { nextButton, shouldSendAhead, type AheadStatus } from '@/lib/ahead';
 import { isComplete } from '@/lib/chapterCacheIndex';
+import { aheadServerOff, startAhead, useAhead } from '@/lib/useAhead';
 import { clockTime } from '@/lib/format';
 import { useFolders } from '@/lib/folders';
 import { seriesForChapter } from '@/lib/library';
@@ -121,6 +123,9 @@ function NativeBrowser() {
   const { settings } = useSettings();
   const data = useBrowserData();
   const [folders] = useFolders();
+  const ahead = useAhead();
+  /** User-Agent of the WebView, from the last scan */
+  const userAgent = useRef<string | undefined>(undefined);
   const webRef = useRef<WebView>(null);
   const [url, setUrl] = useState<string | null>(params.url ? normalizeUrl(params.url) : null);
   const [address, setAddress] = useState(url ?? '');
@@ -604,7 +609,9 @@ function NativeBrowser() {
       const sourceUrl = normalizeSourceUrl(scan.pageUrl);
       const existing = (await api.jobsBySourceUrl(settings, sourceUrl)).find((j) => j.status !== 'failed');
       if (existing) {
-        await begin(await api.job(settings, existing.id), scan, token);
+        // Opened now: a chapter made ahead gets normal priority; an older server lacks the call
+        const job = await api.openJob(settings, existing.id, scan.nextUrl).catch(() => api.job(settings, existing.id));
+        await begin(job, scan, token);
         return;
       }
       const options = {
@@ -617,6 +624,8 @@ function NativeBrowser() {
         // Series for the glossary: its Pustaka folder, or the one in the page title
         title: seriesForChapter(scan.title, folders)?.slice(0, 120) || undefined,
         stitch: useStitch,
+        // Lets the reader and the app find the next chapter later
+        next_url: scan.nextUrl,
       };
       // Server downloads first: no upload on slow data
       if (scan.images.every((img) => /^https?:\/\//i.test(img.src))) {
@@ -725,6 +734,7 @@ function NativeBrowser() {
       nextUrl: msg.nextUrl,
     };
     setNextUrl(msg.nextUrl ?? null);
+    userAgent.current = msg.userAgent;
     if (msg.images.length < 1) {
       setError('Gambar chapter tidak ditemukan.');
       setPhase({ kind: 'idle' });
@@ -787,6 +797,30 @@ function NativeBrowser() {
     if (travel.current > BAR_TRAVEL && !pinnedRef.current) showChrome(false);
     else if (travel.current < -BAR_TRAVEL) showChrome(true);
   };
+
+  // Next chapter ahead: once this one has all its text, so it never waits behind it
+  const aheadUrl = nextUrl ? normalizeSourceUrl(nextUrl) : null;
+  const aheadEntry = ahead.entry(aheadUrl);
+  /** This page is a chapter made ahead */
+  const hereEntry = ahead.entry(nav?.url ? normalizeSourceUrl(nav.url) : null);
+  useEffect(() => {
+    const job = phase.kind === 'translating' || phase.kind === 'done' ? phase.job : null;
+    const send = shouldSendAhead({
+      enabled: settings.prefetchNext && configured,
+      serverAllows: !aheadServerOff(settings.serverUrl),
+      nextUrl: aheadUrl,
+      current: job,
+      entry: aheadEntry,
+      now: Date.now(),
+    });
+    if (!send || !job || !aheadUrl) return;
+    void startAhead(settings, {
+      url: aheadUrl,
+      title: job.title ?? seriesForChapter(navRef.current?.title, folders) ?? undefined,
+      userAgent: userAgent.current,
+      referer: navRef.current?.url,
+    });
+  }, [phase, aheadUrl, aheadEntry, settings, configured, folders]);
 
   // Bars come back for anything that needs the reader
   useEffect(() => {
@@ -979,6 +1013,9 @@ function NativeBrowser() {
                   phase={phase}
                   configured={configured}
                   nextUrl={nextUrl}
+                  nextStatus={aheadEntry?.status ?? null}
+                  nextReason={aheadEntry?.reason}
+                  readyHere={hereEntry?.status === 'ready'}
                   onScan={startScan}
                   onCancel={cancel}
                   onRestore={(job) => {
@@ -1097,6 +1134,9 @@ function DockAction({
   phase,
   configured,
   nextUrl,
+  nextStatus,
+  nextReason,
+  readyHere,
   onScan,
   onCancel,
   onRestore,
@@ -1106,6 +1146,12 @@ function DockAction({
   phase: Phase;
   configured: boolean;
   nextUrl: string | null;
+  /** How far the next chapter made ahead got */
+  nextStatus: AheadStatus | null;
+  /** Why it could not be prepared */
+  nextReason?: string;
+  /** The page on screen was made ahead and its text is ready */
+  readyHere: boolean;
   onScan: () => void;
   onCancel: () => void;
   onRestore: (job: Job) => void;
@@ -1115,7 +1161,11 @@ function DockAction({
   if (!configured) return <Pill title="Atur server" icon="settings-outline" onPress={() => router.navigate('/settings')} />;
   switch (phase.kind) {
     case 'idle':
-      return <Pill title="Terjemahkan" icon="language-outline" primary onPress={onScan} />;
+      return readyHere ? (
+        <Pill title="Terjemahan siap" icon="checkmark-circle-outline" primary label="Tampilkan terjemahan yang sudah siap" onPress={onScan} />
+      ) : (
+        <Pill title="Terjemahkan" icon="language-outline" primary onPress={onScan} />
+      );
     case 'scanning':
       return <DockStatus text="Mencari gambar…" />;
     case 'waking':
@@ -1147,7 +1197,7 @@ function DockAction({
             label="Buka di reader"
             onPress={() => router.push({ pathname: '/reader/[id]', params: { id: j.id } })}
           />
-          {nextUrl ? <Pill icon="play-skip-forward-outline" label="Chapter berikutnya" onPress={() => onNext(nextUrl)} /> : null}
+          {nextUrl ? <Pill {...nextButton(nextStatus, nextReason)} onPress={() => onNext(nextUrl)} /> : null}
         </>
       );
     }

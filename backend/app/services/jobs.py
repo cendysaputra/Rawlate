@@ -51,6 +51,8 @@ def create_job(
     source: str = "upload",
     source_url: str | None = None,
     stage: str | None = None,
+    prefetch: bool = False,
+    next_url: str | None = None,
 ) -> Job:
     series = series_title_for(title, name)
     title_row = get_or_create_title(session, series[:200]) if series else None
@@ -63,6 +65,8 @@ def create_job(
         options_json=options.model_dump_json(),
         total_pages=len(pages),
         stage=stage,
+        prefetch=prefetch,
+        next_url=next_url,
     )
     session.add(job)
     add_pages(session, storage, job, pages)
@@ -131,6 +135,25 @@ def find_job_with_images(session: Session, pages: list[PageFile]) -> Job | None:
         if list(rows) == hashes:
             return job
     return None
+
+
+def promote_job(session: Session, job: Job) -> None:
+    """A chapter made ahead is being read now: normal priority, held pages released (no commit)."""
+    if not job.prefetch:
+        return
+    job.prefetch = False
+    for page in session.exec(select(Page).where(Page.job_id == job.id, Page.status == "queued", Page.deferrals == 0)):
+        page.retry_at = None
+        session.add(page)
+    job.updated_at = now()
+    session.add(job)
+
+
+def prefetch_queue(session: Session) -> int:
+    """Chapters made ahead that are not finished yet."""
+    return session.exec(
+        select(func.count()).select_from(Job).where(Job.prefetch, col(Job.status).in_(("queued", "processing")))
+    ).one()
 
 
 def job_options(job: Job) -> JobOptions:
@@ -290,6 +313,8 @@ def job_to_dict(session: Session, job: Job, *, with_pages: bool = False) -> dict
         "error": job.error,
         "stage": job_stage(job),
         "fetch_error": job.fetch_error,
+        "prefetch": job.prefetch,
+        "next_url": job.next_url,
         "created_at": job.created_at.isoformat(),
         "updated_at": job.updated_at.isoformat(),
     }

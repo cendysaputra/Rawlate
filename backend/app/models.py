@@ -53,6 +53,12 @@ class Job(SQLModel, table=True):
     error: str | None = None
     stage: str | None = Field(default=None, description="fetching | downloading while a link is fetched")
     fetch_error: str | None = Field(default=None, description="Why a link fetch failed")
+    prefetch: bool = Field(
+        default=False,
+        description="Made ahead for the next chapter and not opened yet",
+        sa_column_kwargs={"server_default": "0"},
+    )
+    next_url: str | None = Field(default=None, description="Next chapter link seen on the page")
     created_at: datetime = Field(default_factory=_now, index=True)
     updated_at: datetime = Field(default_factory=_now)
 

@@ -84,6 +84,7 @@ MIGRATIONS = [
             "last_used_at": "DATETIME",
         },
     ),
+    _add_columns("job", {"prefetch": "BOOLEAN NOT NULL DEFAULT 0", "next_url": "VARCHAR"}),
 ]
 
 
