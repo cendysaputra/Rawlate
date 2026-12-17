@@ -525,6 +525,36 @@ def update_page_text(job_id: str, index: int, body: TextUpdate, session: DB, wor
     return {"index": page.index, "rerender_pending": True, "regions": regions}
 
 
+class OpenJob(BaseModel):
+    next_url: str | None = Field(default=None, max_length=MAX_URL_LEN)
+
+
+@router.post("/{job_id}/open")
+def open_job(job_id: str, body: OpenJob, session: DB, worker: WK) -> dict[str, Any]:
+    """The reader opened this chapter: it is no longer made ahead and gets normal priority.
+
+    Pages held back by the daily reserve start again; pages waiting after a 429 keep waiting.
+    """
+    job = load_job(session, job_id)
+    next_link = _next_url(body.next_url)
+    if next_link:
+        job.next_url = next_link
+    if job.prefetch:
+        job.prefetch = False
+        held = session.exec(
+            select(Page).where(Page.job_id == job.id, Page.status == "queued", Page.deferrals == 0)
+        )
+        for page in held:
+            page.retry_at = None
+            session.add(page)
+    job.updated_at = now()
+    session.add(job)
+    session.commit()
+    session.refresh(job)
+    worker.wake()
+    return job_to_dict(session, job, with_pages=True)
+
+
 class TitleUpdate(BaseModel):
     title: str | None = Field(default=None, max_length=MAX_NAME_LEN)
 
