@@ -374,6 +374,23 @@ def test_from_images_downloads_on_server(link_env: tuple[TestClient, list[httpx.
     assert client.get(f"/jobs/{job['id']}", headers=KEY).json()["status"] == "done"
 
 
+def test_from_images_reuses_a_chapter_with_the_same_images(link_env: tuple[TestClient, list[httpx.Request], dict]) -> None:
+    client, _, _ = link_env
+    body = {"page_url": PAGE, "image_urls": [f"{CDN}01.png", f"{CDN}02.png"]}
+    first = client.post("/jobs/from-images", headers=KEY, json=body).json()
+    drain(client)
+    # Another link for the same chapter (the test site checks the Referer, so only the query differs)
+    mirror = {"page_url": f"{PAGE}?mirror=1", "image_urls": body["image_urls"]}
+    r = client.post("/jobs/from-images", headers=KEY, json=mirror)
+    assert r.status_code == 201, r.text
+    again = r.json()
+    assert again["id"] == first["id"] and again["reused"] is True
+    assert len(client.get("/library", headers=KEY).json()["items"]) == 1
+    # A different number of pages is another chapter
+    other = client.post("/jobs/from-images", headers=KEY, json={**mirror, "image_urls": [f"{CDN}01.png"]}).json()
+    assert other["id"] != first["id"] and "reused" not in other
+
+
 def test_from_images_rejects_partial_and_internal(link_env: tuple[TestClient, list[httpx.Request], dict]) -> None:
     client, _, behaviour = link_env
     behaviour["missing"] = 2
