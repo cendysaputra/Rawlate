@@ -103,3 +103,30 @@ def test_open_unknown_job_and_bad_link(fast_env: tuple[TestClient, OverlayProces
     assert client.post(f"/jobs/{job['id']}/open", headers=KEY, json={"next_url": "ftp://x"}).status_code == 422
     plain = client.post(f"/jobs/{job['id']}/open", headers=KEY, json={}).json()
     assert plain["prefetch"] is False and plain["next_url"] is None
+
+
+def test_unopened_chapters_made_ahead_are_cleaned_up(fast_env: tuple[TestClient, OverlayProcessor]) -> None:  # noqa: F811
+    from datetime import timedelta
+
+    from app.services.jobs import now
+
+    client, _ = fast_env
+    worker = client.app_state.worker  # type: ignore[attr-defined]
+    old = upload(client, [("1.png", png_bytes("red", (40, 40)))])
+    fresh = upload(client, [("2.png", png_bytes("blue", (40, 40)))])
+    read = upload(client, [("3.png", png_bytes("green", (40, 40)))])
+    for job in (old, fresh):
+        make_ahead(client, job["id"])
+    with Session(client.app_state.db) as s:  # type: ignore[attr-defined]
+        for jid in (old["id"], read["id"]):
+            row = s.get(Job, jid)
+            assert row is not None
+            row.updated_at = now() - timedelta(days=8)
+            s.add(row)
+        s.commit()
+    assert worker.purge_unopened() == 1
+    assert client.get(f"/jobs/{old['id']}", headers=KEY).status_code == 404
+    assert client.get(f"/jobs/{fresh['id']}", headers=KEY).status_code == 200
+    assert client.get(f"/jobs/{read['id']}", headers=KEY).status_code == 200  # opened chapters are never touched
+    client.app_state.settings.prefetch_keep_days = 0  # type: ignore[attr-defined]
+    assert worker.purge_unopened() == 0
