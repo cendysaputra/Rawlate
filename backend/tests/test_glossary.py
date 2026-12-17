@@ -40,3 +40,43 @@ def test_migration_adds_learning_columns(tmp_path: Path) -> None:
     assert {"auto", "hits", "updated_at"} <= cols
     assert con.execute("SELECT auto, hits FROM glossaryentry").fetchone() == (0, 0)
     con.close()
+
+
+def test_learned_terms_never_override_the_user(tmp_path: Path) -> None:
+    from app.pipeline.schemas import GlossaryTerm
+    from app.services.glossary import learn_terms, list_entries, upsert_entry
+
+    with session(tmp_path) as s:
+        title = get_or_create_title(s, "Solo Leveling")
+        upsert_entry(s, title, "성진우", "Sung Jin-woo")
+        added = learn_terms(
+            s,
+            title,
+            [
+                GlossaryTerm(source="성진우", target="Seong Jinu"),  # user term wins
+                GlossaryTerm(source="유진호", target="Yoo Jin-ho"),
+                GlossaryTerm(source="Hunter", target="hunter"),  # same word: skipped
+                GlossaryTerm(source=" ", target="x"),
+            ],
+        )
+        assert added == 1
+        learn_terms(s, title, [GlossaryTerm(source="유진호", target="Yu Jinho")])  # first translation stays
+        entries = {e.source: e for e in list_entries(s, title)}
+        assert entries["성진우"].target == "Sung Jin-woo" and not entries["성진우"].auto and entries["성진우"].hits == 1
+        assert entries["유진호"].target == "Yoo Jin-ho" and entries["유진호"].auto and entries["유진호"].hits == 2
+        assert "Hunter" not in entries
+        # Saving it by hand makes it the user's
+        upsert_entry(s, title, "유진호", "Jinho")
+        assert not {e.source: e for e in list_entries(s, title)}["유진호"].auto
+
+
+def test_learned_terms_are_capped(tmp_path: Path, monkeypatch) -> None:  # noqa: ANN001
+    from app.pipeline.schemas import GlossaryTerm
+    from app.services import glossary
+
+    monkeypatch.setattr(glossary, "MAX_AUTO_TERMS", 2)
+    with session(tmp_path) as s:
+        title = get_or_create_title(s, "T")
+        terms = [GlossaryTerm(source=f"名{i}", target=f"Name {i}") for i in range(4)]
+        assert glossary.learn_terms(s, title, terms) == 2
+        assert len(glossary.list_entries(s, title)) == 2
