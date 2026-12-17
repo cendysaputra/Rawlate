@@ -1,8 +1,14 @@
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
+from fastapi.testclient import TestClient
+from sqlmodel import Session
+
 from app.db import get_engine
+from app.models import Job
+from tests.test_api import KEY, OverlayProcessor, fast_env, png_bytes, upload  # noqa: F401
 
 
 def test_migration_adds_prefetch_columns(tmp_path: Path) -> None:
@@ -21,3 +27,33 @@ def test_migration_adds_prefetch_columns(tmp_path: Path) -> None:
     cols = {row[1] for row in con.execute("PRAGMA table_info(job)")}
     assert {"prefetch", "next_url"} <= cols
     con.close()
+
+
+# --- worker order ---
+
+
+def make_ahead(client: TestClient, job_id: str) -> None:
+    """Flag a job as made ahead, as /jobs/from-images does with prefetch."""
+    with Session(client.app_state.db) as s:  # type: ignore[attr-defined]
+        job = s.get(Job, job_id)
+        assert job is not None
+        job.prefetch = True
+        s.add(job)
+        s.commit()
+
+
+def test_chapter_being_read_goes_first(fast_env: tuple[TestClient, OverlayProcessor]) -> None:  # noqa: F811
+    client, _ = fast_env
+    worker = client.app_state.worker  # type: ignore[attr-defined]
+    ahead = upload(client, [("a1.png", png_bytes("red", (40, 40))), ("a2.png", png_bytes("blue", (40, 40)))])
+    make_ahead(client, ahead["id"])
+    reading = upload(client, [("r1.png", png_bytes("green", (40, 40))), ("r2.png", png_bytes("white", (40, 40)))])
+    order: list[str] = []
+    while True:
+        claimed = worker._claim_next()
+        if claimed is None:
+            break
+        order.append("read" if claimed[0] == reading["id"] else "ahead")
+        asyncio.run(worker._process(*claimed))
+    # Both passes of the chapter being read (4 steps) before any page made ahead
+    assert order == ["read"] * 4 + ["ahead"] * 4
