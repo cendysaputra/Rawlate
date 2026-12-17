@@ -19,6 +19,8 @@ export interface Settings {
   cacheTranslations: boolean;
   /** Size limit for those, in MB */
   cacheLimitMb: number;
+  /** Translate the next chapter in the background while reading */
+  prefetchNext: boolean;
 }
 
 /** Rawlate backend on Railway. Used when no address has been saved. */
@@ -36,6 +38,7 @@ export const DEFAULT_SETTINGS: Settings = {
   adBlock: true,
   cacheTranslations: true,
   cacheLimitMb: 300,
+  prefetchNext: true,
 };
 
 const STORAGE_KEY = 'rawlate.settings';
