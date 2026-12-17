@@ -74,6 +74,8 @@ export interface TitleInfo {
   name: string;
   source_lang: string | null;
   terms: number;
+  /** Terms picked up from translations. */
+  learned?: number;
   chapters: number;
 }
 
@@ -82,6 +84,10 @@ export interface GlossaryEntry {
   source: string;
   target: string;
   note: string | null;
+  /** Learned from a translated page, not typed by the user. */
+  auto?: boolean;
+  /** Pages the term was seen on. */
+  hits?: number;
 }
 
 /** File to upload. */
