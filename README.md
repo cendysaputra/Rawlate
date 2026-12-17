@@ -10,6 +10,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/cendysaputra/Rawlate/releases/latest"><img src="https://img.shields.io/badge/version-1.2.0-c6ff3d?style=flat-square" alt="Version 1.2.0"></a>
   <img src="https://img.shields.io/badge/license-GPL--3.0-0b0b0f?style=flat-square" alt="License: GPL-3.0">
   <img src="https://img.shields.io/badge/platform-Android-0b0b0f?style=flat-square&logo=android&logoColor=c6ff3d" alt="Platform: Android">
   <img src="https://img.shields.io/badge/Expo-SDK%2058-0b0b0f?style=flat-square&logo=expo&logoColor=c6ff3d" alt="Expo SDK 58">
@@ -45,15 +46,23 @@
 Rawlate is a self-hosted comic translator. You open a chapter in its built-in browser, or in your desktop browser with the extension. The images go to your own server, which reads the text, asks an LLM to translate it, and draws the translation back into the speech bubbles. The page then swaps the originals for the translated images.
 
 - **Translate where you read.** Works inside the app's browser, and in Chrome, Edge, and Firefox through the extension.
-- **Natural dialogue.** One LLM request per page, so each line keeps the context of the bubbles around it. A glossary per series keeps names and terms consistent across chapters, and it fills itself with the names the LLM uses.
+- **Natural dialogue.** One LLM request per page, so each line keeps the context of the bubbles around it. A glossary per series keeps names and terms consistent across chapters. It fills itself with the names the LLM uses, marked "Otomatis", which you can keep, edit, or forget.
 - **Clean typesetting.** Detects bubble shapes, wipes the original text, and wraps whole words in Comic Neue by default.
 - **Any LLM.** Claude, or any OpenAI-compatible API: OpenAI, OpenRouter, Gemini, DeepSeek, Groq, Mistral, xAI, or a local Ollama.
-- **Friendly to free quotas.** Optional daily page limit, automatic retry after rate limits, and identical images are never translated twice, even after the glossary grows.
-- **Instant re-reads.** Chapters you read before open straight from the phone, without waiting for the server to wake up.
-- **Next chapter ready.** While you read, the next chapter is translated in the background, after the pages you are reading.
+- **Friendly to free quotas.** Optional daily page limit, automatic retry after rate limits, and identical images are never translated twice. A cached page is only redone when the glossary changes a term that appears on it.
+- **Instant re-reads.** Chapters you read before open straight from the phone, without waiting for the server to wake up. You choose how much space they may use (100 MB, 300 MB, or 1 GB).
+- **Next chapter ready.** While you read, the next chapter is translated in the background, after the pages you are reading, and part of the daily quota stays free for what you open yourself. It can be switched off in Settings.
 - **Cleaner browsing.** The in-app browser blocks ads, pop-ups, and redirects to other sites. It can be switched off in Settings.
-- **Library and reader.** Chapters are grouped by series, with folders you can arrange yourself. Webtoon, manga (right to left), and book modes. Save chapters offline. Translated pages stay in the app: screenshots and screen recording are blocked, and there is no export.
+- **Library and reader.** Chapters are grouped by series, with folders you can arrange yourself. A folder and its series share one glossary. Webtoon, manga (right to left), and book modes. Save chapters offline. Translated pages stay in the app: screenshots and screen recording are blocked, and there is no export.
 - **Uploads too.** Translate images, ZIP, or CBZ files from your phone. Sliced webtoon strips are stitched back together first.
+
+### New in 1.2.0
+
+- **Glossary per series.** Names and terms the LLM picks are learned per series and reused in later chapters. Open **Glosarium seri** on a series in the library to review them.
+- **Translated chapters are kept.** On the phone and on the server, so a chapter you already read opens without being translated again.
+- **Next chapter prepared ahead.** The next chapter is translated while you read, and the **Chapter berikutnya** button opens it ready.
+
+New options in **Pengaturan** (Settings): keep translated chapters on the phone, the space they may use, clear them, and prepare the next chapter. The server's cache and next-chapter queue are shown there too.
 
 ![Original page, the engine's default render, and the Rawlate typesetter](docs/img/layout.png)
 <sub>Left to right: original page, the engine's default render, Rawlate's typesetter (self-made test page).</sub>
@@ -132,6 +141,8 @@ Edit `.env` and set at least:
 | `LLM_MODEL` | The model that translates. |
 | `LLM_API_KEY` | Your provider key. Never commit it. |
 
+The other settings in `.env.example` are optional and have working defaults, including the series glossary (`GLOSSARY_AUTO_LEARN`) and the next chapter prepared ahead (`PREFETCH_ENABLED`).
+
 **3. Run the server:**
 
 ```bash
@@ -140,7 +151,7 @@ docker compose up --build
 
 With an NVIDIA GPU, add `-f docker-compose.yml -f docker-compose.gpu.yml`. Without Docker, install `engine/requirements.txt` and `requirements.txt` with pip, then run `uvicorn app.main:app --host 0.0.0.0 --port 8000`.
 
-**4. Install the app.** It needs a development build and won't run in Expo Go:
+**4. Install the app.** The easiest way is the APK from the [latest release](https://github.com/cendysaputra/Rawlate/releases/latest). To build it yourself (a development build; it won't run in Expo Go):
 
 ```bash
 cd mobile && npm install && npx expo run:android
@@ -182,6 +193,7 @@ Plan v1 and the code of plan v2 are implemented. Not yet fully tested:
 - the extension on live manga sites and in Firefox;
 - the real LLM APIs across providers;
 - the typesetter on a wide range of real pages.
+- the 1.2.0 features (series glossary, kept chapters, next chapter prepared ahead) on a real phone and real comic sites.
 
 Issues and pull requests are welcome.
 
