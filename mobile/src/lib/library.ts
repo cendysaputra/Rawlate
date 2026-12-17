@@ -114,12 +114,90 @@ export function autoGroup(job: Job): { key: string; title: string; kind: 'title'
 
 export const folderKey = (name: string) => `f:${seriesKey(name)}`;
 
+/** Folder names by series key. */
+function folderByKey(folders: FolderState): Map<string, string> {
+  const named = new Map<string, string>();
+  for (const name of [...Object.values(folders.assign), ...Object.values(folders.merge)]) {
+    const key = seriesKey(name);
+    if (key && !named.has(key)) named.set(key, name.trim());
+  }
+  return named;
+}
+
+/**
+ * Folder of a job: moved there, its series merged there, or a series with
+ * the folder's own name (the server files folder chapters under that name).
+ */
+function folderOf(
+  job: Job,
+  auto: { key: string; title: string; kind: string },
+  folders: FolderState,
+  named: Map<string, string>,
+): string | null {
+  const manual = folders.assign[job.id]?.trim() || folders.merge[auto.key]?.trim();
+  if (manual) return manual;
+  return auto.kind === 'title' ? (named.get(seriesKey(auto.title)) ?? null) : null;
+}
+
+/** Series the server should file a job under for these folders. */
+export function serverSeries(job: Job, folders: FolderState): string | null {
+  return folderOf(job, autoGroup(job), folders, folderByKey(folders)) ?? seriesFromTitle(job.name);
+}
+
+export interface SeriesSync {
+  /** Whole series moved: merge it, glossary included */
+  merges: { from: string; to: string }[];
+  /** Single chapters moved */
+  moves: { jobId: string; to: string | null }[];
+}
+
+/**
+ * Server calls that follow a folder change, so each chapter keeps the
+ * glossary of the folder it sits in. A series moved as a whole is merged.
+ */
+export function planSeriesSync(jobs: Job[], before: FolderState, after: FolderState): SeriesSync {
+  const changed = new Map<string, { job: Job; to: string | null }>();
+  for (const job of jobs) {
+    const was = serverSeries(job, before);
+    const now = serverSeries(job, after);
+    if ((now ?? '') !== (was ?? '') && (now ?? '') !== (job.title ?? '')) changed.set(job.id, { job, to: now });
+  }
+  const merges: SeriesSync['merges'] = [];
+  const moves: SeriesSync['moves'] = [];
+  const byTitle = new Map<string, { to: string | null; ids: string[] }[]>();
+  for (const { job, to } of changed.values()) {
+    const from = job.title?.trim();
+    if (!from || !to) {
+      moves.push({ jobId: job.id, to });
+      continue;
+    }
+    const list = byTitle.get(from) ?? [];
+    const same = list.find((x) => x.to === to);
+    if (same) same.ids.push(job.id);
+    else list.push({ to, ids: [job.id] });
+    byTitle.set(from, list);
+  }
+  const folderNamesAfter = folderByKey(after);
+  for (const [from, targets] of byTitle) {
+    const total = jobs.filter((j) => j.title?.trim() === from).length;
+    const into = targets[0].to;
+    // Only into a folder: leaving one sends chapters back to their own series
+    if (targets.length === 1 && targets[0].ids.length === total && into && folderNamesAfter.has(seriesKey(into))) {
+      merges.push({ from, to: into });
+    } else {
+      for (const t of targets) for (const id of t.ids) moves.push({ jobId: id, to: t.to });
+    }
+  }
+  return { merges, moves };
+}
+
 /** Group by folder, then series, then site. */
 export function groupJobs(jobs: Job[], folders: FolderState = EMPTY_FOLDERS): JobGroup[] {
   const groups = new Map<string, JobGroup>();
+  const named = folderByKey(folders);
   for (const job of jobs) {
     const auto = autoGroup(job);
-    const folder = folders.assign[job.id]?.trim() || folders.merge[auto.key]?.trim();
+    const folder = folderOf(job, auto, folders, named);
     const key = folder ? folderKey(folder) : auto.key;
     let g = groups.get(key);
     if (!g) {
