@@ -31,7 +31,7 @@ import {
   rememberChapter,
   trimChapterCache,
 } from '@/lib/chapterCache';
-import { shouldSendAhead } from '@/lib/ahead';
+import { shouldSendAhead, type AheadStatus } from '@/lib/ahead';
 import { isComplete } from '@/lib/chapterCacheIndex';
 import { aheadServerOff, startAhead, useAhead } from '@/lib/useAhead';
 import { clockTime } from '@/lib/format';
@@ -1011,6 +1011,7 @@ function NativeBrowser() {
                   phase={phase}
                   configured={configured}
                   nextUrl={nextUrl}
+                  nextStatus={aheadEntry?.status ?? null}
                   onScan={startScan}
                   onCancel={cancel}
                   onRestore={(job) => {
@@ -1129,6 +1130,7 @@ function DockAction({
   phase,
   configured,
   nextUrl,
+  nextStatus,
   onScan,
   onCancel,
   onRestore,
@@ -1138,6 +1140,8 @@ function DockAction({
   phase: Phase;
   configured: boolean;
   nextUrl: string | null;
+  /** How far the next chapter made ahead got */
+  nextStatus: AheadStatus | null;
   onScan: () => void;
   onCancel: () => void;
   onRestore: (job: Job) => void;
@@ -1179,7 +1183,20 @@ function DockAction({
             label="Buka di reader"
             onPress={() => router.push({ pathname: '/reader/[id]', params: { id: j.id } })}
           />
-          {nextUrl ? <Pill icon="play-skip-forward-outline" label="Chapter berikutnya" onPress={() => onNext(nextUrl)} /> : null}
+          {nextUrl ? (
+            <Pill
+              icon={nextStatus === 'ready' ? 'play-skip-forward' : nextStatus === 'waiting' || nextStatus === 'sending' ? 'hourglass-outline' : 'play-skip-forward-outline'}
+              primary={nextStatus === 'ready'}
+              label={
+                nextStatus === 'ready'
+                  ? 'Chapter berikutnya, terjemahannya siap'
+                  : nextStatus === 'waiting' || nextStatus === 'sending'
+                    ? 'Chapter berikutnya, sedang disiapkan'
+                    : 'Chapter berikutnya'
+              }
+              onPress={() => onNext(nextUrl)}
+            />
+          ) : null}
         </>
       );
     }
