@@ -119,4 +119,6 @@ export interface CreateJobInput {
   source_url?: string;
   /** Restitch webtoon slices. */
   stitch?: boolean;
+  /** Next chapter link seen on the page. */
+  next_url?: string;
 }
