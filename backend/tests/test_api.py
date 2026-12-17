@@ -313,6 +313,19 @@ def test_worker_learns_names_for_the_series(tmp_path: Path) -> None:
         assert proc.calls[-1]["options"].glossary[0].target == "Jin-woo"
 
 
+def test_move_chapter_to_another_series(env: tuple[TestClient, FakeProcessor]) -> None:
+    client, _ = env
+    job = upload(client, [("1.png", png_bytes("white"))], name="Ore dake Level Up Chapter 3")
+    assert job["title"] == "Ore dake Level Up"
+    moved = client.put(f"/jobs/{job['id']}/title", headers=KEY, json={"title": " Solo Leveling "})
+    assert moved.status_code == 200 and moved.json()["title"] == "Solo Leveling"
+    assert client.get("/library?title=Solo Leveling", headers=KEY).json()["count"] == 1
+    cleared = client.put(f"/jobs/{job['id']}/title", headers=KEY, json={"title": None}).json()
+    assert cleared["title"] is None
+    assert client.put("/jobs/nope/title", headers=KEY, json={"title": "X"}).status_code == 404
+    assert client.put(f"/jobs/{job['id']}/title", headers=KEY, json={"title": "x" * 201}).status_code == 422
+
+
 def test_stitch_option_merges_webtoon_slices(env: tuple[TestClient, FakeProcessor]) -> None:
     client, _ = env
     slices = [(f"{i:02d}.png", png_bytes("white", (20, 30))) for i in range(5)]
