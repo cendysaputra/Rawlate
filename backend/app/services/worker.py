@@ -15,9 +15,11 @@ from sqlalchemy.engine import Engine
 from sqlmodel import Session, col, select
 
 from app.config import Settings
-from app.models import Job, Page, PageCache
+from app.models import Job, Page, PageCache, Title
 from app.pipeline.errors import RateLimitedError
 from app.pipeline.processor import PageProcessor, Region
+from app.pipeline.schemas import GlossaryTerm
+from app.services.glossary import learn_terms
 from app.services.jobs import (
     cache_key,
     delete_job_data,
@@ -220,6 +222,7 @@ class Worker:
         held = False
         overlay: dict[str, Any] | None = None
         raw: bytes | None = None
+        terms: list[GlossaryTerm] = []
         try:
             cached = None if rerender else self._cached(key)
             if cached is not None:
@@ -234,11 +237,13 @@ class Worker:
                 if overlay_pass:
                     first = await self.processor.overlay(image, options, model=opts.model)  # type: ignore[attr-defined]
                     regions, overlay, raw = first.regions, first.overlay, first.png
+                    terms = first.terms
                 else:
                     out = await self.processor.process(
                         image, options, font=opts.font, model=opts.model, fixed_translations=fixed
                     )
                     regions, raw = out.regions, out.png
+                    terms = out.terms
             if not from_cache and not held and overlay is None:
                 assert raw is not None
                 png = match_size(raw, image.size)
@@ -262,6 +267,8 @@ class Worker:
             error = f"{type(e).__name__}: {e}"
 
         seconds = round(time.perf_counter() - start, 2)
+        if error is None and terms:
+            self._learn(job_id, terms)
         with Session(self.db) as s:
             page = s.exec(select(Page).where(Page.job_id == job_id, Page.index == index)).first()
             job = s.get(Job, job_id)
@@ -324,6 +331,17 @@ class Worker:
             s.add(page)
             refresh_job_status(s, job)
             s.commit()
+
+    def _learn(self, job_id: str, terms: list[GlossaryTerm]) -> None:
+        """Save the page's names to its series glossary; never fails the page."""
+        try:
+            with Session(self.db) as s:
+                job = s.get(Job, job_id)
+                title = s.get(Title, job.title_id) if job is not None and job.title_id is not None else None
+                if title is not None:
+                    learn_terms(s, title, terms)
+        except Exception:  # noqa: BLE001
+            logger.exception("Could not save learned terms for %s", job_id)
 
     def _cached(self, key: str) -> tuple[str, list[Region]] | None:
         with Session(self.db) as s:
