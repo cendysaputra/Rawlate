@@ -51,3 +51,37 @@ test('updating a chapter keeps its pages and moves it to the front', () => {
   assert.equal(ix.findByJob(index, 'a').totalPages, 5);
   assert.deepEqual(ix.removeChapter(index, 'a').chapters.map((c) => c.jobId), ['b']);
 });
+
+test('eviction drops the chapters used longest ago, never the one being read', () => {
+  let index = ix.EMPTY_INDEX;
+  for (const [id, at] of [
+    ['old', 1],
+    ['mid', 2],
+    ['new', 3],
+  ]) {
+    index = ix.upsertChapter(index, info(id), at);
+    ({ index } = ix.putPage(index, id, page(1, 'v', 100), at));
+  }
+  assert.deepEqual(ix.evict(index, 1000).dropped, []);
+  const res = ix.evict(index, 150);
+  assert.deepEqual(res.dropped, ['old', 'mid']);
+  assert.deepEqual(res.index.chapters.map((c) => c.jobId), ['new']);
+  // The chapter on screen stays even when it is the oldest
+  assert.deepEqual(ix.evict(index, 150, 'old').dropped, ['mid', 'new']);
+  // Using a chapter makes it recent
+  assert.deepEqual(ix.evict(ix.touch(index, 'old', 9), 250).dropped, ['mid']);
+});
+
+test('the index read from disk is checked', () => {
+  assert.deepEqual(ix.parseIndex(null), ix.EMPTY_INDEX);
+  assert.deepEqual(ix.parseIndex({ chapters: 'x' }), ix.EMPTY_INDEX);
+  const parsed = ix.parseIndex({
+    chapters: [
+      { jobId: '../etc', pages: [] },
+      { jobId: 'ok', pages: [page(1), { index: 2, version: 'v', file: '../../x', bytes: 1 }, null] },
+    ],
+  });
+  assert.equal(parsed.chapters.length, 1);
+  assert.deepEqual(parsed.chapters[0].pages.map((p) => p.index), [1]);
+  assert.equal(parsed.chapters[0].totalPages, 1);
+});
