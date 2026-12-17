@@ -27,6 +27,7 @@ from app.services.jobs import (
     JobOptions,
     append_pages,
     create_job,
+    find_job_with_images,
     delete_job_data,
     job_options,
     job_to_dict,
@@ -284,6 +285,10 @@ async def create_from_images(
     del files
     if body.stitch:
         pages = await run_in_threadpool(stitch_webtoon, pages, max_group_pixels=settings.max_stitch_pixels)
+    # Same chapter from another link or mirror: use the translation already made
+    same = find_job_with_images(session, pages)
+    if same is not None:
+        return job_to_dict(session, same, with_pages=True) | {"reused": True}
 
     job = create_job(
         session,

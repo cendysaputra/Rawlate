@@ -117,6 +117,22 @@ def append_pages(session: Session, storage: Storage, job: Job, pages: list[PageF
     return out
 
 
+def find_job_with_images(session: Session, pages: list[PageFile]) -> Job | None:
+    """A job that is not failed and has exactly these images, in this order (same chapter, other link)."""
+    if not pages:
+        return None
+    hashes = [sha256(p.data) for p in pages]
+    firsts = session.exec(select(Page).where(Page.image_hash == hashes[0], Page.index == 1))
+    for first in firsts:
+        job = session.get(Job, first.job_id)
+        if job is None or job.status == "failed" or job.stage in ("fetching", "downloading"):
+            continue
+        rows = session.exec(select(Page.image_hash).where(Page.job_id == job.id).order_by(col(Page.index)))
+        if list(rows) == hashes:
+            return job
+    return None
+
+
 def job_options(job: Job) -> JobOptions:
     return JobOptions.model_validate_json(job.options_json)
 
