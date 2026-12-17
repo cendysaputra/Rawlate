@@ -6,10 +6,11 @@ from sqlmodel import Session, select
 
 from app.models import GlossaryEntry, Title
 from app.pipeline.schemas import GlossaryTerm
+from app.services.series import series_key
 
 
 def get_or_create_title(session: Session, name: str, source_lang: str | None = None) -> Title:
-    title = session.exec(select(Title).where(Title.name == name)).first()
+    title = find_title(session, name)
     if title is None:
         title = Title(name=name, source_lang=source_lang)
         session.add(title)
@@ -19,7 +20,14 @@ def get_or_create_title(session: Session, name: str, source_lang: str | None = N
 
 
 def find_title(session: Session, name: str) -> Title | None:
-    return session.exec(select(Title).where(Title.name == name)).first()
+    """Exact name first, then the same series written another way ("solo leveling")."""
+    title = session.exec(select(Title).where(Title.name == name)).first()
+    if title is not None:
+        return title
+    key = series_key(name)
+    if not key:
+        return None
+    return next((t for t in session.exec(select(Title).order_by(Title.id)) if series_key(t.name) == key), None)
 
 
 def upsert_entry(session: Session, title: Title, source: str, target: str, note: str | None = None) -> GlossaryEntry:
