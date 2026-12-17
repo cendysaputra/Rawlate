@@ -175,6 +175,7 @@ class FromUrl(BaseModel):
     title: str | None = Field(default=None, max_length=MAX_NAME_LEN)
     name: str | None = Field(default=None, max_length=MAX_NAME_LEN)
     stitch: bool = False
+    prefetch: bool = Field(default=False, description="Next chapter made ahead: lowest priority")
 
 
 @router.post("/from-url", status_code=202)
@@ -211,6 +212,8 @@ async def create_from_url(body: FromUrl, session: DB, storage: ST, settings: CFG
     ).first()
     if existing is not None:
         return job_to_dict(session, existing, with_pages=True) | {"reused": True}
+    if body.prefetch:
+        _check_prefetch(session, settings)
 
     since = now() - timedelta(hours=1)
     recent = session.exec(
@@ -229,6 +232,7 @@ async def create_from_url(body: FromUrl, session: DB, storage: ST, settings: CFG
         source="link",
         source_url=source_url,
         stage="fetching",
+        prefetch=body.prefetch,
     )
     fetcher.start(job.id, url, stitch=body.stitch, name_from_page=not (body.name or "").strip())
     return job_to_dict(session, job, with_pages=True)
