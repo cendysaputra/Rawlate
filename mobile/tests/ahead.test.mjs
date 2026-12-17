@@ -70,3 +70,8 @@ test('the next button shows how far the next chapter got', () => {
   assert.equal(a.nextButton('waiting').primary, false);
   for (const status of [null, 'failed', 'skipped']) assert.equal(a.nextButton(status).label, 'Chapter berikutnya', String(status));
 });
+
+test('the next button says why the next chapter was not prepared', () => {
+  assert.match(a.nextButton('failed', 'Situs menolak server').label, /belum disiapkan: Situs menolak server/);
+  assert.equal(a.nextButton('failed').label, 'Chapter berikutnya');
+});

@@ -1014,6 +1014,7 @@ function NativeBrowser() {
                   configured={configured}
                   nextUrl={nextUrl}
                   nextStatus={aheadEntry?.status ?? null}
+                  nextReason={aheadEntry?.reason}
                   readyHere={hereEntry?.status === 'ready'}
                   onScan={startScan}
                   onCancel={cancel}
@@ -1134,6 +1135,7 @@ function DockAction({
   configured,
   nextUrl,
   nextStatus,
+  nextReason,
   readyHere,
   onScan,
   onCancel,
@@ -1146,6 +1148,8 @@ function DockAction({
   nextUrl: string | null;
   /** How far the next chapter made ahead got */
   nextStatus: AheadStatus | null;
+  /** Why it could not be prepared */
+  nextReason?: string;
   /** The page on screen was made ahead and its text is ready */
   readyHere: boolean;
   onScan: () => void;
@@ -1193,7 +1197,7 @@ function DockAction({
             label="Buka di reader"
             onPress={() => router.push({ pathname: '/reader/[id]', params: { id: j.id } })}
           />
-          {nextUrl ? <Pill {...nextButton(nextStatus)} onPress={() => onNext(nextUrl)} /> : null}
+          {nextUrl ? <Pill {...nextButton(nextStatus, nextReason)} onPress={() => onNext(nextUrl)} /> : null}
         </>
       );
     }

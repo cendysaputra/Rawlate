@@ -74,7 +74,7 @@ export function describeAheadFailure(status: number, message: string): { off: bo
 }
 
 /** How the next chapter button looks for a status. */
-export function nextButton(status: AheadStatus | null): {
+export function nextButton(status: AheadStatus | null, reason?: string): {
   icon: 'play-skip-forward' | 'hourglass-outline' | 'play-skip-forward-outline';
   primary: boolean;
   label: string;
@@ -82,6 +82,9 @@ export function nextButton(status: AheadStatus | null): {
   if (status === 'ready') return { icon: 'play-skip-forward', primary: true, label: 'Chapter berikutnya, terjemahannya siap' };
   if (status === 'waiting' || status === 'sending') {
     return { icon: 'hourglass-outline', primary: false, label: 'Chapter berikutnya, sedang disiapkan' };
+  }
+  if ((status === 'failed' || status === 'skipped') && reason) {
+    return { icon: 'play-skip-forward-outline', primary: false, label: `Chapter berikutnya (belum disiapkan: ${reason})` };
   }
   return { icon: 'play-skip-forward-outline', primary: false, label: 'Chapter berikutnya' };
 }
