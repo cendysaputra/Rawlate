@@ -354,6 +354,10 @@ class Worker:
             regions = regions_from_json(hit.regions_json)
             if (hit.terms_json or "[]") != page_terms(glossary, [r.text for r in regions]):
                 return None  # a name on this page changed: translate it again
+            hit.hits += 1
+            hit.last_used_at = now()
+            s.add(hit)
+            s.commit()
             return hit.result_path, regions
 
     def _store_cache(self, key: str, result_rel: str, regions: list[Region], job_id: str) -> None:
@@ -366,5 +370,6 @@ class Worker:
             row.regions_json = regions_to_json(regions)
             row.terms_json = page_terms(glossary, [r.text for r in regions])
             row.created_at = now()
+            row.last_used_at = row.created_at
             s.add(row)
             s.commit()
