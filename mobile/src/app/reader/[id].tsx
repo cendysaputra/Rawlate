@@ -18,6 +18,10 @@ import { PageImage } from '@/components/PageImage';
 import { ZoomableView } from '@/components/ZoomableView';
 import { api, authHeaders, originalImageUrl, pageImageUrl } from '@/lib/api';
 import { usePolling } from '@/lib/hooks';
+import { shouldSendAhead } from '@/lib/ahead';
+import { cachedPageUri, loadChapterCache } from '@/lib/chapterCache';
+import { aheadServerOff, startAhead, useAhead } from '@/lib/useAhead';
+import { normalizeSourceUrl } from '@/lib/browserScript';
 import { offlinePageUri, readOffline, type OfflineMeta } from '@/lib/offline';
 import { nearbyPages } from '@/lib/prefetch';
 import { useSettings } from '@/lib/settings';
@@ -41,8 +45,13 @@ export default function ReaderScreen() {
   const [offline, setOffline] = useState<OfflineMeta | null>(null);
   const listRef = useRef<FlatList<PageInfo>>(null);
 
+  const [phoneCacheReady, setPhoneCacheReady] = useState(false);
+
   useEffect(() => {
     readOffline(id).then(setOffline).catch(() => undefined);
+    loadChapterCache()
+      .then(() => setPhoneCacheReady(true))
+      .catch(() => undefined);
   }, [id]);
 
   const { data, error } = usePolling(() => api.job(settings, id), {
@@ -68,9 +77,12 @@ export default function ReaderScreen() {
         const savedVersion = offline.job.pages?.find((x) => x.index === p.index)?.version;
         if (local && (usingOffline || savedVersion === p.version)) return local;
       }
+      // Kept by the browser: same version, no download
+      const kept = phoneCacheReady ? cachedPageUri(id, p.index, p.version) : null;
+      if (kept) return kept;
       return pageImageUrl(settings, id, p.index, p.version);
     },
-    [showOriginal, usingOffline, settings, id, offline],
+    [showOriginal, usingOffline, settings, id, offline, phoneCacheReady],
   );
 
   // Warm the originals near the page being read, so the switch is instant.
@@ -89,6 +101,34 @@ export default function ReaderScreen() {
     urls.forEach((u) => prefetched.current.add(u));
     Image.prefetch(urls, { cachePolicy: 'memory-disk', headers }).catch(() => undefined);
   }, [busy, usingOffline, pages, current, settings, id, headers]);
+
+  // Reading a chapter made ahead: it gets normal priority from now on
+  const opened = useRef(false);
+  useEffect(() => {
+    if (!data?.prefetch || opened.current) return;
+    opened.current = true;
+    api.openJob(settings, id).catch(() => {
+      opened.current = false;
+    });
+  }, [data?.prefetch, settings, id]);
+
+  // Near the end of a chapter, prepare the next one
+  const ahead = useAhead();
+  const nextLink = job?.next_url ? normalizeSourceUrl(job.next_url) : null;
+  const nextEntry = ahead.entry(nextLink);
+  const nearEnd = !!job && job.total_pages > 0 && current >= Math.max(1, job.total_pages - 2);
+  useEffect(() => {
+    if (!job || !nextLink || !nearEnd || usingOffline) return;
+    const send = shouldSendAhead({
+      enabled: settings.prefetchNext,
+      serverAllows: !aheadServerOff(settings.serverUrl),
+      nextUrl: nextLink,
+      current: job,
+      entry: nextEntry,
+      now: Date.now(),
+    });
+    if (send) void startAhead(settings, { url: nextLink, title: job.title ?? undefined, referer: job.source_url ?? undefined });
+  }, [job, nextLink, nextEntry, nearEnd, usingOffline, settings]);
 
   const changeMode = (m: ReaderMode) => {
     setMode(m);
@@ -170,6 +210,14 @@ export default function ReaderScreen() {
               <Text style={styles.muted}>
                 {processing ? `Masih diproses: ${job.done_pages + job.failed_pages}/${total} halaman…` : 'Akhir chapter'}
               </Text>
+              {job.next_url && !processing ? (
+                <Pressable
+                  onPress={() => router.navigate({ pathname: '/', params: { url: job.next_url ?? '' } })}
+                  style={styles.backBtn}
+                >
+                  <Text style={styles.text}>Chapter berikutnya</Text>
+                </Pressable>
+              ) : null}
             </View>
           ) : undefined
         }
@@ -211,6 +259,15 @@ export default function ReaderScreen() {
             >
               <Ionicons name="language" size={18} color={showOriginal ? '#0b0b0f' : '#fff'} />
             </Pressable>
+            {job.next_url ? (
+              <Pressable
+                onPress={() => router.navigate({ pathname: '/', params: { url: job.next_url ?? '' } })}
+                accessibilityLabel="Buka chapter berikutnya di browser"
+                style={styles.iconBtn}
+              >
+                <Ionicons name="play-skip-forward" size={18} color="#fff" />
+              </Pressable>
+            ) : null}
           </View>
         </>
       ) : null}
@@ -261,5 +318,5 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255,255,255,0.12)',
   },
   backBtn: { paddingHorizontal: 16, paddingVertical: 8, borderRadius: 18, backgroundColor: 'rgba(255,255,255,0.12)' },
-  footer: { alignItems: 'center', paddingTop: 24 },
+  footer: { alignItems: 'center', paddingTop: 24, gap: 12 },
 });

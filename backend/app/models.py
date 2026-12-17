@@ -53,6 +53,12 @@ class Job(SQLModel, table=True):
     error: str | None = None
     stage: str | None = Field(default=None, description="fetching | downloading while a link is fetched")
     fetch_error: str | None = Field(default=None, description="Why a link fetch failed")
+    prefetch: bool = Field(
+        default=False,
+        description="Made ahead for the next chapter and not opened yet",
+        sa_column_kwargs={"server_default": "0"},
+    )
+    next_url: str | None = Field(default=None, description="Next chapter link seen on the page")
     created_at: datetime = Field(default_factory=_now, index=True)
     updated_at: datetime = Field(default_factory=_now)
 
@@ -94,4 +100,8 @@ class PageCache(SQLModel, table=True):
     key: str = Field(primary_key=True)
     result_path: str
     regions_json: str
+    terms_json: str | None = Field(default=None, description="Glossary terms on the page when it was translated")
+    size_bytes: int = Field(default=0, description="Result file size")
+    hits: int = Field(default=0, description="Times the result was reused")
     created_at: datetime = Field(default_factory=_now)
+    last_used_at: datetime | None = Field(default=None, index=True)

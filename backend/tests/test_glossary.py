@@ -107,3 +107,36 @@ def test_merge_keeps_the_users_version(tmp_path: Path) -> None:
         assert entry.target == "Jin-woo" and not entry.auto and entry.hits == 1
         assert find_title(s, "Old") is None
         assert merge_titles(s, new, new) == 0
+
+
+def test_migration_adds_cache_columns(tmp_path: Path) -> None:
+    import sqlite3
+
+    path = tmp_path / "old.db"
+    con = sqlite3.connect(path)
+    con.execute(
+        "CREATE TABLE pagecache (key VARCHAR PRIMARY KEY, result_path VARCHAR NOT NULL,"
+        " regions_json VARCHAR NOT NULL, created_at DATETIME NOT NULL)"
+    )
+    con.execute("PRAGMA user_version = 7")
+    con.commit()
+    con.close()
+    get_engine(f"sqlite:///{path}")
+    con = sqlite3.connect(path)
+    cols = {row[1] for row in con.execute("PRAGMA table_info(pagecache)")}
+    assert {"terms_json", "size_bytes", "hits", "last_used_at"} <= cols
+    con.close()
+
+
+def test_page_terms_only_count_terms_on_the_page() -> None:
+    from app.pipeline.schemas import GlossaryTerm
+    from app.services.jobs import page_terms
+
+    glossary = [GlossaryTerm(source="성진우", target="Sung Jin-woo"), GlossaryTerm(source="유진호", target="Yoo Jin-ho")]
+    on_page = page_terms(glossary, ["성진우!", "도망쳐"])
+    assert on_page == '[["성진우", "Sung Jin-woo"]]'
+    # A new term for another page leaves it the same; a changed one on the page does not
+    assert page_terms([*glossary, GlossaryTerm(source="헌터", target="Hunter")], ["성진우!"]) == on_page
+    assert page_terms([GlossaryTerm(source="성진우", target="Jinwoo")], ["성진우!"]) != on_page
+    assert page_terms([], ["성진우!"]) == "[]"
+

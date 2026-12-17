@@ -138,6 +138,9 @@ def test_cache_reuses_result(env: tuple[TestClient, FakeProcessor]) -> None:
     pages_b = client.get(f"/jobs/{b['id']}", headers=KEY).json()["pages"]
     assert pages_b[0]["from_cache"] is True
     assert client.get(f"/jobs/{c['id']}", headers=KEY).json()["pages"][0]["from_cache"] is False
+    cache = client.get("/health", headers=KEY).json()["cache"]
+    assert cache["pages"] == 2 and cache["reused"] == 1 and cache["size_mb"] >= 0
+    assert "cache" not in client.get("/health").json()  # details need the key
     # Shared cache survives
     client.delete(f"/jobs/{a['id']}", headers=KEY)
     assert client.get(f"/jobs/{b['id']}/pages/1", headers=KEY).status_code == 200
@@ -149,11 +152,18 @@ def test_glossary_change_invalidates_cache(env: tuple[TestClient, FakeProcessor]
     upload(client, [("1.png", img)], title="T")
     drain(client)
     tid = client.get("/titles", headers=KEY).json()["items"][0]["id"]
+    # A term that is not on the page keeps the cached result
     assert client.put(f"/titles/{tid}/glossary", headers=KEY, json={"source": "先輩", "target": "Senpai"}).status_code == 200
+    again = upload(client, [("1.png", img)], title="T")
+    drain(client)
+    assert len(proc.calls) == 1
+    assert client.get(f"/jobs/{again['id']}", headers=KEY).json()["pages"][0]["from_cache"] is True
+    # A term on the page translates it again
+    assert client.put(f"/titles/{tid}/glossary", headers=KEY, json={"source": "おはよう", "target": "Pagi"}).status_code == 200
     upload(client, [("1.png", img)], title="T")
     drain(client)
     assert len(proc.calls) == 2
-    assert proc.calls[1]["options"].glossary[0].target == "Senpai"
+    assert {t.target for t in proc.calls[1]["options"].glossary} == {"Senpai", "Pagi"}
 
 
 def test_edit_and_rerender(env: tuple[TestClient, FakeProcessor]) -> None:
@@ -282,10 +292,12 @@ def test_chapter_name_picks_the_series(env: tuple[TestClient, FakeProcessor]) ->
 class NamingProcessor(FakeProcessor):
     """Reports a name on every page, like the LLM does for a series."""
 
+    name = "성진우"
+
     async def process(self, image: Image.Image, options: TranslationOptions, **kwargs: object) -> ProcessedPage:
         out = await super().process(image, options, **kwargs)  # type: ignore[arg-type]
         if kwargs.get("fixed_translations") is None:
-            out.terms = [GlossaryTerm(source="성진우", target="Sung Jin-woo")]
+            out.terms = [GlossaryTerm(source=self.name, target="Sung Jin-woo")]
         return out
 
 
@@ -346,6 +358,36 @@ def test_merge_series_moves_chapters_and_terms(env: tuple[TestClient, FakeProces
     assert terms == {"성진우": "Sung Jin-woo", "유진호": "Jinho"}
     assert client.post("/titles/999/merge", headers=KEY, json={"into": "X"}).status_code == 404
     assert client.post(f"/titles/{ids['Solo Leveling']}/merge", headers=KEY, json={"into": " "}).status_code == 422
+
+
+def test_pages_that_taught_names_stay_cached(tmp_path: Path) -> None:
+    settings = Settings(_env_file=None, api_key="rahasia", storage_dir=tmp_path, database_url=f"sqlite:///{tmp_path}/t.db")
+    proc = NamingProcessor()
+    proc.name = "おはよう"  # the learned name is on the page itself
+    app = create_app(settings, processor=proc, db=get_engine(settings.database_url), start_worker=False)
+    with TestClient(app) as client:
+        client.app_state = app.state  # type: ignore[attr-defined]
+        img = png_bytes("white")
+        upload(client, [("1.png", img)], name="Solo Leveling Chapter 1")
+        drain(client)
+        again = upload(client, [("1.png", img)], name="Solo Leveling Chapter 1 (mirror)")
+        drain(client)
+        assert len(proc.calls) == 1
+        assert client.get(f"/jobs/{again['id']}", headers=KEY).json()["pages"][0]["from_cache"] is True
+
+
+def test_cache_rows_without_a_file_are_dropped(env: tuple[TestClient, FakeProcessor]) -> None:
+    client, _ = env
+    upload(client, [("1.png", png_bytes("white"))])
+    upload(client, [("2.png", png_bytes("black"))])
+    drain(client)
+    storage = client.app_state.storage  # type: ignore[attr-defined]
+    worker = client.app_state.worker  # type: ignore[attr-defined]
+    first = sorted(storage.abs("cache").iterdir())[0]
+    first.unlink()
+    assert worker.purge_dangling_cache() == 1
+    assert worker.purge_dangling_cache() == 0
+    assert client.get("/health", headers=KEY).json()["cache"]["pages"] == 1
 
 
 def test_stitch_option_merges_webtoon_slices(env: tuple[TestClient, FakeProcessor]) -> None:

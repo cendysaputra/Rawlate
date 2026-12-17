@@ -19,6 +19,21 @@ import {
 } from '@/components/WebViewCompat';
 import { buildAdblockScript, decideNavigation, decidePopup, GRACE_MS, type NavIntent } from '@/lib/adblock';
 import { addPages, api, ApiError, authHeaders, createJob, pageImageUrl, resultType, wakeServer } from '@/lib/api';
+import {
+  cachedChapterByJob,
+  cachedChapterByUrl,
+  cachedPageUri,
+  forgetChapter,
+  jobFromCache,
+  keepPage,
+  loadChapterCache,
+  markChapterUsed,
+  rememberChapter,
+  trimChapterCache,
+} from '@/lib/chapterCache';
+import { nextButton, shouldSendAhead, type AheadStatus } from '@/lib/ahead';
+import { isComplete } from '@/lib/chapterCacheIndex';
+import { aheadServerOff, startAhead, useAhead } from '@/lib/useAhead';
 import { clockTime } from '@/lib/format';
 import { useFolders } from '@/lib/folders';
 import { seriesForChapter } from '@/lib/library';
@@ -54,7 +69,7 @@ type Phase =
   | { kind: 'fetching' }
   | { kind: 'uploading'; progress: number }
   | { kind: 'translating'; job: Job; replaced: number; overlaid: number }
-  | { kind: 'done'; job: Job; showing: boolean; scanned: number };
+  | { kind: 'done'; job: Job; showing: boolean; scanned: number; local?: boolean };
 
 const ACTIVE = new Set(['queued', 'processing']);
 /** A job reopened in a paged viewer: ask the server which pages these few images are */
@@ -108,6 +123,9 @@ function NativeBrowser() {
   const { settings } = useSettings();
   const data = useBrowserData();
   const [folders] = useFolders();
+  const ahead = useAhead();
+  /** User-Agent of the WebView, from the last scan */
+  const userAgent = useRef<string | undefined>(undefined);
   const webRef = useRef<WebView>(null);
   const [url, setUrl] = useState<string | null>(params.url ? normalizeUrl(params.url) : null);
   const [address, setAddress] = useState(url ?? '');
@@ -302,15 +320,27 @@ function NativeBrowser() {
     token: number,
   ) => {
     const { ext, mime } = resultType(version);
-    const dir = new Directory(Paths.cache, 'browser-result');
-    if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
-    const file = await File.downloadFileAsync(
-      pageImageUrl(settings, job.id, pageIndex, version),
-      new File(dir, `${job.id}-${pageIndex}.${ext}`),
-      { headers: authHeaders(settings), idempotent: true },
-    );
-    const b64 = await file.base64();
-    file.delete();
+    // Already on the phone: no download
+    const local = settings.cacheTranslations ? cachedPageUri(job.id, pageIndex, version) : null;
+    let b64: string;
+    if (local) {
+      b64 = await new File(local).base64();
+    } else {
+      const dir = new Directory(Paths.cache, 'browser-result');
+      if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
+      const file = await File.downloadFileAsync(
+        pageImageUrl(settings, job.id, pageIndex, version),
+        new File(dir, `${job.id}-${pageIndex}.${ext}`),
+        { headers: authHeaders(settings), idempotent: true },
+      );
+      b64 = await file.base64();
+      // Keep it for next time; without a chapter entry or a version it is just deleted
+      const kept =
+        settings.cacheTranslations && version && cachedChapterByJob(job.id)
+          ? await keepPage(job.id, pageIndex, version, file).catch(() => null)
+          : null;
+      if (!kept && file.exists) file.delete();
+    }
     if (token !== run.current) return; // page changed
     inject(runReplace(mode, k, `data:${mime};base64,${b64}`, total));
   };
@@ -363,8 +393,21 @@ function NativeBrowser() {
     return res;
   };
 
+  /** Note the chapter in the phone cache, so its pages can be kept. */
+  const remember = (job: Job, pageUrl: string) => {
+    if (!settings.cacheTranslations) return;
+    rememberChapter({
+      jobId: job.id,
+      sourceUrl: normalizeSourceUrl(pageUrl),
+      name: job.name,
+      totalPages: job.total_pages,
+      stitched: isStitched(job),
+    });
+  };
+
   /** Map the scanned images to the job's pages, then watch it. */
   const begin = async (job: Job, scan: Scan, token: number) => {
+    remember(job, scan.pageUrl);
     const pages = job.pages ?? [];
     slots.current.clear();
     pageOfSrc.current.clear();
@@ -466,6 +509,9 @@ function NativeBrowser() {
       }
       if (token !== run.current) return;
       if (finished) {
+        // Final page count, for chapters that grew while being read
+        remember(job, job.source_url ?? follow.current?.pageUrl ?? '');
+        if (settings.cacheTranslations) trimChapterCache(settings.cacheLimitMb, job.id);
         setPhase({ kind: 'done', job, showing: shown.size > 0, scanned: scannedCount });
         return;
       }
@@ -500,11 +546,60 @@ function NativeBrowser() {
     });
   };
 
+  /** A chapter read before: show the copy on the phone at once, without waking the server. */
+  const showFromPhone = async (scan: Scan, token: number): Promise<boolean> => {
+    if (!settings.cacheTranslations) return false;
+    await loadChapterCache();
+    const cached = cachedChapterByUrl(normalizeSourceUrl(scan.pageUrl));
+    // Each image needs its page, unless the results replace the whole chapter
+    if (!cached || !isComplete(cached) || (!cached.stitched && cached.pages.length !== scan.images.length)) return false;
+    const job = jobFromCache(cached);
+    slots.current.clear();
+    pageOfSrc.current.clear();
+    shownSlots.current.clear();
+    boxedSlots.current.clear();
+    follow.current = null;
+    try {
+      for (const [k, page] of cached.pages.entries()) {
+        if (cached.stitched) await injectResult(job, page.index, page.version, 'insert', k, cached.pages.length, token);
+        else await injectResult(job, page.index, page.version, 'swap', scan.images[k].i, 0, token);
+        if (token !== run.current) return true;
+        shownSlots.current.add(cached.stitched ? k : scan.images[k].i);
+      }
+    } catch {
+      inject(runRestore()); // a file went missing: start over with the server
+      shownSlots.current.clear();
+      return false;
+    }
+    markChapterUsed(job.id);
+    setPhase({ kind: 'done', job, showing: true, scanned: scan.images.length, local: true });
+    void checkWithServer(job, scan, token);
+    return true;
+  };
+
+  /** After showing the phone copy: redraw pages the server rendered again since. */
+  const checkWithServer = async (local: Job, scan: Scan, token: number) => {
+    try {
+      const fresh = await api.job(settings, local.id);
+      if (token !== run.current) return;
+      const saved = new Map((local.pages ?? []).map((p) => [p.index, p.version]));
+      const changed =
+        fresh.total_pages !== local.total_pages ||
+        (fresh.pages ?? []).some((p) => p.status === 'done' && p.version !== saved.get(p.index));
+      if (changed) await begin(fresh, scan, token);
+    } catch (e) {
+      // Deleted on the server: what is on screen stays, the copy goes
+      if (e instanceof ApiError && e.status === 404) forgetChapter(local.id);
+    }
+  };
+
   /** Reuse or upload. */
   const translate = async (scan: Scan, useStitch: boolean) => {
     // New run: a second tap replaces the first
     const token = ++run.current;
     setError(null);
+    if (await showFromPhone(scan, token).catch(() => false)) return;
+    if (token !== run.current) return;
     setPhase({ kind: 'downloading', done: 0, total: scan.images.length });
     try {
       await wakeServer(settings, () => {
@@ -514,7 +609,9 @@ function NativeBrowser() {
       const sourceUrl = normalizeSourceUrl(scan.pageUrl);
       const existing = (await api.jobsBySourceUrl(settings, sourceUrl)).find((j) => j.status !== 'failed');
       if (existing) {
-        await begin(await api.job(settings, existing.id), scan, token);
+        // Opened now: a chapter made ahead gets normal priority; an older server lacks the call
+        const job = await api.openJob(settings, existing.id, scan.nextUrl).catch(() => api.job(settings, existing.id));
+        await begin(job, scan, token);
         return;
       }
       const options = {
@@ -527,6 +624,8 @@ function NativeBrowser() {
         // Series for the glossary: its Pustaka folder, or the one in the page title
         title: seriesForChapter(scan.title, folders)?.slice(0, 120) || undefined,
         stitch: useStitch,
+        // Lets the reader and the app find the next chapter later
+        next_url: scan.nextUrl,
       };
       // Server downloads first: no upload on slow data
       if (scan.images.every((img) => /^https?:\/\//i.test(img.src))) {
@@ -635,6 +734,7 @@ function NativeBrowser() {
       nextUrl: msg.nextUrl,
     };
     setNextUrl(msg.nextUrl ?? null);
+    userAgent.current = msg.userAgent;
     if (msg.images.length < 1) {
       setError('Gambar chapter tidak ditemukan.');
       setPhase({ kind: 'idle' });
@@ -697,6 +797,30 @@ function NativeBrowser() {
     if (travel.current > BAR_TRAVEL && !pinnedRef.current) showChrome(false);
     else if (travel.current < -BAR_TRAVEL) showChrome(true);
   };
+
+  // Next chapter ahead: once this one has all its text, so it never waits behind it
+  const aheadUrl = nextUrl ? normalizeSourceUrl(nextUrl) : null;
+  const aheadEntry = ahead.entry(aheadUrl);
+  /** This page is a chapter made ahead */
+  const hereEntry = ahead.entry(nav?.url ? normalizeSourceUrl(nav.url) : null);
+  useEffect(() => {
+    const job = phase.kind === 'translating' || phase.kind === 'done' ? phase.job : null;
+    const send = shouldSendAhead({
+      enabled: settings.prefetchNext && configured,
+      serverAllows: !aheadServerOff(settings.serverUrl),
+      nextUrl: aheadUrl,
+      current: job,
+      entry: aheadEntry,
+      now: Date.now(),
+    });
+    if (!send || !job || !aheadUrl) return;
+    void startAhead(settings, {
+      url: aheadUrl,
+      title: job.title ?? seriesForChapter(navRef.current?.title, folders) ?? undefined,
+      userAgent: userAgent.current,
+      referer: navRef.current?.url,
+    });
+  }, [phase, aheadUrl, aheadEntry, settings, configured, folders]);
 
   // Bars come back for anything that needs the reader
   useEffect(() => {
@@ -889,6 +1013,9 @@ function NativeBrowser() {
                   phase={phase}
                   configured={configured}
                   nextUrl={nextUrl}
+                  nextStatus={aheadEntry?.status ?? null}
+                  nextReason={aheadEntry?.reason}
+                  readyHere={hereEntry?.status === 'ready'}
                   onScan={startScan}
                   onCancel={cancel}
                   onRestore={(job) => {
@@ -1007,6 +1134,9 @@ function DockAction({
   phase,
   configured,
   nextUrl,
+  nextStatus,
+  nextReason,
+  readyHere,
   onScan,
   onCancel,
   onRestore,
@@ -1016,6 +1146,12 @@ function DockAction({
   phase: Phase;
   configured: boolean;
   nextUrl: string | null;
+  /** How far the next chapter made ahead got */
+  nextStatus: AheadStatus | null;
+  /** Why it could not be prepared */
+  nextReason?: string;
+  /** The page on screen was made ahead and its text is ready */
+  readyHere: boolean;
   onScan: () => void;
   onCancel: () => void;
   onRestore: (job: Job) => void;
@@ -1025,7 +1161,11 @@ function DockAction({
   if (!configured) return <Pill title="Atur server" icon="settings-outline" onPress={() => router.navigate('/settings')} />;
   switch (phase.kind) {
     case 'idle':
-      return <Pill title="Terjemahkan" icon="language-outline" primary onPress={onScan} />;
+      return readyHere ? (
+        <Pill title="Terjemahan siap" icon="checkmark-circle-outline" primary label="Tampilkan terjemahan yang sudah siap" onPress={onScan} />
+      ) : (
+        <Pill title="Terjemahkan" icon="language-outline" primary onPress={onScan} />
+      );
     case 'scanning':
       return <DockStatus text="Mencari gambar…" />;
     case 'waking':
@@ -1046,6 +1186,7 @@ function DockAction({
       const j = phase.job;
       return (
         <>
+          {phase.local && phase.showing ? <LocalMark /> : null}
           {phase.showing ? (
             <Pill title="Asli" icon="image-outline" label="Lihat asli" onPress={() => onRestore(j)} />
           ) : (
@@ -1056,11 +1197,21 @@ function DockAction({
             label="Buka di reader"
             onPress={() => router.push({ pathname: '/reader/[id]', params: { id: j.id } })}
           />
-          {nextUrl ? <Pill icon="play-skip-forward-outline" label="Chapter berikutnya" onPress={() => onNext(nextUrl)} /> : null}
+          {nextUrl ? <Pill {...nextButton(nextStatus, nextReason)} onPress={() => onNext(nextUrl)} /> : null}
         </>
       );
     }
   }
+}
+
+/** The translation on screen came from the phone, not the server. */
+function LocalMark() {
+  const c = useColors();
+  return (
+    <View accessible accessibilityLabel="Terjemahan dari HP" style={styles.localMark}>
+      <Ionicons name="phone-portrait-outline" size={14} color={c.muted} />
+    </View>
+  );
 }
 
 /** Card over the page for what needs an answer: an error, or the images found. */
@@ -1157,6 +1308,7 @@ const styles = StyleSheet.create({
   },
   pillIcon: { width: 34, paddingHorizontal: 0, justifyContent: 'center', flexShrink: 0 },
   pillText: { fontSize: 13, fontWeight: '600', flexShrink: 1 },
+  localMark: { width: 22, height: 34, alignItems: 'center', justifyContent: 'center' },
   progressTrack: { position: 'absolute', left: 0, right: 0, top: 0, height: 2 },
   progressFill: { height: 2 },
   row: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },

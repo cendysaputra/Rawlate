@@ -27,6 +27,9 @@ from app.services.jobs import (
     JobOptions,
     append_pages,
     create_job,
+    find_job_with_images,
+    prefetch_queue,
+    promote_job,
     delete_job_data,
     job_options,
     job_to_dict,
@@ -54,6 +57,24 @@ MAX_NAME_LEN = 200
 MAX_URL_LEN = 2000
 
 
+def _next_url(raw: str | None) -> str | None:
+    """Next chapter link from the client: http(s) only, normalized like source URLs."""
+    url = (raw or "").strip()
+    if not url:
+        return None
+    if len(url) > MAX_URL_LEN or not re.match(r"https?://", url, re.IGNORECASE):
+        raise HTTPException(422, "next_url must be an http(s) URL")
+    return normalize_source_url(url)
+
+
+def _check_prefetch(session: Session, settings: Settings) -> None:
+    """A chapter made ahead waits behind everything else; refuse it when off or when enough wait."""
+    if not settings.prefetch_enabled:
+        raise HTTPException(403, "Chapters made ahead are turned off on this server")
+    if prefetch_queue(session) >= settings.prefetch_max_queued:
+        raise HTTPException(429, "Enough chapters are being made ahead already", headers={"Retry-After": "120"})
+
+
 def _default_name(files: list[UploadFile]) -> str:
     first = files[0].filename or "Chapter"
     stem = PurePosixPath(first).stem
@@ -78,6 +99,7 @@ async def create(
     source: Annotated[str, Form()] = "upload",
     source_url: Annotated[str | None, Form()] = None,
     stitch: Annotated[bool, Form(description="Restitch webtoon strips")] = False,
+    next_url: Annotated[str | None, Form(description="Next chapter link")] = None,
 ) -> dict[str, Any]:
     try:
         options = JobOptions(
@@ -106,6 +128,7 @@ async def create(
     for label, value in (("name", name), ("title", title)):
         if value and len(value) > MAX_NAME_LEN:
             raise HTTPException(422, f"{label} is too long (max {MAX_NAME_LEN} characters)")
+    next_link = _next_url(next_url)
 
     limit = settings.max_upload_mb * 1024 * 1024
     raw: list[tuple[str, bytes]] = []
@@ -134,6 +157,7 @@ async def create(
         title=title,
         source=source,
         source_url=source_url,
+        next_url=next_link,
     )
     worker.wake()
     return job_to_dict(session, job, with_pages=True)
@@ -152,6 +176,7 @@ class FromUrl(BaseModel):
     title: str | None = Field(default=None, max_length=MAX_NAME_LEN)
     name: str | None = Field(default=None, max_length=MAX_NAME_LEN)
     stitch: bool = False
+    prefetch: bool = Field(default=False, description="Next chapter made ahead: lowest priority")
 
 
 @router.post("/from-url", status_code=202)
@@ -187,7 +212,13 @@ async def create_from_url(body: FromUrl, session: DB, storage: ST, settings: CFG
         .order_by(col(Job.created_at).desc())
     ).first()
     if existing is not None:
+        if not body.prefetch:
+            promote_job(session, existing)
+            session.commit()
+            session.refresh(existing)
         return job_to_dict(session, existing, with_pages=True) | {"reused": True}
+    if body.prefetch:
+        _check_prefetch(session, settings)
 
     since = now() - timedelta(hours=1)
     recent = session.exec(
@@ -206,6 +237,7 @@ async def create_from_url(body: FromUrl, session: DB, storage: ST, settings: CFG
         source="link",
         source_url=source_url,
         stage="fetching",
+        prefetch=body.prefetch,
     )
     fetcher.start(job.id, url, stitch=body.stitch, name_from_page=not (body.name or "").strip())
     return job_to_dict(session, job, with_pages=True)
@@ -225,6 +257,8 @@ class FromImages(BaseModel):
     title: str | None = Field(default=None, max_length=MAX_NAME_LEN)
     name: str | None = Field(default=None, max_length=MAX_NAME_LEN)
     stitch: bool = False
+    next_url: str | None = Field(default=None, max_length=MAX_URL_LEN)
+    prefetch: bool = Field(default=False, description="Next chapter made ahead: lowest priority")
 
 
 @router.post("/from-images", status_code=201)
@@ -260,6 +294,9 @@ async def create_from_images(
         raise HTTPException(422, str(e)) from e
     if options.font and options.font not in available_fonts():
         raise HTTPException(422, f"Unknown font: {options.font}")
+    next_link = _next_url(body.next_url)
+    if body.prefetch:
+        _check_prefetch(session, settings)
     _take_image_budget(fetcher, settings)
 
     limit = settings.max_upload_mb * 1024 * 1024
@@ -284,6 +321,15 @@ async def create_from_images(
     del files
     if body.stitch:
         pages = await run_in_threadpool(stitch_webtoon, pages, max_group_pixels=settings.max_stitch_pixels)
+    # Same chapter from another link or mirror: use the translation already made
+    same = find_job_with_images(session, pages)
+    if same is not None:
+        if not body.prefetch:
+            promote_job(session, same)
+            session.commit()
+            session.refresh(same)
+            worker.wake()
+        return job_to_dict(session, same, with_pages=True) | {"reused": True}
 
     job = create_job(
         session,
@@ -294,6 +340,8 @@ async def create_from_images(
         title=body.title,
         source="browser",
         source_url=normalize_source_url(page_url),
+        next_url=next_link,
+        prefetch=body.prefetch,
     )
     fetcher.image_budget.cover(job.id)  # more pages for it are free this hour
     worker.wake()
@@ -485,6 +533,29 @@ def update_page_text(job_id: str, index: int, body: TextUpdate, session: DB, wor
     session.commit()
     worker.wake()
     return {"index": page.index, "rerender_pending": True, "regions": regions}
+
+
+class OpenJob(BaseModel):
+    next_url: str | None = Field(default=None, max_length=MAX_URL_LEN)
+
+
+@router.post("/{job_id}/open")
+def open_job(job_id: str, body: OpenJob, session: DB, worker: WK) -> dict[str, Any]:
+    """The reader opened this chapter: it is no longer made ahead and gets normal priority.
+
+    Pages held back by the daily reserve start again; pages waiting after a 429 keep waiting.
+    """
+    job = load_job(session, job_id)
+    next_link = _next_url(body.next_url)
+    if next_link:
+        job.next_url = next_link
+    promote_job(session, job)
+    job.updated_at = now()
+    session.add(job)
+    session.commit()
+    session.refresh(job)
+    worker.wake()
+    return job_to_dict(session, job, with_pages=True)
 
 
 class TitleUpdate(BaseModel):

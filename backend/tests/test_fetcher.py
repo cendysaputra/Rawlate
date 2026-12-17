@@ -341,6 +341,34 @@ def test_link_job_over_size_limit_says_so(link_env: tuple[TestClient, list[httpx
     assert job["status"] == "failed" and "melebihi" in job["fetch_error"]
 
 
+def test_link_job_made_ahead(link_env: tuple[TestClient, list[httpx.Request], dict]) -> None:
+    client, _, _ = link_env
+    job = client.post("/jobs/from-url", headers=KEY, json={"url": PAGE, "prefetch": True}).json()
+    assert job["prefetch"] is True
+    wait_fetch(client)
+    # A second ahead request for the same link reuses it instead of counting against the limit
+    client.app_state.settings.prefetch_max_queued = 1  # type: ignore[attr-defined]
+    again = client.post("/jobs/from-url", headers=KEY, json={"url": PAGE, "prefetch": True}).json()
+    assert again["id"] == job["id"] and again["reused"] is True
+    other = client.post("/jobs/from-url", headers=KEY, json={"url": f"{PAGE}?n=2", "prefetch": True})
+    assert other.status_code == 429
+
+
+def test_reading_a_chapter_made_ahead_promotes_it(link_env: tuple[TestClient, list[httpx.Request], dict]) -> None:
+    client, _, _ = link_env
+    ahead = {"page_url": PAGE, "image_urls": [f"{CDN}01.png"], "prefetch": True}
+    job = client.post("/jobs/from-images", headers=KEY, json=ahead).json()
+    assert job["prefetch"] is True
+    # The same images asked for reading (another link): same job, now being read
+    read = client.post("/jobs/from-images", headers=KEY, json={**ahead, "page_url": f"{PAGE}?r=1", "prefetch": False})
+    assert read.json()["id"] == job["id"] and read.json()["prefetch"] is False
+    # By link too
+    link = client.post("/jobs/from-url", headers=KEY, json={"url": f"{PAGE}?n=7", "prefetch": True}).json()
+    wait_fetch(client)
+    again = client.post("/jobs/from-url", headers=KEY, json={"url": f"{PAGE}?n=7"}).json()
+    assert again["id"] == link["id"] and again["prefetch"] is False
+
+
 def test_same_site_links_run_one_at_a_time(link_env: tuple[TestClient, list[httpx.Request], dict]) -> None:
     client, requests, behaviour = link_env
     behaviour["slow"] = 0.05
@@ -372,6 +400,50 @@ def test_from_images_downloads_on_server(link_env: tuple[TestClient, list[httpx.
     assert all(q.headers["referer"] == PAGE for q in requests)
     drain(client)
     assert client.get(f"/jobs/{job['id']}", headers=KEY).json()["status"] == "done"
+
+
+def test_from_images_reuses_a_chapter_with_the_same_images(link_env: tuple[TestClient, list[httpx.Request], dict]) -> None:
+    client, _, _ = link_env
+    body = {"page_url": PAGE, "image_urls": [f"{CDN}01.png", f"{CDN}02.png"]}
+    first = client.post("/jobs/from-images", headers=KEY, json=body).json()
+    drain(client)
+    # Another link for the same chapter (the test site checks the Referer, so only the query differs)
+    mirror = {"page_url": f"{PAGE}?mirror=1", "image_urls": body["image_urls"]}
+    r = client.post("/jobs/from-images", headers=KEY, json=mirror)
+    assert r.status_code == 201, r.text
+    again = r.json()
+    assert again["id"] == first["id"] and again["reused"] is True
+    assert len(client.get("/library", headers=KEY).json()["items"]) == 1
+    # A different number of pages is another chapter
+    other = client.post("/jobs/from-images", headers=KEY, json={**mirror, "image_urls": [f"{CDN}01.png"]}).json()
+    assert other["id"] != first["id"] and "reused" not in other
+
+
+def test_from_images_ahead_and_next_link(link_env: tuple[TestClient, list[httpx.Request], dict]) -> None:
+    client, _, _ = link_env
+    body = {
+        "page_url": PAGE,
+        "image_urls": [f"{CDN}01.png"],
+        "prefetch": True,
+        "next_url": "https://Reader.example.com/series/x/chapter-4/#top",
+    }
+    job = client.post("/jobs/from-images", headers=KEY, json=body).json()
+    assert job["prefetch"] is True and job["next_url"] == "https://reader.example.com/series/x/chapter-4"
+    bad = {**body, "page_url": f"{PAGE}?b=1", "next_url": "javascript:alert(1)"}
+    assert client.post("/jobs/from-images", headers=KEY, json=bad).status_code == 422
+
+
+def test_from_images_ahead_is_limited(link_env: tuple[TestClient, list[httpx.Request], dict]) -> None:
+    client, _, _ = link_env
+    settings = client.app_state.settings  # type: ignore[attr-defined]
+    settings.prefetch_max_queued = 1
+    ahead = {"page_url": PAGE, "image_urls": [f"{CDN}01.png"], "prefetch": True}
+    assert client.post("/jobs/from-images", headers=KEY, json=ahead).status_code == 201
+    # One unfinished chapter made ahead is enough
+    r = client.post("/jobs/from-images", headers=KEY, json={**ahead, "image_urls": [f"{CDN}01.png", f"{CDN}02.png"]})
+    assert r.status_code == 429
+    settings.prefetch_enabled = False
+    assert client.post("/jobs/from-images", headers=KEY, json=ahead).status_code == 403
 
 
 def test_from_images_rejects_partial_and_internal(link_env: tuple[TestClient, list[httpx.Request], dict]) -> None:
