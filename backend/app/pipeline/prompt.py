@@ -63,6 +63,15 @@ Efek suara (SFX/onomatope): terjemahkan ke onomatope Indonesia yang wajar \
 (mis. ドキドキ → deg-deg, 쾅 → BRAK, ゴゴゴ → GRRR)."""
 
 
+_NAMES = """\
+Daftar nama:
+- Tambahkan juga "names": [{{"source": "<teks sumber>", "target": "<terjemahan>"}}] di JSON yang sama.
+- Isi dengan nama orang, julukan, nama tempat, organisasi, jurus, atau istilah khusus cerita \
+yang muncul di halaman ini, persis seperti teks sumbernya dan persis seperti kamu menulisnya di terjemahan.
+- Jangan masukkan kata umum, seruan, atau SFX. Kosongkan ([]) kalau tidak ada nama.
+- Nama di glosarium tidak perlu diulang di sini."""
+
+
 def _match_form(text: str) -> str:
     """Case, width and spacing ignored: OCR splits names over lines."""
     return re.sub(r"\s+", "", unicodedata.normalize("NFKC", text).casefold())
@@ -80,11 +89,14 @@ def relevant_terms(glossary: list[GlossaryTerm], texts: list[str], limit: int = 
     return out[:limit] if limit > 0 else out
 
 
-def build_system_prompt(options: TranslationOptions) -> str:
+def build_system_prompt(options: TranslationOptions, *, learn_names: bool = False) -> str:
+    """System prompt; learn_names also asks for the names used on the page."""
     system = _BASE_SYSTEM.format(
         honorifics=_HONORIFICS_KEEP if options.honorifics == "keep" else _HONORIFICS_ADAPT,
         sfx=_SFX_TRANSLATE if options.translate_sfx else _SFX_SKIP,
     )
+    if learn_names:
+        system += "\n\n" + _NAMES.format()
     if options.extra_instructions:
         system += f"\n\nInstruksi tambahan dari pengguna:\n{options.extra_instructions.strip()}"
     return system
