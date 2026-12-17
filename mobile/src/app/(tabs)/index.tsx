@@ -31,7 +31,7 @@ import {
   rememberChapter,
   trimChapterCache,
 } from '@/lib/chapterCache';
-import { shouldSendAhead, type AheadStatus } from '@/lib/ahead';
+import { nextButton, shouldSendAhead, type AheadStatus } from '@/lib/ahead';
 import { isComplete } from '@/lib/chapterCacheIndex';
 import { aheadServerOff, startAhead, useAhead } from '@/lib/useAhead';
 import { clockTime } from '@/lib/format';
@@ -1193,20 +1193,7 @@ function DockAction({
             label="Buka di reader"
             onPress={() => router.push({ pathname: '/reader/[id]', params: { id: j.id } })}
           />
-          {nextUrl ? (
-            <Pill
-              icon={nextStatus === 'ready' ? 'play-skip-forward' : nextStatus === 'waiting' || nextStatus === 'sending' ? 'hourglass-outline' : 'play-skip-forward-outline'}
-              primary={nextStatus === 'ready'}
-              label={
-                nextStatus === 'ready'
-                  ? 'Chapter berikutnya, terjemahannya siap'
-                  : nextStatus === 'waiting' || nextStatus === 'sending'
-                    ? 'Chapter berikutnya, sedang disiapkan'
-                    : 'Chapter berikutnya'
-              }
-              onPress={() => onNext(nextUrl)}
-            />
-          ) : null}
+          {nextUrl ? <Pill {...nextButton(nextStatus)} onPress={() => onNext(nextUrl)} /> : null}
         </>
       );
     }

@@ -72,3 +72,16 @@ export function describeAheadFailure(status: number, message: string): { off: bo
   if (status === 422) return { off: false, reason: 'Situs chapter berikutnya menolak server' };
   return { off: false, reason: message || 'Gagal menyiapkan chapter berikutnya' };
 }
+
+/** How the next chapter button looks for a status. */
+export function nextButton(status: AheadStatus | null): {
+  icon: 'play-skip-forward' | 'hourglass-outline' | 'play-skip-forward-outline';
+  primary: boolean;
+  label: string;
+} {
+  if (status === 'ready') return { icon: 'play-skip-forward', primary: true, label: 'Chapter berikutnya, terjemahannya siap' };
+  if (status === 'waiting' || status === 'sending') {
+    return { icon: 'hourglass-outline', primary: false, label: 'Chapter berikutnya, sedang disiapkan' };
+  }
+  return { icon: 'play-skip-forward-outline', primary: false, label: 'Chapter berikutnya' };
+}
