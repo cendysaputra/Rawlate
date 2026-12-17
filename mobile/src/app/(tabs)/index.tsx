@@ -19,6 +19,7 @@ import {
 } from '@/components/WebViewCompat';
 import { buildAdblockScript, decideNavigation, decidePopup, GRACE_MS, type NavIntent } from '@/lib/adblock';
 import { addPages, api, ApiError, authHeaders, createJob, pageImageUrl, resultType, wakeServer } from '@/lib/api';
+import { cachedPageUri } from '@/lib/chapterCache';
 import { clockTime } from '@/lib/format';
 import { useFolders } from '@/lib/folders';
 import { seriesForChapter } from '@/lib/library';
@@ -302,15 +303,22 @@ function NativeBrowser() {
     token: number,
   ) => {
     const { ext, mime } = resultType(version);
-    const dir = new Directory(Paths.cache, 'browser-result');
-    if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
-    const file = await File.downloadFileAsync(
-      pageImageUrl(settings, job.id, pageIndex, version),
-      new File(dir, `${job.id}-${pageIndex}.${ext}`),
-      { headers: authHeaders(settings), idempotent: true },
-    );
-    const b64 = await file.base64();
-    file.delete();
+    // Already on the phone: no download
+    const local = settings.cacheTranslations ? cachedPageUri(job.id, pageIndex, version) : null;
+    let b64: string;
+    if (local) {
+      b64 = await new File(local).base64();
+    } else {
+      const dir = new Directory(Paths.cache, 'browser-result');
+      if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
+      const file = await File.downloadFileAsync(
+        pageImageUrl(settings, job.id, pageIndex, version),
+        new File(dir, `${job.id}-${pageIndex}.${ext}`),
+        { headers: authHeaders(settings), idempotent: true },
+      );
+      b64 = await file.base64();
+      file.delete();
+    }
     if (token !== run.current) return; // page changed
     inject(runReplace(mode, k, `data:${mime};base64,${b64}`, total));
   };
