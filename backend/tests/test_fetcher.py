@@ -391,6 +391,33 @@ def test_from_images_reuses_a_chapter_with_the_same_images(link_env: tuple[TestC
     assert other["id"] != first["id"] and "reused" not in other
 
 
+def test_from_images_ahead_and_next_link(link_env: tuple[TestClient, list[httpx.Request], dict]) -> None:
+    client, _, _ = link_env
+    body = {
+        "page_url": PAGE,
+        "image_urls": [f"{CDN}01.png"],
+        "prefetch": True,
+        "next_url": "https://Reader.example.com/series/x/chapter-4/#top",
+    }
+    job = client.post("/jobs/from-images", headers=KEY, json=body).json()
+    assert job["prefetch"] is True and job["next_url"] == "https://reader.example.com/series/x/chapter-4"
+    bad = {**body, "page_url": f"{PAGE}?b=1", "next_url": "javascript:alert(1)"}
+    assert client.post("/jobs/from-images", headers=KEY, json=bad).status_code == 422
+
+
+def test_from_images_ahead_is_limited(link_env: tuple[TestClient, list[httpx.Request], dict]) -> None:
+    client, _, _ = link_env
+    settings = client.app_state.settings  # type: ignore[attr-defined]
+    settings.prefetch_max_queued = 1
+    ahead = {"page_url": PAGE, "image_urls": [f"{CDN}01.png"], "prefetch": True}
+    assert client.post("/jobs/from-images", headers=KEY, json=ahead).status_code == 201
+    # One unfinished chapter made ahead is enough
+    r = client.post("/jobs/from-images", headers=KEY, json={**ahead, "image_urls": [f"{CDN}01.png", f"{CDN}02.png"]})
+    assert r.status_code == 429
+    settings.prefetch_enabled = False
+    assert client.post("/jobs/from-images", headers=KEY, json=ahead).status_code == 403
+
+
 def test_from_images_rejects_partial_and_internal(link_env: tuple[TestClient, list[httpx.Request], dict]) -> None:
     client, _, behaviour = link_env
     behaviour["missing"] = 2
