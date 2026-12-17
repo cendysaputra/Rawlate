@@ -56,6 +56,14 @@ Rawlate is a self-hosted comic translator. You open a chapter in its built-in br
 - **Library and reader.** Chapters are grouped by series, with folders you can arrange yourself. A folder and its series share one glossary. Webtoon, manga (right to left), and book modes. Save chapters offline. Translated pages stay in the app: screenshots and screen recording are blocked, and there is no export.
 - **Uploads too.** Translate images, ZIP, or CBZ files from your phone. Sliced webtoon strips are stitched back together first.
 
+### New in 1.2.0
+
+- **Glossary per series.** Names and terms the LLM picks are learned per series and reused in later chapters. Open **Glosarium seri** on a series in the library to review them.
+- **Translated chapters are kept.** On the phone and on the server, so a chapter you already read opens without being translated again.
+- **Next chapter prepared ahead.** The next chapter is translated while you read, and the **Chapter berikutnya** button opens it ready.
+
+New options in **Pengaturan** (Settings): keep translated chapters on the phone, the space they may use, clear them, and prepare the next chapter. The server's cache and next-chapter queue are shown there too.
+
 ![Original page, the engine's default render, and the Rawlate typesetter](docs/img/layout.png)
 <sub>Left to right: original page, the engine's default render, Rawlate's typesetter (self-made test page).</sub>
 
