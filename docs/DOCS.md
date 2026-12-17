@@ -146,6 +146,7 @@ The queue, cache, quota, and storage stay on this server. Each page is sent to a
 - `JOB_RETENTION_DAYS=30` automatically deletes chapters that are finished and unchanged for 30 days. Default `0` (never deleted).
 - Images are served with `Cache-Control: immutable` (versioned URLs), so the app does not download the same page again.
 - App: temporary files are cleaned when the app opens; Settings → Storage → **Hapus cache gambar** (Clear image cache).
+- App translation cache (`src/lib/chapterCache.ts`): result images the browser shows are kept per chapter in the phone's cache folder, up to 100 MB, 300 MB (default) or 1 GB; the chapters used longest ago go first, never the one just read. The reader uses those files too. Deleting a chapter, or **Hapus terjemahan di HP**, removes them.
 - The Android release build uses minify + shrink resources. For a smaller personal APK, build a single architecture: `npx expo run:android --variant release -- -PreactNativeArchitectures=arm64-v8a`.
 
 ## 4. Security
@@ -179,7 +180,7 @@ Expo SDK 58, expo-router, TypeScript.
 
 How the browser works:
 1. The script (`src/lib/browserScript.ts`, built from `shared/scan.ts`) scrolls the page so lazy-load images load, then collects the chapter images. It scrolls the window and the largest scroll box in the page (vertical or sideways, including right-to-left; scroll snapping is switched off meanwhile). At each step it waits for on-screen images that still show a spinner (up to 3 s each), and pages the site unloads off screen are put back from the URL they loaded with. Pages laid out side by side are ordered by DOM order. Page-by-page viewers that show a `3/50` counter and only keep a few canvases (e.g. the pixiv store's PUBLUS reader) are turned through every page with the arrow keys at scan time; a copy of each page is sent, the reader ends back on its page, and each translation is drawn onto the screen whenever its page is shown.
-2. If the URL was translated before, the old result is used.
+2. If the URL was translated before, the old result is used. When every page of that chapter is still on the phone (Settings > Penyimpanan > **Simpan terjemahan di HP**, on by default), the translation is drawn from the phone at once, before the server is woken up; a small phone icon on the bottom bar shows it. The app then checks the job with the server in the background and redraws pages that were rendered again since.
 3. If not, the app downloads the images with the page's `Referer` header. If that is refused, the bytes are taken from inside the page. The images are sent to the backend as a `source=browser` job, with the series (its Pustaka folder, or the series in the page title) for the glossary.
 4. Each finished page replaces the image on the site right away. **Lihat asli** (View original) restores it.
 5. For sliced webtoons, the results are inserted after all pages finish.
