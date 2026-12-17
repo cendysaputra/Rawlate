@@ -4,7 +4,7 @@ import { useLocalSearchParams } from 'expo-router';
 
 import { Badge, Body, Button, Card, ErrorText, Field, Screen, useColors } from '@/components/ui';
 import { api } from '@/lib/api';
-import { filterEntries, sortEntries } from '@/lib/glossary';
+import { filterEntries, learnedCount, sortEntries } from '@/lib/glossary';
 import { useSettings } from '@/lib/settings';
 import type { GlossaryEntry } from '@/lib/types';
 
@@ -31,6 +31,23 @@ export default function GlossaryScreen() {
   useEffect(load, [load]);
 
   const shown = useMemo(() => filterEntries(sortEntries(items), query), [items, query]);
+  const learned = learnedCount(items);
+  const [forgetting, setForgetting] = useState(false);
+
+  /** Two taps: the first asks, the second forgets every learned name. */
+  const forget = async () => {
+    if (!forgetting) {
+      setForgetting(true);
+      return;
+    }
+    setForgetting(false);
+    try {
+      await api.clearLearned(settings, id);
+      load();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
 
   const save = async () => {
     setSaving(true);
@@ -85,6 +102,15 @@ export default function GlossaryScreen() {
               <Button title="Simpan istilah" onPress={save} loading={saving} disabled={!source.trim() || !target.trim()} />
               <ErrorText>{error}</ErrorText>
             </Card>
+            {learned ? (
+              <View style={styles.meta}>
+                <Body muted style={{ flex: 1 }}>
+                  {forgetting ? `Hapus ${learned} nama otomatis? Istilah buatanmu tetap ada.` : `${learned} nama otomatis`}
+                </Body>
+                {forgetting ? <Button title="Batal" kind="secondary" small onPress={() => setForgetting(false)} /> : null}
+                <Button title={forgetting ? 'Ya, hapus' : 'Lupakan'} kind="secondary" small onPress={forget} />
+              </View>
+            ) : null}
             {items.length > 5 ? (
               <Field value={query} onChangeText={setQuery} placeholder="Cari istilah" autoCapitalize="none" />
             ) : null}
