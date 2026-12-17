@@ -382,4 +382,47 @@ async def test_openai_compat_drops_json_mode_when_unsupported() -> None:
     tr = OpenAICompatTranslator(Settings(_env_file=None, llm_provider="openai"), client=client, model="local")  # type: ignore[arg-type]
     assert await tr.translate_page(["你好"], TranslationOptions()) == ["Halo"]
     assert await tr.translate_page(["你好"], TranslationOptions()) == ["Halo"]
-    assert ["response_format" in c for c in calls] == [True, False, False]
+    # json_schema, then json_object, then plain text; plain text sticks for later pages
+    assert ["response_format" in c for c in calls] == [True, True, False, False]
+
+
+async def test_openai_compat_asks_for_structured_output() -> None:
+    calls: list[dict] = []
+
+    async def create(**kwargs: object) -> SimpleNamespace:
+        calls.append(kwargs)
+        return SimpleNamespace(
+            choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content=_resp({0: "Halo"})))],
+            usage=None,
+            model=None,
+        )
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    tr = OpenAICompatTranslator(Settings(_env_file=None, llm_provider="gemini"), client=client, model="gemini-x")  # type: ignore[arg-type]
+    assert await tr.translate_page(["안녕"], TranslationOptions()) == ["Halo"]
+    await tr.translate_page(["진우"], TranslationOptions(title="Solo Leveling"))
+    plain, series = (c["response_format"] for c in calls)
+    assert plain["type"] == "json_schema" and plain["json_schema"]["strict"] is True
+    assert plain["json_schema"]["schema"]["required"] == ["translations"]
+    # A series also asks for the names list
+    assert series["json_schema"]["schema"]["required"] == ["translations", "names"]
+
+
+async def test_openai_compat_keeps_json_object_when_schema_is_rejected() -> None:
+    calls: list[dict] = []
+
+    async def create(**kwargs: object) -> SimpleNamespace:
+        calls.append(kwargs)
+        if kwargs.get("response_format", {}).get("type") == "json_schema":  # type: ignore[union-attr]
+            raise _bad_request(openai.BadRequestError, "json_schema is not supported")
+        return SimpleNamespace(
+            choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content=_resp({0: "Halo"})))],
+            usage=None,
+            model=None,
+        )
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    tr = OpenAICompatTranslator(Settings(_env_file=None, llm_provider="openai"), client=client, model="local")  # type: ignore[arg-type]
+    assert await tr.translate_page(["你好"], TranslationOptions()) == ["Halo"]
+    assert await tr.translate_page(["你好"], TranslationOptions()) == ["Halo"]
+    assert [c["response_format"]["type"] for c in calls] == ["json_schema", "json_object", "json_object"]

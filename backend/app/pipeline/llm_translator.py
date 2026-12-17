@@ -293,27 +293,43 @@ class OpenAICompatTranslator(LLMTranslator):
         self.client = client or openai.AsyncOpenAI(
             api_key=api_key, base_url=base_url, timeout=self.settings.llm_timeout_seconds
         )
-        self._json_mode = True
+        # Output format, strictest first; a server that rejects one drops to the next for good
+        self._formats = list(self.FORMATS)
 
-    async def _create(self, system: str, user: str, *, json_mode: bool) -> Any:
+    FORMATS = ("json_schema", "json_object", "text")
+
+    def _response_format(self, kind: str) -> dict[str, Any] | None:
+        if kind == "json_schema":
+            # Structured output: the server keeps every required field in place
+            schema = TRANSLATION_WITH_NAMES_JSON_SCHEMA if self._want_names else TRANSLATION_JSON_SCHEMA
+            return {"type": "json_schema", "json_schema": {"name": "page_translation", "strict": True, "schema": schema}}
+        if kind == "json_object":
+            return {"type": "json_object"}
+        return None
+
+    async def _create(self, system: str, user: str, *, kind: str) -> Any:
         kwargs: dict[str, Any] = {
             "model": self.model,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
         }
-        if json_mode:
-            kwargs["response_format"] = {"type": "json_object"}
+        response_format = self._response_format(kind)
+        if response_format is not None:
+            kwargs["response_format"] = response_format
         return await self.client.chat.completions.create(**kwargs)
 
     async def _complete(self, system: str, user: str) -> str:
-        try:
-            response = await self._create(system, user, json_mode=self._json_mode)
-        except (openai.BadRequestError, openai.UnprocessableEntityError) as e:
-            if not self._json_mode:
-                raise
-            # No JSON mode
-            logger.warning("%s rejected JSON mode (%s); retrying without it", self.model, e.message)
-            response = await self._create(system, user, json_mode=False)
-            self._json_mode = False
+        while True:
+            kind = self._formats[0]
+            try:
+                response = await self._create(system, user, kind=kind)
+                break
+            except (openai.BadRequestError, openai.UnprocessableEntityError) as e:
+                if len(self._formats) == 1:
+                    raise
+                self._formats.pop(0)
+                logger.warning(
+                    "%s rejected %s output (%s); retrying with %s", self.model, kind, e.message, self._formats[0]
+                )
         self.usage.requests += 1
         if response.usage:
             self.usage.input_tokens += response.usage.prompt_tokens or 0
