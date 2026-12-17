@@ -341,6 +341,19 @@ def test_link_job_over_size_limit_says_so(link_env: tuple[TestClient, list[httpx
     assert job["status"] == "failed" and "melebihi" in job["fetch_error"]
 
 
+def test_link_job_made_ahead(link_env: tuple[TestClient, list[httpx.Request], dict]) -> None:
+    client, _, _ = link_env
+    job = client.post("/jobs/from-url", headers=KEY, json={"url": PAGE, "prefetch": True}).json()
+    assert job["prefetch"] is True
+    wait_fetch(client)
+    # A second ahead request for the same link reuses it instead of counting against the limit
+    client.app_state.settings.prefetch_max_queued = 1  # type: ignore[attr-defined]
+    again = client.post("/jobs/from-url", headers=KEY, json={"url": PAGE, "prefetch": True}).json()
+    assert again["id"] == job["id"] and again["reused"] is True
+    other = client.post("/jobs/from-url", headers=KEY, json={"url": f"{PAGE}?n=2", "prefetch": True})
+    assert other.status_code == 429
+
+
 def test_same_site_links_run_one_at_a_time(link_env: tuple[TestClient, list[httpx.Request], dict]) -> None:
     client, requests, behaviour = link_env
     behaviour["slow"] = 0.05
