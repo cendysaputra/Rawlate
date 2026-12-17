@@ -16,7 +16,7 @@ import openai
 from pydantic import ValidationError
 
 from app.config import Settings, get_settings
-from app.pipeline.errors import RateLimitedError
+from app.pipeline.errors import ProviderBusyError, RateLimitedError
 from app.pipeline.prompt import (
     build_retry_note,
     build_system_prompt,
@@ -256,18 +256,31 @@ class LLMTranslator(ABC):
             f"LLM output still invalid after {self.settings.llm_max_retries + 1} attempts: {last_error}"
         )
 
+    BACKOFF_SECONDS = 5.0
+
     async def _complete_with_backoff(self, system: str, user: str) -> str:
-        """Extra rate-limit retries."""
-        delay = 5.0
+        """Extra retries for 429 and 5xx on top of the SDK's own quick ones.
+
+        Only the error path waits; a normal request goes straight through.
+        """
         for attempt in range(4):
             try:
                 return await self._complete(system, user)
             except (anthropic.RateLimitError, openai.RateLimitError) as e:
                 if attempt == 3:
                     raise RateLimitedError(f"LLM rate limit (429): {e}") from e
-                wait = delay * (2**attempt) + random.uniform(0, 1)
-                logger.warning("Rate limited, waiting %.0fs", wait)
-                await asyncio.sleep(wait)
+                reason = "Rate limited"
+            except (anthropic.InternalServerError, openai.InternalServerError) as e:
+                # 500/502/503/529: "model is experiencing high demand" and the like
+                if attempt == 3:
+                    raise ProviderBusyError(f"LLM server busy ({e.status_code}): {e}") from e
+                reason = f"LLM server busy ({e.status_code})"
+            except (anthropic.APIConnectionError, openai.APIConnectionError) as e:
+                # Timeouts included; the SDK already retried them, so the page waits in the queue instead
+                raise ProviderBusyError(f"LLM server unreachable or too slow: {type(e).__name__}") from e
+            wait = self.BACKOFF_SECONDS * (2**attempt) + random.uniform(0, 1)
+            logger.warning("%s, waiting %.0fs", reason, wait)
+            await asyncio.sleep(wait)
         raise AssertionError("unreachable")
 
 

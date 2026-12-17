@@ -485,3 +485,62 @@ async def test_openai_compat_keeps_json_object_when_schema_is_rejected() -> None
     assert await tr.translate_page(["你好"], TranslationOptions()) == ["Halo"]
     assert await tr.translate_page(["你好"], TranslationOptions()) == ["Halo"]
     assert [c["response_format"]["type"] for c in calls] == ["json_schema", "json_object", "json_object"]
+
+
+# --- Busy provider (5xx, timeouts) ---
+
+from app.pipeline.errors import ProviderBusyError, RateLimitedError  # noqa: E402
+
+
+def _status_error(cls: type, status: int, message: str) -> Exception:
+    request = httpx.Request("POST", "https://example.invalid/v1")
+    return cls(message, response=httpx.Response(status, request=request), body={"error": {"message": message}})
+
+
+class FlakyTranslator(LLMTranslator):
+    """Raises the queued errors, then answers."""
+
+    BACKOFF_SECONDS = 0.0
+
+    def __init__(self, errors: list[Exception], answer: str) -> None:
+        super().__init__(Settings(llm_max_retries=2, _env_file=None))
+        self.errors = list(errors)
+        self.answer = answer
+        self.calls = 0
+
+    async def _complete(self, system: str, user: str) -> str:
+        self.calls += 1
+        if self.errors:
+            raise self.errors.pop(0)
+        return self.answer
+
+
+async def test_busy_server_is_retried_with_backoff() -> None:
+    busy = _status_error(openai.InternalServerError, 503, "This model is currently experiencing high demand.")
+    tr = FlakyTranslator([busy, busy], _resp({0: "Halo"}))
+    assert await tr.translate_page(["안녕"], TranslationOptions()) == ["Halo"]
+    assert tr.calls == 3
+
+
+async def test_busy_server_defers_the_page_in_the_end() -> None:
+    busy = _status_error(anthropic.InternalServerError, 529, "Overloaded")
+    tr = FlakyTranslator([busy] * 4, _resp({0: "Halo"}))
+    with pytest.raises(ProviderBusyError, match="529"):
+        await tr.translate_page(["안녕"], TranslationOptions())
+    assert tr.calls == 4
+
+
+async def test_timeout_defers_the_page_without_more_waiting() -> None:
+    timeout = openai.APITimeoutError(request=httpx.Request("POST", "https://example.invalid/v1"))
+    tr = FlakyTranslator([timeout], _resp({0: "Halo"}))
+    with pytest.raises(ProviderBusyError) as info:
+        await tr.translate_page(["안녕"], TranslationOptions())
+    assert isinstance(info.value, RateLimitedError) and tr.calls == 1
+
+
+async def test_rate_limit_still_reports_429() -> None:
+    limited = _status_error(openai.RateLimitError, 429, "quota")
+    tr = FlakyTranslator([limited] * 4, _resp({0: "Halo"}))
+    with pytest.raises(RateLimitedError, match="429") as info:
+        await tr.translate_page(["안녕"], TranslationOptions())
+    assert not isinstance(info.value, ProviderBusyError)

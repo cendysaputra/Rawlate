@@ -142,7 +142,7 @@ async def guard(call: Awaitable[dict[str, Any]]) -> dict[str, Any]:
     try:
         return await call
     except RateLimitedError as e:
-        raise RateLimitedError(str(e)) from None
+        raise type(e)(str(e)) from None  # keeps ProviderBusyError apart from 429
     except Exception as e:  # noqa: BLE001
         raise EngineError(f"{type(e).__name__}: {e}") from None
 

@@ -13,7 +13,7 @@ from app.config import Settings
 from app.db import get_engine
 from app.main import create_app
 from app.models import Page
-from app.pipeline.errors import RateLimitedError
+from app.pipeline.errors import ProviderBusyError, RateLimitedError
 from app.pipeline.processor import ProcessedPage, Region
 from app.pipeline.schemas import TranslationOptions
 from app.services.quota import next_reset, quota_day
@@ -140,6 +140,21 @@ def test_rate_limited_page_is_deferred_then_retried(tmp_path: Path) -> None:
         drain(client)
         data = client.get(f"/jobs/{job['id']}", headers=KEY).json()
         assert data["status"] == "done" and data["pages"][0]["error"] is None
+
+
+class BusyProcessor(FakeProcessor):
+    async def process(self, image: Image.Image, options: TranslationOptions, **kw: object) -> ProcessedPage:
+        raise ProviderBusyError("LLM server busy (503): high demand")
+
+
+def test_busy_llm_page_is_deferred_not_failed(tmp_path: Path) -> None:
+    with make_env(tmp_path, BusyProcessor()) as client:
+        job = upload(client, pages(1))
+        drain(client)
+        data = client.get(f"/jobs/{job['id']}", headers=KEY).json()
+        page = data["pages"][0]
+        assert page["status"] == "queued" and page["error"].startswith("Tertunda: server LLM sedang sibuk")
+        assert data["status"] != "failed"
 
 
 def test_health_reports_storage(tmp_path: Path) -> None:
