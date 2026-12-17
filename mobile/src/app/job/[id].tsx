@@ -6,6 +6,7 @@ import { Badge, Body, Button, Card, Chips, ErrorText, Label, ProgressBar, Screen
 import { api, LANG_LABELS, STATUS_LABELS } from '@/lib/api';
 import { clockTime } from '@/lib/format';
 import { usePolling } from '@/lib/hooks';
+import { forgetChapter, loadChapterCache } from '@/lib/chapterCache';
 import { deleteOffline, readOffline, saveOffline, type OfflineMeta } from '@/lib/offline';
 import { useSettings } from '@/lib/settings';
 import type { Job, PageInfo } from '@/lib/types';
@@ -60,6 +61,8 @@ export default function JobScreen() {
     await run(async () => {
       await api.deleteJob(settings, id);
       deleteOffline(id);
+      await loadChapterCache();
+      forgetChapter(id);
       router.back();
     });
   };
