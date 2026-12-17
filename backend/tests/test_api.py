@@ -138,6 +138,9 @@ def test_cache_reuses_result(env: tuple[TestClient, FakeProcessor]) -> None:
     pages_b = client.get(f"/jobs/{b['id']}", headers=KEY).json()["pages"]
     assert pages_b[0]["from_cache"] is True
     assert client.get(f"/jobs/{c['id']}", headers=KEY).json()["pages"][0]["from_cache"] is False
+    cache = client.get("/health", headers=KEY).json()["cache"]
+    assert cache["pages"] == 2 and cache["reused"] == 1 and cache["size_mb"] >= 0
+    assert "cache" not in client.get("/health").json()  # details need the key
     # Shared cache survives
     client.delete(f"/jobs/{a['id']}", headers=KEY)
     assert client.get(f"/jobs/{b['id']}/pages/1", headers=KEY).status_code == 200
