@@ -89,3 +89,17 @@ def test_chapter_made_ahead_waits_near_the_daily_limit(tmp_path: Path) -> None:
         drain(client)
         assert len(proc.calls) == 2
         assert client.get(f"/jobs/{reading['id']}", headers=KEY).json()["status"] == "done"
+        # Opening the chapter made ahead lets it use what is left
+        opened = client.post(f"/jobs/{ahead['id']}/open", headers=KEY, json={"next_url": "https://s.test/ch-3/"}).json()
+        assert opened["prefetch"] is False and opened["next_url"] == "https://s.test/ch-3"
+        drain(client)
+        assert client.get(f"/jobs/{ahead['id']}", headers=KEY).json()["status"] == "done" and len(proc.calls) == 3
+
+
+def test_open_unknown_job_and_bad_link(fast_env: tuple[TestClient, OverlayProcessor]) -> None:  # noqa: F811
+    client, _ = fast_env
+    assert client.post("/jobs/nope/open", headers=KEY, json={}).status_code == 404
+    job = upload(client, [("1.png", png_bytes("red", (40, 40)))])
+    assert client.post(f"/jobs/{job['id']}/open", headers=KEY, json={"next_url": "ftp://x"}).status_code == 422
+    plain = client.post(f"/jobs/{job['id']}/open", headers=KEY, json={}).json()
+    assert plain["prefetch"] is False and plain["next_url"] is None
