@@ -57,3 +57,35 @@ def test_chapter_being_read_goes_first(fast_env: tuple[TestClient, OverlayProces
         asyncio.run(worker._process(*claimed))
     # Both passes of the chapter being read (4 steps) before any page made ahead
     assert order == ["read"] * 4 + ["ahead"] * 4
+
+
+def test_chapter_made_ahead_waits_near_the_daily_limit(tmp_path: Path) -> None:
+    from app.config import Settings
+    from app.main import create_app
+    from tests.test_api import FakeProcessor, drain
+
+    settings = Settings(
+        _env_file=None,
+        api_key="rahasia",
+        storage_dir=tmp_path,
+        database_url=f"sqlite:///{tmp_path}/t.db",
+        daily_page_limit=3,
+        prefetch_quota_reserve=2,
+    )
+    proc = FakeProcessor()
+    app = create_app(settings, processor=proc, db=get_engine(settings.database_url), start_worker=False)
+    with TestClient(app) as client:
+        client.app_state = app.state  # type: ignore[attr-defined]
+        reading = upload(client, [("1.png", png_bytes("white"))])
+        drain(client)
+        ahead = upload(client, [("2.png", png_bytes("black"))])
+        make_ahead(client, ahead["id"])
+        drain(client)
+        # 2 pages left = the reserve: the chapter made ahead waits
+        page = client.get(f"/jobs/{ahead['id']}", headers=KEY).json()["pages"][0]
+        assert page["status"] == "queued" and len(proc.calls) == 1
+        # A chapter being read still gets them
+        upload(client, [("3.png", png_bytes("red"))])
+        drain(client)
+        assert len(proc.calls) == 2
+        assert client.get(f"/jobs/{reading['id']}", headers=KEY).json()["status"] == "done"
