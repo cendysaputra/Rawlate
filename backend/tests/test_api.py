@@ -289,10 +289,12 @@ def test_chapter_name_picks_the_series(env: tuple[TestClient, FakeProcessor]) ->
 class NamingProcessor(FakeProcessor):
     """Reports a name on every page, like the LLM does for a series."""
 
+    name = "성진우"
+
     async def process(self, image: Image.Image, options: TranslationOptions, **kwargs: object) -> ProcessedPage:
         out = await super().process(image, options, **kwargs)  # type: ignore[arg-type]
         if kwargs.get("fixed_translations") is None:
-            out.terms = [GlossaryTerm(source="성진우", target="Sung Jin-woo")]
+            out.terms = [GlossaryTerm(source=self.name, target="Sung Jin-woo")]
         return out
 
 
@@ -353,6 +355,22 @@ def test_merge_series_moves_chapters_and_terms(env: tuple[TestClient, FakeProces
     assert terms == {"성진우": "Sung Jin-woo", "유진호": "Jinho"}
     assert client.post("/titles/999/merge", headers=KEY, json={"into": "X"}).status_code == 404
     assert client.post(f"/titles/{ids['Solo Leveling']}/merge", headers=KEY, json={"into": " "}).status_code == 422
+
+
+def test_pages_that_taught_names_stay_cached(tmp_path: Path) -> None:
+    settings = Settings(_env_file=None, api_key="rahasia", storage_dir=tmp_path, database_url=f"sqlite:///{tmp_path}/t.db")
+    proc = NamingProcessor()
+    proc.name = "おはよう"  # the learned name is on the page itself
+    app = create_app(settings, processor=proc, db=get_engine(settings.database_url), start_worker=False)
+    with TestClient(app) as client:
+        client.app_state = app.state  # type: ignore[attr-defined]
+        img = png_bytes("white")
+        upload(client, [("1.png", img)], name="Solo Leveling Chapter 1")
+        drain(client)
+        again = upload(client, [("1.png", img)], name="Solo Leveling Chapter 1 (mirror)")
+        drain(client)
+        assert len(proc.calls) == 1
+        assert client.get(f"/jobs/{again['id']}", headers=KEY).json()["pages"][0]["from_cache"] is True
 
 
 def test_stitch_option_merges_webtoon_slices(env: tuple[TestClient, FakeProcessor]) -> None:
