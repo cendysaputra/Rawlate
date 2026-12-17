@@ -80,3 +80,15 @@ def test_learned_terms_are_capped(tmp_path: Path, monkeypatch) -> None:  # noqa:
         terms = [GlossaryTerm(source=f"名{i}", target=f"Name {i}") for i in range(4)]
         assert glossary.learn_terms(s, title, terms) == 2
         assert len(glossary.list_entries(s, title)) == 2
+
+
+def test_prompt_terms_put_user_terms_first(tmp_path: Path) -> None:
+    from app.pipeline.schemas import GlossaryTerm
+    from app.services.glossary import learn_terms, terms_for_title, upsert_entry
+
+    with session(tmp_path) as s:
+        title = get_or_create_title(s, "T")
+        learn_terms(s, title, [GlossaryTerm(source="A", target="a1"), GlossaryTerm(source="B", target="b1")])
+        learn_terms(s, title, [GlossaryTerm(source="B", target="b1")])
+        upsert_entry(s, title, "Z", "z1")
+        assert [t.source for t in terms_for_title(s, "T")] == ["Z", "B", "A"]

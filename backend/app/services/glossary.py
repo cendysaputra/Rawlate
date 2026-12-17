@@ -113,4 +113,6 @@ def terms_for_title(session: Session, title_name: str) -> list[GlossaryTerm]:
     title = find_title(session, title_name)
     if title is None:
         return []
-    return [GlossaryTerm(source=e.source, target=e.target, note=e.note) for e in list_entries(session, title)]
+    # User terms first, then the names seen most: they win when the prompt is capped
+    entries = sorted(list_entries(session, title), key=lambda e: (e.auto, -e.hits, e.source))
+    return [GlossaryTerm(source=e.source, target=e.target, note=e.note) for e in entries]
