@@ -170,16 +170,16 @@ Expo SDK 58, expo-router, TypeScript.
 | Screen | Contents |
 |---|---|
 | Browser (start) | URL bar, history, bookmarks, popular sites; WebView with the **Terjemahkan halaman ini** (Translate this page) button. Web version: paste a chapter link, the server fetches it (`POST /jobs/from-url`). |
-| Library | All chapters, filter Diproses/Selesai/Offline (Processing/Done/Offline). Grouped by series (chapter markers such as `Chapter 12`, `Ep. 5`, `12화` are dropped from the title); long-press a chapter or use a group's `…` menu to move or merge into folders kept on the device. |
+| Library | All chapters, filter Diproses/Selesai/Offline (Processing/Done/Offline). Grouped by series (chapter markers such as `Chapter 12`, `Ep. 5`, `12화` are dropped from the title); long-press a chapter or use a group's `…` menu to move or merge into folders kept on the device. The `…` menu also opens the series glossary (**Glosarium seri**). A folder is also a series on the server: moving chapters moves them to the folder's series, and moving a whole group merges its glossary into the folder's. A series with the folder's name joins the folder. |
 | Upload | Gallery or files, language, honorifics, SFX, webtoon stitching, title, instructions, font. |
-| Settings | Server URL, API key, LLM model, translation defaults, reader mode, browser ad blocking, glossary. |
+| Settings | Server URL, API key, LLM model, translation defaults, reader mode, browser ad blocking, glossary (learned names are marked **Otomatis**; **Pakai** keeps one as the user's own, **Lupakan** forgets them all). |
 | Chapter | Per-page progress, retry, read, save offline, change font, delete. |
 | Reader | Webtoon, manga (right→left), book (left→right), zoom, original/translation toggle. |
 
 How the browser works:
 1. The script (`src/lib/browserScript.ts`, built from `shared/scan.ts`) scrolls the page so lazy-load images load, then collects the chapter images. It scrolls the window and the largest scroll box in the page (vertical or sideways, including right-to-left; scroll snapping is switched off meanwhile). At each step it waits for on-screen images that still show a spinner (up to 3 s each), and pages the site unloads off screen are put back from the URL they loaded with. Pages laid out side by side are ordered by DOM order. Page-by-page viewers that show a `3/50` counter and only keep a few canvases (e.g. the pixiv store's PUBLUS reader) are turned through every page with the arrow keys at scan time; a copy of each page is sent, the reader ends back on its page, and each translation is drawn onto the screen whenever its page is shown.
 2. If the URL was translated before, the old result is used.
-3. If not, the app downloads the images with the page's `Referer` header. If that is refused, the bytes are taken from inside the page. The images are sent to the backend as a `source=browser` job.
+3. If not, the app downloads the images with the page's `Referer` header. If that is refused, the bytes are taken from inside the page. The images are sent to the backend as a `source=browser` job, with the series (its Pustaka folder, or the series in the page title) for the glossary.
 4. Each finished page replaces the image on the site right away. **Lihat asli** (View original) restores it.
 5. For sliced webtoons, the results are inserted after all pages finish.
 

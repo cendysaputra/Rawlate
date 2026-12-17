@@ -10,7 +10,16 @@ import { api, authHeaders, originalImageUrl, pageImageUrl, STATUS_LABELS } from 
 import { usePolling } from '@/lib/hooks';
 import { FolderSheet, type SheetAction } from '@/components/FolderSheet';
 import { useFolders } from '@/lib/folders';
-import { autoGroup, folderNames, groupJobs, mergeGroup, moveJob, type JobGroup } from '@/lib/library';
+import {
+  autoGroup,
+  folderNames,
+  groupJobs,
+  mergeGroup,
+  moveJob,
+  planSeriesSync,
+  type FolderState,
+  type JobGroup,
+} from '@/lib/library';
 import { listOffline, type OfflineMeta } from '@/lib/offline';
 import { isConfigured, useSettings } from '@/lib/settings';
 import type { Job } from '@/lib/types';
@@ -26,7 +35,8 @@ export default function LibraryScreen() {
   const [filter, setFilter] = useState<Filter>('all');
   const [offline, setOffline] = useState<OfflineMeta[]>([]);
   const [grouped, setGrouped] = useState(true);
-  const [folders, setFolders] = useFolders();
+  const [folders, setLocalFolders] = useFolders();
+  const [syncError, setSyncError] = useState<string | null>(null);
   /** Sheet target: one chapter or a whole group */
   const [sheet, setSheet] = useState<{ job: Job } | { group: JobGroup } | null>(null);
   /** Folders the user opened; every folder starts closed */
@@ -80,6 +90,40 @@ export default function LibraryScreen() {
     });
   };
   const names = useMemo(() => folderNames(groupJobs(items, folders), folders), [items, folders]);
+
+  /** Change folders, then move the chapters' series on the server so the glossary follows. */
+  const setFolders = (next: (s: FolderState) => FolderState) => {
+    const before = folders;
+    const after = next(before);
+    setLocalFolders(() => after);
+    const jobs = data ?? [];
+    if (!configured || !jobs.length) return;
+    const plan = planSeriesSync(jobs, before, after);
+    if (!plan.merges.length && !plan.moves.length) return;
+    void (async () => {
+      try {
+        for (const m of plan.merges) {
+          const title = await api.createTitle(settings, m.from);
+          await api.mergeTitle(settings, title.id, m.to);
+        }
+        for (const m of plan.moves) await api.setJobTitle(settings, m.jobId, m.to);
+        setSyncError(null);
+      } catch (e) {
+        setSyncError(`Glosarium seri belum ikut pindah: ${(e as Error).message}`);
+      }
+      void refresh();
+    })();
+  };
+
+  /** The series glossary behind a group. */
+  const openGlossary = async (group: JobGroup) => {
+    try {
+      const title = await api.createTitle(settings, group.title);
+      router.push({ pathname: '/glossary/[titleId]', params: { titleId: String(title.id), name: title.name } });
+    } catch (e) {
+      setSyncError((e as Error).message);
+    }
+  };
 
 
   if (loaded && !configured) {
@@ -141,19 +185,28 @@ export default function LibraryScreen() {
     }
     const { group } = sheet;
     const isFolder = group.kind === 'folder';
-    const actions: SheetAction[] = isFolder
-      ? [
-          {
-            label: 'Bubarkan folder',
-            icon: 'folder-open-outline',
-            danger: true,
-            onPress: () => {
-              setFolders((s) => mergeGroup(s, group, null));
-              setSheet(null);
-            },
-          },
-        ]
-      : [];
+    const actions: SheetAction[] = [];
+    if (configured && (isFolder || group.kind === 'title')) {
+      actions.push({
+        label: 'Glosarium seri',
+        icon: 'book-outline',
+        onPress: () => {
+          setSheet(null);
+          void openGlossary(group);
+        },
+      });
+    }
+    if (isFolder) {
+      actions.push({
+        label: 'Bubarkan folder',
+        icon: 'folder-open-outline',
+        danger: true,
+        onPress: () => {
+          setFolders((s) => mergeGroup(s, group, null));
+          setSheet(null);
+        },
+      });
+    }
     return {
       title: `${group.title} · ${group.data.length} chapter`,
       current: isFolder ? group.title : null,
@@ -212,6 +265,11 @@ export default function LibraryScreen() {
         <View style={{ paddingHorizontal: 16 }}>
           <ErrorText>{error}</ErrorText>
         </View>
+      ) : null}
+      {syncError ? (
+        <Pressable onPress={() => setSyncError(null)} style={{ paddingHorizontal: 16 }} accessibilityLabel="Tutup pesan">
+          <ErrorText>{syncError}</ErrorText>
+        </Pressable>
       ) : null}
       <SectionList
         sections={items.length ? sections : []}

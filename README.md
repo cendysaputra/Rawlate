@@ -45,7 +45,7 @@
 Rawlate is a self-hosted comic translator. You open a chapter in its built-in browser, or in your desktop browser with the extension. The images go to your own server, which reads the text, asks an LLM to translate it, and draws the translation back into the speech bubbles. The page then swaps the originals for the translated images.
 
 - **Translate where you read.** Works inside the app's browser, and in Chrome, Edge, and Firefox through the extension.
-- **Natural dialogue.** One LLM request per page, so each line keeps the context of the bubbles around it. A per-title glossary keeps names and terms consistent.
+- **Natural dialogue.** One LLM request per page, so each line keeps the context of the bubbles around it. A glossary per series keeps names and terms consistent across chapters, and it fills itself with the names the LLM uses.
 - **Clean typesetting.** Detects bubble shapes, wipes the original text, and wraps whole words in Comic Neue by default.
 - **Any LLM.** Claude, or any OpenAI-compatible API: OpenAI, OpenRouter, Gemini, DeepSeek, Groq, Mistral, xAI, or a local Ollama.
 - **Friendly to free quotas.** Optional daily page limit, automatic retry after rate limits, and identical images are never translated twice.
