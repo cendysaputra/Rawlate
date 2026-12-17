@@ -23,6 +23,7 @@ import {
   cachedChapterByJob,
   cachedChapterByUrl,
   cachedPageUri,
+  forgetChapter,
   jobFromCache,
   keepPage,
   loadChapterCache,
@@ -565,7 +566,24 @@ function NativeBrowser() {
     }
     markChapterUsed(job.id);
     setPhase({ kind: 'done', job, showing: true, scanned: scan.images.length, local: true });
+    void checkWithServer(job, scan, token);
     return true;
+  };
+
+  /** After showing the phone copy: redraw pages the server rendered again since. */
+  const checkWithServer = async (local: Job, scan: Scan, token: number) => {
+    try {
+      const fresh = await api.job(settings, local.id);
+      if (token !== run.current) return;
+      const saved = new Map((local.pages ?? []).map((p) => [p.index, p.version]));
+      const changed =
+        fresh.total_pages !== local.total_pages ||
+        (fresh.pages ?? []).some((p) => p.status === 'done' && p.version !== saved.get(p.index));
+      if (changed) await begin(fresh, scan, token);
+    } catch (e) {
+      // Deleted on the server: what is on screen stays, the copy goes
+      if (e instanceof ApiError && e.status === 404) forgetChapter(local.id);
+    }
   };
 
   /** Reuse or upload. */
