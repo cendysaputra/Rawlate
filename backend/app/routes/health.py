@@ -10,7 +10,7 @@ from app.models import Page
 from app.routes.deps import get_app_settings, get_db, get_worker
 from app.security import key_status
 from app.services.diskinfo import storage_info
-from app.services.jobs import cache_stats
+from app.services.jobs import cache_stats, prefetch_queue
 from app.services.quota import quota_status
 from app.services.worker import Worker
 
@@ -46,4 +46,9 @@ def health(
         "quota": quota_status(session, settings),
         "storage": storage_info(settings.storage_dir, settings.model_dir),
         "cache": cache_stats(session),
+        "prefetch": {
+            "enabled": settings.prefetch_enabled,
+            "queued": prefetch_queue(session),
+            "max_queued": settings.prefetch_max_queued,
+        },
     }

@@ -130,3 +130,12 @@ def test_unopened_chapters_made_ahead_are_cleaned_up(fast_env: tuple[TestClient,
     assert client.get(f"/jobs/{read['id']}", headers=KEY).status_code == 200  # opened chapters are never touched
     client.app_state.settings.prefetch_keep_days = 0  # type: ignore[attr-defined]
     assert worker.purge_unopened() == 0
+
+
+def test_health_reports_chapters_made_ahead(fast_env: tuple[TestClient, OverlayProcessor]) -> None:  # noqa: F811
+    client, _ = fast_env
+    job = upload(client, [("1.png", png_bytes("red", (40, 40)))])
+    make_ahead(client, job["id"])
+    info = client.get("/health", headers=KEY).json()["prefetch"]
+    assert info == {"enabled": True, "queued": 1, "max_queued": 2}
+    assert "prefetch" not in client.get("/health").json()
