@@ -17,7 +17,7 @@ from app.services.glossary import get_or_create_title, terms_for_title
 from app.services.series import series_from_title
 from app.services.storage import PageFile, Storage, sha256
 
-CACHE_VERSION = "6"  # bump to invalidate
+CACHE_VERSION = "7"  # bump to invalidate
 
 
 class JobOptions(BaseModel):
@@ -143,11 +143,15 @@ def translation_options(session: Session, job: Job) -> TranslationOptions:
 
 
 def cache_key(image_hash: str, options: TranslationOptions, *, font: str | None, provider: str, model: str) -> str:
-    """Page cache key."""
+    """Page cache key.
+
+    The glossary is left out: it grows with every chapter of a series, so a hit is
+    checked against the terms on that page instead (see page_terms).
+    """
     fingerprint = {
         "v": CACHE_VERSION,
         "image": image_hash,
-        "options": options.model_dump(mode="json"),
+        "options": options.model_dump(mode="json", exclude={"glossary"}),
         "font": font,
         "provider": provider,
         "model": model,

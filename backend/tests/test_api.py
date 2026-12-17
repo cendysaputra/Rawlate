@@ -149,11 +149,18 @@ def test_glossary_change_invalidates_cache(env: tuple[TestClient, FakeProcessor]
     upload(client, [("1.png", img)], title="T")
     drain(client)
     tid = client.get("/titles", headers=KEY).json()["items"][0]["id"]
+    # A term that is not on the page keeps the cached result
     assert client.put(f"/titles/{tid}/glossary", headers=KEY, json={"source": "先輩", "target": "Senpai"}).status_code == 200
+    again = upload(client, [("1.png", img)], title="T")
+    drain(client)
+    assert len(proc.calls) == 1
+    assert client.get(f"/jobs/{again['id']}", headers=KEY).json()["pages"][0]["from_cache"] is True
+    # A term on the page translates it again
+    assert client.put(f"/titles/{tid}/glossary", headers=KEY, json={"source": "おはよう", "target": "Pagi"}).status_code == 200
     upload(client, [("1.png", img)], title="T")
     drain(client)
     assert len(proc.calls) == 2
-    assert proc.calls[1]["options"].glossary[0].target == "Senpai"
+    assert {t.target for t in proc.calls[1]["options"].glossary} == {"Senpai", "Pagi"}
 
 
 def test_edit_and_rerender(env: tuple[TestClient, FakeProcessor]) -> None:

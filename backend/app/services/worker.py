@@ -25,6 +25,7 @@ from app.services.jobs import (
     delete_job_data,
     job_options,
     now,
+    page_terms,
     refresh_job_status,
     translation_options,
 )
@@ -224,7 +225,7 @@ class Worker:
         raw: bytes | None = None
         terms: list[GlossaryTerm] = []
         try:
-            cached = None if rerender else self._cached(key)
+            cached = None if rerender else self._cached(key, options.glossary)
             if cached is not None:
                 result_rel, regions = cached
                 from_cache = True
@@ -244,6 +245,9 @@ class Worker:
                     )
                     regions, raw = out.regions, out.png
                     terms = out.terms
+            if terms:
+                # Before the result is cached, so the cache knows this page's names
+                self._learn(job_id, terms)
             if not from_cache and not held and overlay is None:
                 assert raw is not None
                 png = match_size(raw, image.size)
@@ -257,7 +261,7 @@ class Worker:
                     result_rel = self.storage.save_result(job_id, index, data, ext, suffix=f"-e{n}")
                 else:
                     result_rel = self.storage.save_cache(key, data, ext)
-                    self._store_cache(key, result_rel, regions)
+                    self._store_cache(key, result_rel, regions, job_id)
         except RateLimitedError as e:
             logger.warning("Rate limited on %s page %d: deferring", job_id, index)
             error = str(e)
@@ -267,8 +271,6 @@ class Worker:
             error = f"{type(e).__name__}: {e}"
 
         seconds = round(time.perf_counter() - start, 2)
-        if error is None and terms:
-            self._learn(job_id, terms)
         with Session(self.db) as s:
             page = s.exec(select(Page).where(Page.job_id == job_id, Page.index == index)).first()
             job = s.get(Job, job_id)
@@ -343,18 +345,26 @@ class Worker:
         except Exception:  # noqa: BLE001
             logger.exception("Could not save learned terms for %s", job_id)
 
-    def _cached(self, key: str) -> tuple[str, list[Region]] | None:
+    def _cached(self, key: str, glossary: list[GlossaryTerm]) -> tuple[str, list[Region]] | None:
+        """A cached result, if the glossary terms on that page are still the same."""
         with Session(self.db) as s:
             hit = s.get(PageCache, key)
             if hit is None or not self.storage.exists(hit.result_path):
                 return None
-            return hit.result_path, regions_from_json(hit.regions_json)
+            regions = regions_from_json(hit.regions_json)
+            if (hit.terms_json or "[]") != page_terms(glossary, [r.text for r in regions]):
+                return None  # a name on this page changed: translate it again
+            return hit.result_path, regions
 
-    def _store_cache(self, key: str, result_rel: str, regions: list[Region]) -> None:
+    def _store_cache(self, key: str, result_rel: str, regions: list[Region], job_id: str) -> None:
         with Session(self.db) as s:
+            job = s.get(Job, job_id)
+            # The glossary as it is now, names learned from this page included
+            glossary = translation_options(s, job).glossary if job is not None else []
             row = s.get(PageCache, key) or PageCache(key=key, result_path=result_rel, regions_json="[]")
             row.result_path = result_rel
             row.regions_json = regions_to_json(regions)
+            row.terms_json = page_terms(glossary, [r.text for r in regions])
             row.created_at = now()
             s.add(row)
             s.commit()
