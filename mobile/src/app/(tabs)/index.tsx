@@ -31,7 +31,9 @@ import {
   rememberChapter,
   trimChapterCache,
 } from '@/lib/chapterCache';
+import { shouldSendAhead } from '@/lib/ahead';
 import { isComplete } from '@/lib/chapterCacheIndex';
+import { aheadServerOff, startAhead, useAhead } from '@/lib/useAhead';
 import { clockTime } from '@/lib/format';
 import { useFolders } from '@/lib/folders';
 import { seriesForChapter } from '@/lib/library';
@@ -121,6 +123,9 @@ function NativeBrowser() {
   const { settings } = useSettings();
   const data = useBrowserData();
   const [folders] = useFolders();
+  const ahead = useAhead();
+  /** User-Agent of the WebView, from the last scan */
+  const userAgent = useRef<string | undefined>(undefined);
   const webRef = useRef<WebView>(null);
   const [url, setUrl] = useState<string | null>(params.url ? normalizeUrl(params.url) : null);
   const [address, setAddress] = useState(url ?? '');
@@ -729,6 +734,7 @@ function NativeBrowser() {
       nextUrl: msg.nextUrl,
     };
     setNextUrl(msg.nextUrl ?? null);
+    userAgent.current = msg.userAgent;
     if (msg.images.length < 1) {
       setError('Gambar chapter tidak ditemukan.');
       setPhase({ kind: 'idle' });
@@ -791,6 +797,28 @@ function NativeBrowser() {
     if (travel.current > BAR_TRAVEL && !pinnedRef.current) showChrome(false);
     else if (travel.current < -BAR_TRAVEL) showChrome(true);
   };
+
+  // Next chapter ahead: once this one has all its text, so it never waits behind it
+  const aheadUrl = nextUrl ? normalizeSourceUrl(nextUrl) : null;
+  const aheadEntry = ahead.entry(aheadUrl);
+  useEffect(() => {
+    const job = phase.kind === 'translating' || phase.kind === 'done' ? phase.job : null;
+    const send = shouldSendAhead({
+      enabled: settings.prefetchNext && configured,
+      serverAllows: !aheadServerOff(),
+      nextUrl: aheadUrl,
+      current: job,
+      entry: aheadEntry,
+      now: Date.now(),
+    });
+    if (!send || !job || !aheadUrl) return;
+    void startAhead(settings, {
+      url: aheadUrl,
+      title: job.title ?? seriesForChapter(navRef.current?.title, folders) ?? undefined,
+      userAgent: userAgent.current,
+      referer: navRef.current?.url,
+    });
+  }, [phase, aheadUrl, aheadEntry, settings, configured, folders]);
 
   // Bars come back for anything that needs the reader
   useEffect(() => {
