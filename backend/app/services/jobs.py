@@ -51,6 +51,8 @@ def create_job(
     source: str = "upload",
     source_url: str | None = None,
     stage: str | None = None,
+    prefetch: bool = False,
+    next_url: str | None = None,
 ) -> Job:
     series = series_title_for(title, name)
     title_row = get_or_create_title(session, series[:200]) if series else None
@@ -63,6 +65,8 @@ def create_job(
         options_json=options.model_dump_json(),
         total_pages=len(pages),
         stage=stage,
+        prefetch=prefetch,
+        next_url=next_url,
     )
     session.add(job)
     add_pages(session, storage, job, pages)
@@ -131,6 +135,13 @@ def find_job_with_images(session: Session, pages: list[PageFile]) -> Job | None:
         if list(rows) == hashes:
             return job
     return None
+
+
+def prefetch_queue(session: Session) -> int:
+    """Chapters made ahead that are not finished yet."""
+    return session.exec(
+        select(func.count()).select_from(Job).where(Job.prefetch, col(Job.status).in_(("queued", "processing")))
+    ).one()
 
 
 def job_options(job: Job) -> JobOptions:
