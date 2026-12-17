@@ -220,6 +220,14 @@ export default function SettingsScreen() {
             value={settings.prefetchNext}
             onChange={(v) => update({ prefetchNext: v })}
           />
+          {health?.prefetch && !health.prefetch.enabled ? (
+            <Body muted>Server ini mematikan chapter yang disiapkan duluan (PREFETCH_ENABLED).</Body>
+          ) : null}
+          {health?.prefetch?.enabled && health.prefetch.queued ? (
+            <Body muted>
+              Sedang disiapkan: {health.prefetch.queued} dari maksimal {health.prefetch.max_queued} chapter.
+            </Body>
+          ) : null}
         </Section>
 
         <Section title="Glosarium">
