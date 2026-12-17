@@ -29,6 +29,7 @@ import {
   loadChapterCache,
   markChapterUsed,
   rememberChapter,
+  trimChapterCache,
 } from '@/lib/chapterCache';
 import { isComplete } from '@/lib/chapterCacheIndex';
 import { clockTime } from '@/lib/format';
@@ -505,6 +506,7 @@ function NativeBrowser() {
       if (finished) {
         // Final page count, for chapters that grew while being read
         remember(job, job.source_url ?? follow.current?.pageUrl ?? '');
+        if (settings.cacheTranslations) trimChapterCache(settings.cacheLimitMb, job.id);
         setPhase({ kind: 'done', job, showing: shown.size > 0, scanned: scannedCount });
         return;
       }
