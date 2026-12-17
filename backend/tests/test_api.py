@@ -326,6 +326,24 @@ def test_move_chapter_to_another_series(env: tuple[TestClient, FakeProcessor]) -
     assert client.put(f"/jobs/{job['id']}/title", headers=KEY, json={"title": "x" * 201}).status_code == 422
 
 
+def test_merge_series_moves_chapters_and_terms(env: tuple[TestClient, FakeProcessor]) -> None:
+    client, _ = env
+    upload(client, [("1.png", png_bytes("white"))], name="Ore dake Level Up Chapter 1")
+    upload(client, [("2.png", png_bytes("black"))], name="Solo Leveling Chapter 2")
+    ids = {t["name"]: t["id"] for t in client.get("/titles", headers=KEY).json()["items"]}
+    client.put(f"/titles/{ids['Ore dake Level Up']}/glossary", headers=KEY, json={"source": "성진우", "target": "Jinwoo"})
+    client.put(f"/titles/{ids['Ore dake Level Up']}/glossary", headers=KEY, json={"source": "유진호", "target": "Jinho"})
+    client.put(f"/titles/{ids['Solo Leveling']}/glossary", headers=KEY, json={"source": "성진우", "target": "Sung Jin-woo"})
+    r = client.post(f"/titles/{ids['Ore dake Level Up']}/merge", headers=KEY, json={"into": "Solo Leveling"})
+    assert r.status_code == 200 and r.json() == {"id": ids["Solo Leveling"], "name": "Solo Leveling", "moved_chapters": 1}
+    titles = client.get("/titles", headers=KEY).json()["items"]
+    assert [(t["name"], t["chapters"], t["terms"]) for t in titles] == [("Solo Leveling", 2, 2)]
+    terms = {e["source"]: e["target"] for e in client.get(f"/titles/{ids['Solo Leveling']}/glossary", headers=KEY).json()["items"]}
+    assert terms == {"성진우": "Sung Jin-woo", "유진호": "Jinho"}
+    assert client.post("/titles/999/merge", headers=KEY, json={"into": "X"}).status_code == 404
+    assert client.post(f"/titles/{ids['Solo Leveling']}/merge", headers=KEY, json={"into": " "}).status_code == 422
+
+
 def test_stitch_option_merges_webtoon_slices(env: tuple[TestClient, FakeProcessor]) -> None:
     client, _ = env
     slices = [(f"{i:02d}.png", png_bytes("white", (20, 30))) for i in range(5)]

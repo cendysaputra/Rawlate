@@ -92,3 +92,18 @@ def test_prompt_terms_put_user_terms_first(tmp_path: Path) -> None:
         learn_terms(s, title, [GlossaryTerm(source="B", target="b1")])
         upsert_entry(s, title, "Z", "z1")
         assert [t.source for t in terms_for_title(s, "T")] == ["Z", "B", "A"]
+
+
+def test_merge_keeps_the_users_version(tmp_path: Path) -> None:
+    from app.pipeline.schemas import GlossaryTerm
+    from app.services.glossary import learn_terms, list_entries, merge_titles, upsert_entry
+
+    with session(tmp_path) as s:
+        old, new = get_or_create_title(s, "Old"), get_or_create_title(s, "New")
+        upsert_entry(s, old, "성진우", "Jin-woo")  # user term
+        learn_terms(s, new, [GlossaryTerm(source="성진우", target="Seong Jinu")])  # learned guess
+        assert merge_titles(s, old, new) == 0
+        (entry,) = list_entries(s, new)
+        assert entry.target == "Jin-woo" and not entry.auto and entry.hits == 1
+        assert find_title(s, "Old") is None
+        assert merge_titles(s, new, new) == 0
