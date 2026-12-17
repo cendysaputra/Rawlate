@@ -6,7 +6,7 @@ import { router, useFocusEffect } from 'expo-router';
 import { Body, Button, Chips, ErrorText, Field, Label, Screen, Section, Select, Toggle, useColors } from '@/components/ui';
 import { api, LANG_LABELS } from '@/lib/api';
 import { clockTime, megabytes } from '@/lib/format';
-import { chapterCacheStats, clearChapterCache, loadChapterCache } from '@/lib/chapterCache';
+import { chapterCacheStats, clearChapterCache, loadChapterCache, trimChapterCache } from '@/lib/chapterCache';
 import { clearImageCache } from '@/lib/cleanup';
 import { isInsecureRemoteUrl } from '@/lib/serverUrl';
 import { normalizeServerUrl, useSettings } from '@/lib/settings';
@@ -251,6 +251,24 @@ export default function SettingsScreen() {
             Terjemahan di HP: {phoneCache?.chapters ?? 0} chapter ({megabytes(Math.round(phoneCache?.mb ?? 0))}). Chapter
             yang pernah dibaca langsung tampil tanpa menunggu server.
           </Body>
+          <Toggle
+            label="Simpan terjemahan di HP"
+            hint="Halaman terjemahan disimpan di folder cache HP. Yang paling lama tidak dibuka dihapus duluan."
+            value={settings.cacheTranslations}
+            onChange={(v) => update({ cacheTranslations: v })}
+          />
+          {settings.cacheTranslations ? (
+            <Chips<string>
+              value={String(settings.cacheLimitMb)}
+              onChange={(v) => {
+                const mb = Number(v);
+                void update({ cacheLimitMb: mb });
+                trimChapterCache(mb);
+                setPhoneCache(chapterCacheStats());
+              }}
+              options={[100, 300, 1000].map((mb) => ({ value: String(mb), label: `Maks ${megabytes(mb)}` }))}
+            />
+          ) : null}
           <Button
             title="Hapus terjemahan di HP"
             kind="secondary"
