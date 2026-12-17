@@ -33,7 +33,14 @@ Code: `app/pipeline/llm_translator.py`, `app/pipeline/prompt.py`, provider selec
 - All text on one page is sent in a single request as JSON `[{id, text}]`, in the reading order from the engine.
 - The prompt sets a casual style, honorifics (`keep`/`adapt`), and SFX. Skipped SFX are returned as empty strings, so the original text stays in the image.
 - Output is validated: valid JSON, with no missing, duplicate, or unknown ids. On failure, the request is repeated with an error note (`LLM_MAX_RETRIES`).
-- The per-title glossary (SQLite) is inserted into the prompt.
+- The series glossary (SQLite) is inserted into the prompt: only the terms whose source text is on the page, user terms first, at most `GLOSSARY_PROMPT_LIMIT` (default 60).
+
+### Glossary per series
+
+- Every chapter belongs to a series (`Title`). The app sends the series name (its Pustaka folder, or the series in the page title); without one, the server takes it from the chapter name with the same rules as the app (`app/services/series.py`, checked against `shared/fixtures/series/titles.json`). Names are matched ignoring case and spacing, so "solo leveling" and "Solo Leveling" are one series.
+- **Learning** (`GLOSSARY_AUTO_LEARN=true`, default): for a page of a series, the LLM also returns the names it used (people, places, groups, techniques). Names whose source is on the page and whose translation was really used are kept as learned terms (`auto: true`). A learned term keeps its first translation, so the next chapters write the name the same way. A term the user saved is never changed; saving a learned term makes it the user's. At most 300 learned terms per series. A bad names list is ignored, never retried.
+- The names list only adds a few output tokens, and the per-page filter keeps the prompt short as the glossary grows, so translation speed stays the same.
+- Moving chapters between Pustaka folders moves them between series (`PUT /jobs/{id}/title`); moving a whole group merges the series and its glossary (`POST /titles/{id}/merge`).
 
 ### Providers and models
 
@@ -83,7 +90,10 @@ All endpoints except `/health` require the `X-API-Key` header.
 | `POST /jobs/{id}/font` | Change the font, re-render. |
 | `GET /jobs/{id}/download` | Download CBZ. Not used by the app. |
 | `GET /library`, `GET /fonts` | Chapter list, font list. |
-| `/titles`, `/titles/{id}/glossary` | Titles and glossary. |
+| `/titles`, `/titles/{id}/glossary` | Series and their glossary. Entries include `auto` (learned) and `hits`; titles include `learned`. |
+| `DELETE /titles/{id}/glossary` | Forget the learned terms of a series; the user's own stay. |
+| `POST /titles/{id}/merge` | JSON `{into}`: move the chapters and terms of a series into another (created if needed). |
+| `PUT /jobs/{id}/title` | JSON `{title}`: move a chapter to another series, or none with `null`. |
 
 - **Queue** (`app/services/worker.py`): one worker reads the queue from SQLite, so the queue survives a restart. One failed page does not stop the other pages.
 - **Two stages** (`FAST_OVERLAY=true`, default): the worker first runs detection, OCR, and the LLM for all pages, then saves the text boxes per page (`pages[].overlay: true`). Only after that are pages rendered (inpainting + typeset) using the saved translations, without calling the LLM again. The app's browser places those text boxes over the original image while waiting for the render, then replaces them. Plain bubbles are covered with a box in the bubble's color. Textured backgrounds, gradients, or artwork are covered only in the original text area, with the surrounding color fading at the edges, and the translated text gets an outline. Pages with no text finish in the first stage. The cost: detection and OCR run twice per page. `FAST_OVERLAY=false` goes back to a single stage.
