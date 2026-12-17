@@ -94,6 +94,7 @@ All endpoints except `/health` require the `X-API-Key` header.
 | `DELETE /titles/{id}/glossary` | Forget the learned terms of a series; the user's own stay. |
 | `POST /titles/{id}/merge` | JSON `{into}`: move the chapters and terms of a series into another (created if needed). |
 | `PUT /jobs/{id}/title` | JSON `{title}`: move a chapter to another series, or none with `null`. |
+| `POST /jobs/{id}/open` | JSON `{next_url?}`: the reader opened this chapter; a chapter made ahead gets normal priority. |
 
 - **Queue** (`app/services/worker.py`): one worker reads the queue from SQLite, so the queue survives a restart. One failed page does not stop the other pages.
 - **Two stages** (`FAST_OVERLAY=true`, default): the worker first runs detection, OCR, and the LLM for all pages, then saves the text boxes per page (`pages[].overlay: true`). Only after that are pages rendered (inpainting + typeset) using the saved translations, without calling the LLM again. The app's browser places those text boxes over the original image while waiting for the render, then replaces them. Plain bubbles are covered with a box in the bubble's color. Textured backgrounds, gradients, or artwork are covered only in the original text area, with the surrounding color fading at the edges, and the translated text gets an outline. Pages with no text finish in the first stage. The cost: detection and OCR run twice per page. `FAST_OVERLAY=false` goes back to a single stage.
@@ -103,6 +104,14 @@ All endpoints except `/health` require the `X-API-Key` header.
 - **Webtoon** (`app/services/webtoon.py`): slices of the same width are stitched, then re-cut at panel gaps.
 - **Job stage**: `GET /jobs/{id}` and `/library` include `stage` (`fetching`, `downloading`, `translating`, `done`, `failed`) and `fetch_error` (why a link failed, or how many images were skipped).
 - **Source URLs** are normalized (no `#fragment`, `utm_*`, or trailing slash; lowercase host) before they are saved and looked up, so the same chapter from the app, the extension, or a link uses the same result. Hash routes (`#/chapter/5`, `#!/chapter/5`) are kept because they mark different chapters. The TS and Python rules are kept identical through `shared/fixtures/urls/normalize.json`.
+
+### Next chapter made ahead (prefetch)
+
+- The app sends the next chapter while the current one is read: `POST /jobs/from-images` (or `/jobs/from-url`) with `prefetch: true`, plus `next_url` (the next chapter link seen on a page) with any new chapter.
+- **Priority**: the worker takes a page of a chapter made ahead only when no page of a chapter being read waits, in the text pass and in the render pass. At most the one page already running finishes first, so the reader's own pages keep their speed.
+- **Opening it** (`POST /jobs/{id}/open`, or asking for the same link or the same images without `prefetch`) makes it a chapter being read.
+- **Limits**: `PREFETCH_ENABLED` (default on; off answers 403), `PREFETCH_MAX_QUEUED` unfinished chapters made ahead at once (default 2; more answers 429). With `DAILY_PAGE_LIMIT`, chapters made ahead wait for the next quota day once `PREFETCH_QUOTA_RESERVE` (default 50) or fewer pages are left; opening one lets it go on. Chapters made ahead and never opened are deleted after `PREFETCH_KEEP_DAYS` (default 7).
+- `/health` (with the key) reports `prefetch`: `enabled`, `queued`, `max_queued`. Jobs carry `prefetch` and `next_url`.
 
 ### Fetch from a link (`app/services/fetcher/`)
 
