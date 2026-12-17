@@ -29,7 +29,7 @@ from app.services.jobs import (
     refresh_job_status,
     translation_options,
 )
-from app.services.quota import next_reset, quota_exhausted, record_llm_page
+from app.services.quota import next_reset, quota_exhausted, record_llm_page, reserve_reached
 from app.services.storage import Storage, encode_result, match_size, open_image
 
 PURGE_INTERVAL = 3600.0
@@ -224,7 +224,8 @@ class Worker:
             overlay_pass = self._fast() and not rerender and page.overlay_json is None
             fixed = regions_from_json(page.regions_json) if (rerender or prefilled) and page.regions_json else None
             original_rel, image_hash = page.original_path, page.image_hash
-            exhausted = quota_exhausted(s, self.settings)
+            # A chapter made ahead stops early, so the last pages of the day go to chapters being read
+            exhausted = quota_exhausted(s, self.settings) or (job.prefetch and reserve_reached(s, self.settings))
 
         provider, model = self.settings.resolve_model(opts.model)
         key = cache_key(image_hash, options, font=opts.font, provider=provider, model=model)
