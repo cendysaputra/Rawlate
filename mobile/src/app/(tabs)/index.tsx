@@ -20,6 +20,8 @@ import {
 import { buildAdblockScript, decideNavigation, decidePopup, GRACE_MS, type NavIntent } from '@/lib/adblock';
 import { addPages, api, ApiError, authHeaders, createJob, pageImageUrl, resultType, wakeServer } from '@/lib/api';
 import { clockTime } from '@/lib/format';
+import { useFolders } from '@/lib/folders';
+import { seriesForChapter } from '@/lib/library';
 import { hostOf, useBrowserData } from '@/lib/browserData';
 import {
   extFromMime,
@@ -105,6 +107,7 @@ function NativeBrowser() {
   const params = useLocalSearchParams<{ url?: string }>();
   const { settings } = useSettings();
   const data = useBrowserData();
+  const [folders] = useFolders();
   const webRef = useRef<WebView>(null);
   const [url, setUrl] = useState<string | null>(params.url ? normalizeUrl(params.url) : null);
   const [address, setAddress] = useState(url ?? '');
@@ -521,6 +524,8 @@ function NativeBrowser() {
         font: settings.font || undefined,
         model: settings.model || undefined,
         name: scan.title.slice(0, 120) || undefined,
+        // Series for the glossary: its Pustaka folder, or the one in the page title
+        title: seriesForChapter(scan.title, folders)?.slice(0, 120) || undefined,
         stitch: useStitch,
       };
       // Server downloads first: no upload on slow data

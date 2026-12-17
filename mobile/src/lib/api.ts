@@ -127,6 +127,8 @@ export const api = {
       font?: string;
       model?: string;
       name?: string;
+      /** Series, for the glossary */
+      title?: string;
       stitch: boolean;
     },
   ) => request<Job>(c, '/jobs/from-images', { method: 'POST', ...json(body) }, 330000),
