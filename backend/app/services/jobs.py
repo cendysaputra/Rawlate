@@ -137,6 +137,18 @@ def find_job_with_images(session: Session, pages: list[PageFile]) -> Job | None:
     return None
 
 
+def promote_job(session: Session, job: Job) -> None:
+    """A chapter made ahead is being read now: normal priority, held pages released (no commit)."""
+    if not job.prefetch:
+        return
+    job.prefetch = False
+    for page in session.exec(select(Page).where(Page.job_id == job.id, Page.status == "queued", Page.deferrals == 0)):
+        page.retry_at = None
+        session.add(page)
+    job.updated_at = now()
+    session.add(job)
+
+
 def prefetch_queue(session: Session) -> int:
     """Chapters made ahead that are not finished yet."""
     return session.exec(

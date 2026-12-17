@@ -29,6 +29,7 @@ from app.services.jobs import (
     create_job,
     find_job_with_images,
     prefetch_queue,
+    promote_job,
     delete_job_data,
     job_options,
     job_to_dict,
@@ -211,6 +212,10 @@ async def create_from_url(body: FromUrl, session: DB, storage: ST, settings: CFG
         .order_by(col(Job.created_at).desc())
     ).first()
     if existing is not None:
+        if not body.prefetch:
+            promote_job(session, existing)
+            session.commit()
+            session.refresh(existing)
         return job_to_dict(session, existing, with_pages=True) | {"reused": True}
     if body.prefetch:
         _check_prefetch(session, settings)
@@ -319,6 +324,11 @@ async def create_from_images(
     # Same chapter from another link or mirror: use the translation already made
     same = find_job_with_images(session, pages)
     if same is not None:
+        if not body.prefetch:
+            promote_job(session, same)
+            session.commit()
+            session.refresh(same)
+            worker.wake()
         return job_to_dict(session, same, with_pages=True) | {"reused": True}
 
     job = create_job(
@@ -539,14 +549,7 @@ def open_job(job_id: str, body: OpenJob, session: DB, worker: WK) -> dict[str, A
     next_link = _next_url(body.next_url)
     if next_link:
         job.next_url = next_link
-    if job.prefetch:
-        job.prefetch = False
-        held = session.exec(
-            select(Page).where(Page.job_id == job.id, Page.status == "queued", Page.deferrals == 0)
-        )
-        for page in held:
-            page.retry_at = None
-            session.add(page)
+    promote_job(session, job)
     job.updated_at = now()
     session.add(job)
     session.commit()
