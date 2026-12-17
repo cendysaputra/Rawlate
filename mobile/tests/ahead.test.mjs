@@ -51,3 +51,11 @@ test('entries are kept per link, newest first', () => {
   assert.equal(a.findEntry(list, 'u10').status, 'ready');
   assert.equal(a.findEntry(list, null), null);
 });
+
+test('failed sends are explained, and 403 stops further tries', () => {
+  assert.equal(a.describeAheadFailure(403, 'x').off, true);
+  assert.equal(a.describeAheadFailure(429, 'x').off, false);
+  assert.match(a.describeAheadFailure(422, 'x').reason, /menolak server/);
+  assert.equal(a.describeAheadFailure(0, 'Tidak bisa terhubung').reason, 'Tidak bisa terhubung');
+  assert.match(a.describeAheadFailure(500, '').reason, /Gagal/);
+});

@@ -1,3 +1,4 @@
+import { describeAheadFailure } from './ahead';
 import { api, ApiError } from './api';
 import { nextChapterFromHtml, pageTitleFromHtml, staticChapterImages } from './nextChapter';
 import type { Settings } from './settings';
@@ -88,9 +89,6 @@ export async function sendAhead(conn: Conn, options: Options, req: AheadRequest)
 
 /** Server answers to a chapter made ahead, in words for the user. */
 export function aheadError(e: unknown): AheadResult {
-  const status = e instanceof ApiError ? e.status : 0;
-  if (status === 403) return { kind: 'off', reason: 'Server tidak menerima chapter yang disiapkan duluan' };
-  if (status === 429) return { kind: 'failed', reason: 'Antrean chapter berikutnya penuh, dicoba lagi nanti' };
-  if (status === 422) return { kind: 'failed', reason: 'Situs chapter berikutnya menolak server' };
-  return { kind: 'failed', reason: (e as Error).message || 'Gagal menyiapkan chapter berikutnya' };
+  const { off, reason } = describeAheadFailure(e instanceof ApiError ? e.status : 0, (e as Error).message ?? '');
+  return off ? { kind: 'off', reason } : { kind: 'failed', reason };
 }

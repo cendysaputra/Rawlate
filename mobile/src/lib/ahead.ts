@@ -64,3 +64,11 @@ export function putEntry(entries: AheadEntry[], entry: AheadEntry, max = 20): Ah
 export function findEntry(entries: AheadEntry[], url: string | null): AheadEntry | null {
   return url ? (entries.find((e) => e.url === url) ?? null) : null;
 }
+
+/** A failed send in words for the user; off means the server will not take any. */
+export function describeAheadFailure(status: number, message: string): { off: boolean; reason: string } {
+  if (status === 403) return { off: true, reason: 'Server tidak menerima chapter yang disiapkan duluan' };
+  if (status === 429) return { off: false, reason: 'Antrean chapter berikutnya penuh, dicoba lagi nanti' };
+  if (status === 422) return { off: false, reason: 'Situs chapter berikutnya menolak server' };
+  return { off: false, reason: message || 'Gagal menyiapkan chapter berikutnya' };
+}
