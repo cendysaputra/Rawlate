@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 
 from sqlmodel import Session, col, select
 
-from app.models import GlossaryEntry, Title
+from app.models import GlossaryEntry, Job, Title
 from app.pipeline.schemas import GlossaryTerm
 from app.services.series import series_key
 
@@ -87,6 +87,37 @@ def learn_terms(session: Session, title: Title, terms: list[GlossaryTerm]) -> in
         added += 1
     session.commit()
     return added
+
+
+def merge_titles(session: Session, source: Title, target: Title) -> int:
+    """Move every chapter and term of one series into another, then drop it.
+
+    A term both have keeps the target's version, unless only the source's was set by
+    the user. Returns how many chapters moved.
+    """
+    assert source.id is not None and target.id is not None
+    if source.id == target.id:
+        return 0
+    kept = {e.source: e for e in session.exec(select(GlossaryEntry).where(GlossaryEntry.title_id == target.id))}
+    for entry in list(session.exec(select(GlossaryEntry).where(GlossaryEntry.title_id == source.id))):
+        mine = kept.get(entry.source)
+        if mine is None:
+            entry.title_id = target.id
+            session.add(entry)
+            continue
+        if mine.auto and not entry.auto:
+            mine.target, mine.note, mine.auto = entry.target, entry.note, False
+        mine.hits += entry.hits
+        session.add(mine)
+        session.delete(entry)
+    jobs = list(session.exec(select(Job).where(Job.title_id == source.id)))
+    for job in jobs:
+        job.title_id = target.id
+        session.add(job)
+    session.flush()
+    session.delete(source)
+    session.commit()
+    return len(jobs)
 
 
 def delete_entry(session: Session, title: Title, source: str) -> bool:

@@ -8,7 +8,13 @@ from sqlmodel import Session, col, func, select
 
 from app.models import GlossaryEntry, Job, Title
 from app.routes.deps import get_db
-from app.services.glossary import delete_entry, get_or_create_title, list_entries, upsert_entry
+from app.services.glossary import (
+    delete_entry,
+    get_or_create_title,
+    list_entries,
+    merge_titles,
+    upsert_entry,
+)
 from app.services.jobs import glossary_entry_to_dict
 
 router = APIRouter(prefix="/titles", tags=["glossary"])
@@ -18,6 +24,10 @@ DB = Annotated[Session, Depends(get_db)]
 class TitleIn(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     source_lang: str | None = Field(default=None, max_length=10)
+
+
+class MergeIn(BaseModel):
+    into: str = Field(min_length=1, max_length=200)
 
 
 class EntryIn(BaseModel):
@@ -63,6 +73,18 @@ def create_title(body: TitleIn, session: DB) -> dict[str, Any]:
         raise HTTPException(422, "Title name must not be blank")
     t = get_or_create_title(session, name, body.source_lang)
     return {"id": t.id, "name": t.name, "source_lang": t.source_lang}
+
+
+@router.post("/{title_id}/merge")
+def merge_title(title_id: int, body: MergeIn, session: DB) -> dict[str, Any]:
+    """Merge a series into another by name (Pustaka folders), glossary included."""
+    source = _load_title(session, title_id)
+    name = body.into.strip()
+    if not name:
+        raise HTTPException(422, "Series name must not be blank")
+    target = get_or_create_title(session, name, source.source_lang)
+    moved = merge_titles(session, source, target)
+    return {"id": target.id, "name": target.name, "moved_chapters": moved}
 
 
 @router.get("/{title_id}/glossary")
