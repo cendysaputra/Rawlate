@@ -155,6 +155,8 @@ class Worker:
             # Quota is checked after the cache (see _process)
             ready = (Page.status == "queued") & (col(Page.retry_at).is_(None) | (col(Page.retry_at) <= now()))
             order: list[Any] = [col(Page.rerender).desc()]
+            # Chapters made ahead only when nothing being read waits, in either pass
+            order.append(col(Job.prefetch).asc())
             if self._fast():
                 # Text boxes for every page before any render
                 order.append(col(Page.overlay_json).is_(None).desc())
