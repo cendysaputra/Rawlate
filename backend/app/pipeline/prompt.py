@@ -72,7 +72,7 @@ yang muncul di halaman ini, persis seperti teks sumbernya dan persis seperti kam
 - Nama di glosarium tidak perlu diulang di sini."""
 
 
-def _match_form(text: str) -> str:
+def match_form(text: str) -> str:
     """Case, width and spacing ignored: OCR splits names over lines."""
     return re.sub(r"\s+", "", unicodedata.normalize("NFKC", text).casefold())
 
@@ -82,10 +82,10 @@ def relevant_terms(glossary: list[GlossaryTerm], texts: list[str], limit: int = 
 
     Keeps the prompt short when a series has hundreds of terms. limit 0 keeps all matches.
     """
-    page = _match_form(" ".join(texts))
+    page = match_form(" ".join(texts))
     if not page:
         return []
-    out = [t for t in glossary if (form := _match_form(t.source)) and form in page]
+    out = [t for t in glossary if (form := match_form(t.source)) and form in page]
     return out[:limit] if limit > 0 else out
 
 
