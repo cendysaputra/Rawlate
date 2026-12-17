@@ -47,6 +47,13 @@ class TranslationItem(BaseModel):
     translation: str
 
 
+class NameItem(BaseModel):
+    """A name or term the LLM translated on the page."""
+
+    source: str
+    target: str
+
+
 class TranslationResponse(BaseModel):
     """Expected LLM output."""
 
@@ -71,5 +78,27 @@ TRANSLATION_JSON_SCHEMA: dict = {
         }
     },
     "required": ["translations"],
+    "additionalProperties": False,
+}
+
+# Same, plus the names used on the page (glossary learning)
+TRANSLATION_WITH_NAMES_JSON_SCHEMA: dict = {
+    "type": "object",
+    "properties": {
+        **TRANSLATION_JSON_SCHEMA["properties"],
+        "names": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "source": {"type": "string"},
+                    "target": {"type": "string"},
+                },
+                "required": ["source", "target"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    "required": ["translations", "names"],
     "additionalProperties": False,
 }
