@@ -179,6 +179,14 @@ export default function ReaderScreen() {
               <Text style={styles.muted}>
                 {processing ? `Masih diproses: ${job.done_pages + job.failed_pages}/${total} halaman…` : 'Akhir chapter'}
               </Text>
+              {job.next_url && !processing ? (
+                <Pressable
+                  onPress={() => router.navigate({ pathname: '/', params: { url: job.next_url ?? '' } })}
+                  style={styles.backBtn}
+                >
+                  <Text style={styles.text}>Chapter berikutnya</Text>
+                </Pressable>
+              ) : null}
             </View>
           ) : undefined
         }
@@ -220,6 +228,15 @@ export default function ReaderScreen() {
             >
               <Ionicons name="language" size={18} color={showOriginal ? '#0b0b0f' : '#fff'} />
             </Pressable>
+            {job.next_url ? (
+              <Pressable
+                onPress={() => router.navigate({ pathname: '/', params: { url: job.next_url ?? '' } })}
+                accessibilityLabel="Buka chapter berikutnya di browser"
+                style={styles.iconBtn}
+              >
+                <Ionicons name="play-skip-forward" size={18} color="#fff" />
+              </Pressable>
+            ) : null}
           </View>
         </>
       ) : null}
@@ -270,5 +287,5 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255,255,255,0.12)',
   },
   backBtn: { paddingHorizontal: 16, paddingVertical: 8, borderRadius: 18, backgroundColor: 'rgba(255,255,255,0.12)' },
-  footer: { alignItems: 'center', paddingTop: 24 },
+  footer: { alignItems: 'center', paddingTop: 24, gap: 12 },
 });
