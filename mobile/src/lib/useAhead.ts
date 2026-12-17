@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { AppState } from 'react-native';
 
 import { aheadStatus, findEntry, putEntry, type AheadEntry } from './ahead';
 import { api } from './api';
@@ -27,6 +28,11 @@ async function poll(conn: Pick<Settings, 'serverUrl' | 'apiKey'>, url: string, j
   try {
     for (let n = 0; n < MAX_POLLS; n++) {
       await new Promise((r) => setTimeout(r, POLL_MS));
+      // In the background: no requests, and the round does not count
+      if (AppState.currentState !== 'active') {
+        n -= 1;
+        continue;
+      }
       const current = findEntry(entries, url);
       if (!current || current.jobId !== jobId || current.status !== 'waiting') return;
       try {
