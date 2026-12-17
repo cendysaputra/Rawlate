@@ -264,6 +264,21 @@ def test_glossary_endpoints(env: tuple[TestClient, FakeProcessor]) -> None:
     assert client.get("/titles/999/glossary", headers=KEY).status_code == 404
 
 
+def test_chapter_name_picks_the_series(env: tuple[TestClient, FakeProcessor]) -> None:
+    client, proc = env
+    img = png_bytes("white")
+    first = upload(client, [("1.png", img)], name="Read Solo Leveling Chapter 12 | Site", source="browser")
+    second = upload(client, [("2.png", png_bytes("black"))], name="solo leveling ch. 13")
+    named = upload(client, [("3.png", png_bytes("red"))], name="Solo Leveling Chapter 14", title="Ore dake")
+    plain = upload(client, [("4.png", png_bytes("blue"))], name="Bab 5")
+    assert first["title"] == "Solo Leveling" and second["title"] == "Solo Leveling"
+    assert named["title"] == "Ore dake" and plain["title"] is None
+    titles = {t["name"]: t["chapters"] for t in client.get("/titles", headers=KEY).json()["items"]}
+    assert titles == {"Solo Leveling": 2, "Ore dake": 1}
+    drain(client)
+    assert proc.calls[0]["options"].title == "Solo Leveling"
+
+
 def test_stitch_option_merges_webtoon_slices(env: tuple[TestClient, FakeProcessor]) -> None:
     client, _ = env
     slices = [(f"{i:02d}.png", png_bytes("white", (20, 30))) for i in range(5)]
