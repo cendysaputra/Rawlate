@@ -49,6 +49,7 @@ Install app dependencies with `npx expo install <package>` (not npm add) so the 
 - `app/(tabs)/index.tsx`: in-app browser (home screen); injection script in `lib/browserScript.ts`.
 - `app/(tabs)/library.tsx`, `upload.tsx`, `settings.tsx`; `app/job`, `app/reader`, `app/glossary`.
 - `lib/api.ts`: API client (`X-API-Key` header). The API key must never reach site pages in the WebView.
+- `lib/pageTranslate.ts` + `usePageTranslate.ts`: **文A** in the address bar translates the page's own text (menus, titles) with Google Translate from the phone, separate from the server and its LLM.
 - `lib/chapterCache.ts` (+ `chapterCacheIndex.ts`): translated chapters kept on the phone. `lib/ahead.ts`, `useAhead.ts`, `prefetchChapter.ts`, `nextChapter.ts`: the next chapter made ahead. `lib/glossary.ts`, `folders.ts`: glossary list and shared Pustaka folders.
 
 ## Shared code and extension
