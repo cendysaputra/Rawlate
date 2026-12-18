@@ -3,7 +3,7 @@
     "name": "Rawlate",
     "slug": "panelingo",
     "owner": "cendysaputra-team",
-    "version": "1.2.0",
+    "version": "1.2.1",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -16,7 +16,7 @@
         },
         "NSPhotoLibraryUsageDescription": "Pilih halaman manga dari galeri untuk diterjemahkan."
       },
-      "buildNumber": "4"
+      "buildNumber": "5"
     },
     "android": {
       "adaptiveIcon": {
@@ -26,7 +26,7 @@
       },
       "predictiveBackGestureEnabled": false,
       "package": "com.rawlate.app",
-      "versionCode": 4
+      "versionCode": 5
     },
     "plugins": [
       "expo-router",
