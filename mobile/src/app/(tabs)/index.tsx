@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
-import { Animated, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Animated, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Directory, File, Paths } from 'expo-file-system';
 import { router, useLocalSearchParams, useNavigation } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -56,6 +56,7 @@ import {
   type ScannedImage,
 } from '@/lib/browserScript';
 import { isConfigured, useSettings } from '@/lib/settings';
+import { usePageTranslate, type PageTextStatus } from '@/lib/usePageTranslate';
 import type { Job, UploadFile } from '@/lib/types';
 
 type Scan = { images: ScannedImage[]; pageUrl: string; title: string; userAgent: string; nextUrl?: string };
@@ -176,6 +177,8 @@ function NativeBrowser() {
   const [dockH, setDockH] = useState(56);
 
   const inject = (js: string) => webRef.current?.injectJavaScript(js);
+  /** Page text (titles, menus, buttons) in Indonesian, through Google Translate */
+  const pageText = usePageTranslate(inject);
 
   /** The user asked for this page. */
   const allowNext = (target?: string) => {
@@ -260,6 +263,7 @@ function NativeBrowser() {
 
   const goHome = () => {
     cancel();
+    pageText.reset();
     setUrl(null);
     setAddress('');
     setNav(null);
@@ -707,6 +711,10 @@ function NativeBrowser() {
       if (msg.id === scanSeq.current) onMorePages(msg.images, msg.pageUrl);
       return;
     }
+    if (msg.type === 'texts') {
+      void pageText.onTexts(msg);
+      return;
+    }
     if (msg.type === 'intent') {
       const now = Date.now();
       intents.current = [...intents.current.filter((i) => now - i.at < 10000), { url: msg.url, at: now }];
@@ -759,6 +767,7 @@ function NativeBrowser() {
       setAddress(n.url);
       data.addHistory(n.url, n.title);
       inject(runMeta());
+      pageText.onPageLoaded(n.url);
     }
   };
 
@@ -767,7 +776,7 @@ function NativeBrowser() {
   const secure = (nav?.url ?? url ?? '').startsWith('https://');
   const reading = url !== null;
   /** Something on screen needs an answer: keep the bars up */
-  const pinned = editing || !!error || !!blocked || phase.kind === 'found';
+  const pinned = editing || !!error || !!blocked || !!pageText.note || phase.kind === 'found';
   const pinnedRef = useRef(pinned);
   pinnedRef.current = pinned;
 
@@ -886,6 +895,9 @@ function NativeBrowser() {
                 placeholderTextColor={c.muted}
                 style={[styles.addressInput, { color: c.text, textAlign: editing ? 'left' : 'center' }]}
               />
+              {nav && !editing ? (
+                <PageTextButton status={pageText.status} onPress={() => pageText.toggle(navRef.current?.url ?? nav.url)} />
+              ) : null}
               <Pressable
                 onPress={() => {
                   if (nav?.loading) {
@@ -957,6 +969,25 @@ function NativeBrowser() {
                     accessibilityLabel={`Buka ${blocked.host}`}
                   >
                     <Body style={{ fontSize: 13, fontWeight: '600' }}>Buka</Body>
+                  </Pressable>
+                </View>
+              ) : null}
+              {pageText.note ? (
+                <View style={[styles.sheet, styles.sheetRow, { backgroundColor: c.card, borderColor: c.border }]}>
+                  <Text allowFontScaling={false} style={[styles.textGlyph, { color: c.muted }]}>
+                    文A
+                  </Text>
+                  {pageText.note.error ? (
+                    <View style={{ flex: 1 }}>
+                      <ErrorText>{pageText.note.text}</ErrorText>
+                    </View>
+                  ) : (
+                    <Body muted style={{ flex: 1, fontSize: 13 }}>
+                      {pageText.note.text}
+                    </Body>
+                  )}
+                  <Pressable onPress={pageText.dismissNote} hitSlop={8} accessibilityLabel="Tutup">
+                    <Ionicons name="close" size={18} color={c.muted} />
                   </Pressable>
                 </View>
               ) : null}
@@ -1045,6 +1076,30 @@ function NativeBrowser() {
         </>
       )}
     </KeyboardAvoidingView>
+  );
+}
+
+/** "Terjemahkan halaman" in the address bar: page text to Indonesian, tap again for the original. */
+function PageTextButton({ status, onPress }: { status: PageTextStatus; onPress: () => void }) {
+  const c = useColors();
+  const on = status !== 'off';
+  return (
+    <Pressable
+      onPress={onPress}
+      hitSlop={8}
+      accessibilityRole="button"
+      accessibilityLabel={on ? 'Tampilkan teks asli halaman' : 'Terjemahkan halaman'}
+      accessibilityState={{ selected: on, busy: status === 'working' }}
+      style={[styles.textBtn, on && { backgroundColor: c.brand }]}
+    >
+      {status === 'working' ? (
+        <ActivityIndicator size="small" color={c.brandInk} style={{ transform: [{ scale: 0.7 }] }} />
+      ) : (
+        <Text allowFontScaling={false} style={[styles.textGlyph, { color: on ? c.brandInk : c.text }]}>
+          文A
+        </Text>
+      )}
+    </Pressable>
   );
 }
 
@@ -1308,6 +1363,8 @@ const styles = StyleSheet.create({
   },
   pillIcon: { width: 34, paddingHorizontal: 0, justifyContent: 'center', flexShrink: 0 },
   pillText: { fontSize: 13, fontWeight: '600', flexShrink: 1 },
+  textBtn: { minWidth: 30, height: 24, paddingHorizontal: 5, borderRadius: 999, alignItems: 'center', justifyContent: 'center' },
+  textGlyph: { fontSize: 12, fontWeight: '700', letterSpacing: -0.3 },
   localMark: { width: 22, height: 34, alignItems: 'center', justifyContent: 'center' },
   progressTrack: { position: 'absolute', left: 0, right: 0, top: 0, height: 2 },
   progressFill: { height: 2 },
