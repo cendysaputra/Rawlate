@@ -899,6 +899,21 @@ export async function scanDocument(win: Window, doc: Document, opts: ScanOptions
   };
 }
 
+/** Link text as the site wrote it, even when the app translated the page text. */
+function originalLinkText(doc: Document, el: Element): string {
+  const hook = (doc.defaultView as unknown as { __rawlateText?: { originalText?: (el: Element) => string } } | null)
+    ?.__rawlateText;
+  if (hook && typeof hook.originalText === 'function') {
+    try {
+      const text = hook.originalText(el);
+      if (typeof text === 'string') return text;
+    } catch {
+      // the page's own text below
+    }
+  }
+  return el.textContent ?? '';
+}
+
 /** Next chapter link in page. */
 export function findNextChapter(doc: Document, pageUrl: string): string | null {
   const head = Array.from(doc.querySelectorAll('link[rel~="next"]')).map((l) => ({
@@ -908,7 +923,7 @@ export function findNextChapter(doc: Document, pageUrl: string): string | null {
   }));
   const anchors = Array.from(doc.querySelectorAll('a[href]')).map((a) => ({
     href: a.getAttribute('href') ?? '',
-    text: (a.textContent ?? '').trim().slice(0, 60),
+    text: originalLinkText(doc, a).trim().slice(0, 60),
     rel: a.getAttribute('rel') ?? '',
     className: `${a.id} ${a.getAttribute('class') ?? ''}`,
     ariaLabel: a.getAttribute('aria-label') ?? a.getAttribute('title') ?? '',
