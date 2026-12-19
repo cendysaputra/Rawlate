@@ -137,6 +137,9 @@ export function normalizeSourceUrl(raw: string): string {
   kept.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   u.search = kept.length ? '?' + new URLSearchParams(kept).toString() : '';
   if (u.pathname.length > 1) u.pathname = u.pathname.replace(/\/+$/, '') || '/';
+  // Older URL parsers (Node 22, some WebViews) leave ^ in the path; the
+  // current URL standard and the backend escape it, so do it here too.
+  if (u.pathname.includes('^')) u.pathname = u.pathname.replace(/\^/g, '%5E');
   return u.toString();
 }
 
