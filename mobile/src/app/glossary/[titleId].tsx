@@ -95,7 +95,7 @@ export default function GlossaryScreen() {
           <View style={{ gap: 10, marginBottom: 6 }}>
             <Card>
               {name ? <Text style={{ color: c.text, fontSize: 17, fontWeight: '500' }}>{name}</Text> : null}
-              <Body muted>Nama tokoh, jurus, dan tempat. Nama baru dari terjemahan masuk sendiri dengan tanda otomatis.</Body>
+              <Body muted>Nama tokoh, jurus, dan tempat.</Body>
               <Field label="Teks sumber" value={source} onChangeText={setSource} placeholder="先輩" autoCapitalize="none" />
               <Field label="Terjemahan" value={target} onChangeText={setTarget} placeholder="Senpai" />
               <Field label="Catatan (opsional)" value={note} onChangeText={setNote} placeholder="kakak kelas" />

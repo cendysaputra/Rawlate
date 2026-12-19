@@ -1302,7 +1302,7 @@ function StatusSheet({
           </Pressable>
         </View>
       ) : null}
-      {quota ? <Body muted>Kuota LLM harian habis; lanjut otomatis pukul {clockTime(quota)}.</Body> : null}
+      {quota ? <Body muted>Kuota LLM habis, lanjut pukul {clockTime(quota)}.</Body> : null}
       {phase.kind === 'found' ? (
         <>
           <Body>{phase.scan.images.length} gambar ditemukan.</Body>

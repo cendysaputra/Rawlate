@@ -121,13 +121,10 @@ export default function JobScreen() {
               </Body>
               {job.source_url ? <Body muted>Sumber: {job.source_url}</Body> : null}
               {job.quota_wait_until ? (
-                <Body muted>Kuota LLM harian habis; terjemahan lanjut otomatis pukul {clockTime(job.quota_wait_until)}.</Body>
+                <Body muted>Kuota LLM habis, lanjut pukul {clockTime(job.quota_wait_until)}.</Body>
               ) : null}
               {job.prefetch ? (
-                <Body muted>
-                  Disiapkan duluan sebagai chapter berikutnya. Diterjemahkan saat tidak ada chapter lain yang menunggu,
-                  dan dapat giliran biasa begitu kamu membukanya.
-                </Body>
+<Body muted>Disiapkan duluan sebagai chapter berikutnya.</Body>
               ) : null}
               {job.stage === 'fetching' ? <Body muted>Server sedang membuka link…</Body> : null}
               {job.stage === 'downloading' ? <Body muted>Server sedang mengunduh gambar chapter…</Body> : null}

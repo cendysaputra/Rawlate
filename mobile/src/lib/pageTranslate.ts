@@ -225,7 +225,7 @@ export async function translateTexts(texts: string[], opts: TranslateOptions): P
 export function failureMessage(failure: TranslateFailure): string {
   switch (failure) {
     case 'limited':
-      return 'Google Translate lagi membatasi permintaan. Sebagian teks belum diterjemahkan, coba lagi sebentar lagi.';
+      return 'Google Translate membatasi permintaan. Coba lagi sebentar.';
     case 'network':
       return 'Google Translate tidak bisa dihubungi. Cek koneksi, lalu coba lagi.';
     case 'invalid':
