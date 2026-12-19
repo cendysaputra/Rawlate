@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
+import Constants from 'expo-constants';
 import { router, useFocusEffect } from 'expo-router';
 
 import { Body, Button, Chips, ErrorText, Field, Label, Screen, Section, Select, Toggle, useColors } from '@/components/ui';
@@ -13,9 +14,10 @@ import { normalizeServerUrl, useSettings } from '@/lib/settings';
 import type { Health, Honorifics, ReaderMode, SourceLang, TitleInfo } from '@/lib/types';
 
 const INSECURE_TITLE = 'Koneksi tidak terenkripsi';
-const INSECURE_MESSAGE =
-  'Alamat ini memakai http:// dan bukan alamat jaringan lokal, jadi API key dan gambar dikirim tanpa enkripsi ' +
-  'dan bisa dibaca orang lain di jaringan. Pakai https:// jika server mendukungnya. Tetap simpan?';
+const INSECURE_MESSAGE = 'API key dan gambar dikirim lewat http:// tanpa enkripsi. Pakai https:// jika bisa. Tetap simpan?';
+
+/** App version from app.json (expo.version). */
+const APP_VERSION = Constants.expoConfig?.version ?? '-';
 
 /** Ask before saving an http:// address outside the local network. */
 function confirmInsecure(): Promise<boolean> {
@@ -163,8 +165,8 @@ export default function SettingsScreen() {
                   ) : null}
                   {health.cache?.pages ? (
                     <Body muted>
-                      Cache server: {health.cache.pages} halaman ({megabytes(health.cache.size_mb)}), dipakai ulang{' '}
-                      {health.cache.reused} kali tanpa LLM
+                      Cache server: {health.cache.pages} halaman ({megabytes(health.cache.size_mb)}), dipakai{' '}
+                      {health.cache.reused}×
                     </Body>
                   ) : null}
                 </>
@@ -207,7 +209,6 @@ export default function SettingsScreen() {
         <Section title="Browser">
           <Toggle
             label="Blokir iklan"
-            hint="Tahan pop-up, redirect ke situs lain, dan slot iklan di browser dalam app."
             value={settings.adBlock}
             onChange={(v) => update({ adBlock: v })}
           />
@@ -216,16 +217,16 @@ export default function SettingsScreen() {
         <Section title="Chapter berikutnya">
           <Toggle
             label="Siapkan chapter berikutnya"
-            hint="Selagi kamu baca, chapter berikutnya diterjemahkan di server. Giliran chapter yang sedang dibaca tetap duluan; kuota LLM ikut terpakai."
+            hint="Ikut memakai kuota LLM."
             value={settings.prefetchNext}
             onChange={(v) => update({ prefetchNext: v })}
           />
           {health?.prefetch && !health.prefetch.enabled ? (
-            <Body muted>Server ini mematikan chapter yang disiapkan duluan (PREFETCH_ENABLED).</Body>
+            <Body muted>Dimatikan di server.</Body>
           ) : null}
           {health?.prefetch?.enabled && health.prefetch.queued ? (
             <Body muted>
-              Sedang disiapkan: {health.prefetch.queued} dari maksimal {health.prefetch.max_queued} chapter.
+              Disiapkan: {health.prefetch.queued}/{health.prefetch.max_queued} chapter
             </Body>
           ) : null}
         </Section>
@@ -265,12 +266,10 @@ export default function SettingsScreen() {
           />
           {cacheNote ? <Body muted>{cacheNote}</Body> : null}
           <Body muted>
-            Terjemahan di HP: {phoneCache?.chapters ?? 0} chapter ({megabytes(Math.round(phoneCache?.mb ?? 0))}). Chapter
-            yang pernah dibaca langsung tampil tanpa menunggu server.
+            Terjemahan di HP: {phoneCache?.chapters ?? 0} chapter ({megabytes(Math.round(phoneCache?.mb ?? 0))})
           </Body>
           <Toggle
             label="Simpan terjemahan di HP"
-            hint="Halaman terjemahan disimpan di folder cache HP. Yang paling lama tidak dibuka dihapus duluan."
             value={settings.cacheTranslations}
             onChange={(v) => update({ cacheTranslations: v })}
           />
@@ -297,12 +296,14 @@ export default function SettingsScreen() {
           />
         </Section>
 
+        <Text style={[styles.version, { color: c.muted }]}>Versi {APP_VERSION}</Text>
       </ScrollView>
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
+  version: { fontSize: 12, textAlign: 'center' },
   content: { padding: 16, gap: 22, paddingBottom: 40 },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 8 },
 });
