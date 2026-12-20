@@ -512,3 +512,11 @@ def test_hourly_budget_expires(monkeypatch: pytest.MonkeyPatch) -> None:
     assert budget.take(2, "job")  # covered
     now[0] += 60
     assert budget.take(2) and budget.take(2) and not budget.take(2, "job")
+
+
+def test_from_images_malformed_url_is_not_a_server_error(link_env: tuple[TestClient, list[httpx.Request], dict]) -> None:
+    client, _, _ = link_env
+    for bad in (f"{CDN}a\x01.png", "https://a..b.example.com/1.png"):
+        body = {"page_url": PAGE, "image_urls": [f"{CDN}01.png", bad]}
+        r = client.post("/jobs/from-images", headers=KEY, json=body)
+        assert r.status_code == 422, (bad, r.status_code, r.text)

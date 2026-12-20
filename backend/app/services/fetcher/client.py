@@ -134,8 +134,8 @@ async def download_images(
                     await asyncio.sleep(HOST_GAP_SECONDS)
                 try:
                     res, data, _ = await _get(client, url, headers=headers, max_bytes=per_image)
-                except (BlockedUrlError, FetchError):
-                    return None
+                except (BlockedUrlError, FetchError, httpx.InvalidURL, ValueError):
+                    return None  # blocked or malformed URL: skip this image, keep the rest
                 except httpx.HTTPError:
                     res, data = None, b""
             if res is not None and res.status_code == 200 and looks_like_image(data):

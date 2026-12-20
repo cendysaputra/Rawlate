@@ -85,7 +85,7 @@ async def resolve_public(host: str, port: int) -> str:
     loop = asyncio.get_running_loop()
     try:
         infos = await loop.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-    except socket.gaierror as e:
+    except (socket.gaierror, UnicodeError) as e:  # UnicodeError: host that is not valid IDNA ("a..b")
         raise BlockedUrlError(f"Host tidak ditemukan: {host}") from e
     addrs = [str(info[4][0]) for info in infos]
     if not addrs:
