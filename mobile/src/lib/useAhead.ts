@@ -46,6 +46,11 @@ async function poll(conn: Pick<Settings, 'serverUrl' | 'apiKey'>, url: string, j
         // try again on the next round
       }
     }
+    // Waited long enough (e.g. held by the daily quota): let it be asked again later
+    const last = findEntry(entries, url);
+    if (last && last.jobId === jobId && last.status === 'waiting') {
+      publish({ ...last, status: 'failed', at: Date.now(), reason: 'Terlalu lama menunggu server' });
+    }
   } finally {
     polling.delete(jobId);
   }
