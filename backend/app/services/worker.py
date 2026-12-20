@@ -15,18 +15,21 @@ from sqlalchemy.engine import Engine
 from sqlmodel import Session, col, select
 
 from app.config import Settings
-from app.models import Job, Page, PageCache
-from app.pipeline.errors import RateLimitedError
+from app.models import Job, Page, PageCache, Title
+from app.pipeline.errors import ProviderBusyError, RateLimitedError
 from app.pipeline.processor import PageProcessor, Region
+from app.pipeline.schemas import GlossaryTerm
+from app.services.glossary import learn_terms
 from app.services.jobs import (
     cache_key,
     delete_job_data,
     job_options,
     now,
+    page_terms,
     refresh_job_status,
     translation_options,
 )
-from app.services.quota import next_reset, quota_exhausted, record_llm_page
+from app.services.quota import next_reset, quota_exhausted, record_llm_page, reserve_reached
 from app.services.storage import Storage, encode_result, match_size, open_image
 
 PURGE_INTERVAL = 3600.0
@@ -106,6 +109,8 @@ class Worker:
                         self._last_purge = time.monotonic()
                         try:
                             self.purge_expired()
+                            self.purge_unopened()
+                            self.purge_dangling_cache()
                         except Exception:  # noqa: BLE001
                             logger.exception("Job cleanup failed")
                     self._wake.wait(timeout=5.0)
@@ -129,6 +134,33 @@ class Worker:
             logger.info("Deleted %d jobs older than %d days", len(jobs), days)
         return len(jobs)
 
+    def purge_unopened(self) -> int:
+        """Delete chapters made ahead that nobody opened within PREFETCH_KEEP_DAYS."""
+        days = self.settings.prefetch_keep_days
+        if days <= 0:
+            return 0
+        cutoff = now() - timedelta(days=days)
+        with Session(self.db) as s:
+            jobs = list(s.exec(select(Job).where(Job.prefetch, col(Job.updated_at) < cutoff)))
+            for job in jobs:
+                if self.current and self.current[0] == job.id:
+                    continue
+                delete_job_data(s, self.storage, job)
+        if jobs:
+            logger.info("Deleted %d chapters made ahead and never opened", len(jobs))
+        return len(jobs)
+
+    def purge_dangling_cache(self) -> int:
+        """Drop cache rows whose result file is gone (e.g. a volume that was reset)."""
+        with Session(self.db) as s:
+            rows = [r for r in s.exec(select(PageCache)) if not self.storage.exists(r.result_path)]
+            for row in rows:
+                s.delete(row)
+            s.commit()
+        if rows:
+            logger.info("Dropped %d cache entries without a file", len(rows))
+        return len(rows)
+
     # --- one step ---
 
     def _fast(self) -> bool:
@@ -140,6 +172,8 @@ class Worker:
             # Quota is checked after the cache (see _process)
             ready = (Page.status == "queued") & (col(Page.retry_at).is_(None) | (col(Page.retry_at) <= now()))
             order: list[Any] = [col(Page.rerender).desc()]
+            # Chapters made ahead only when nothing being read waits, in either pass
+            order.append(col(Job.prefetch).asc())
             if self._fast():
                 # Text boxes for every page before any render
                 order.append(col(Page.overlay_json).is_(None).desc())
@@ -207,7 +241,8 @@ class Worker:
             overlay_pass = self._fast() and not rerender and page.overlay_json is None
             fixed = regions_from_json(page.regions_json) if (rerender or prefilled) and page.regions_json else None
             original_rel, image_hash = page.original_path, page.image_hash
-            exhausted = quota_exhausted(s, self.settings)
+            # A chapter made ahead stops early, so the last pages of the day go to chapters being read
+            exhausted = quota_exhausted(s, self.settings) or (job.prefetch and reserve_reached(s, self.settings))
 
         provider, model = self.settings.resolve_model(opts.model)
         key = cache_key(image_hash, options, font=opts.font, provider=provider, model=model)
@@ -217,11 +252,13 @@ class Worker:
         from_cache = False
         error: str | None = None
         rate_limited = False
+        busy = False
         held = False
         overlay: dict[str, Any] | None = None
         raw: bytes | None = None
+        terms: list[GlossaryTerm] = []
         try:
-            cached = None if rerender else self._cached(key)
+            cached = None if rerender else self._cached(key, options.glossary)
             if cached is not None:
                 result_rel, regions = cached
                 from_cache = True
@@ -234,11 +271,16 @@ class Worker:
                 if overlay_pass:
                     first = await self.processor.overlay(image, options, model=opts.model)  # type: ignore[attr-defined]
                     regions, overlay, raw = first.regions, first.overlay, first.png
+                    terms = first.terms
                 else:
                     out = await self.processor.process(
                         image, options, font=opts.font, model=opts.model, fixed_translations=fixed
                     )
                     regions, raw = out.regions, out.png
+                    terms = out.terms
+            if terms:
+                # Before the result is cached, so the cache knows this page's names
+                self._learn(job_id, terms)
             if not from_cache and not held and overlay is None:
                 assert raw is not None
                 png = match_size(raw, image.size)
@@ -252,9 +294,10 @@ class Worker:
                     result_rel = self.storage.save_result(job_id, index, data, ext, suffix=f"-e{n}")
                 else:
                     result_rel = self.storage.save_cache(key, data, ext)
-                    self._store_cache(key, result_rel, regions)
+                    self._store_cache(key, result_rel, regions, job_id, size=len(data))
         except RateLimitedError as e:
-            logger.warning("Rate limited on %s page %d: deferring", job_id, index)
+            busy = isinstance(e, ProviderBusyError)
+            logger.warning("%s on %s page %d: deferring", "LLM busy" if busy else "Rate limited", job_id, index)
             error = str(e)
             rate_limited = True
         except Exception as e:  # noqa: BLE001
@@ -309,10 +352,8 @@ class Worker:
                 page.deferrals += 1
                 page.retry_at = now() + timedelta(minutes=defer_minutes(page.deferrals))
                 page.status = "queued"
-                page.error = (
-                    f"Tertunda: batas LLM tercapai (429), dicoba lagi otomatis pukul "
-                    f"{page.retry_at:%H:%M} UTC"
-                )
+                reason = "server LLM sedang sibuk" if busy else "batas LLM tercapai (429)"
+                page.error = f"Tertunda: {reason}, dicoba lagi otomatis pukul {page.retry_at:%H:%M} UTC"
             elif rerender:
                 # Keep old result
                 page.status = "done" if page.result_path else "failed"
@@ -325,18 +366,43 @@ class Worker:
             refresh_job_status(s, job)
             s.commit()
 
-    def _cached(self, key: str) -> tuple[str, list[Region]] | None:
+    def _learn(self, job_id: str, terms: list[GlossaryTerm]) -> None:
+        """Save the page's names to its series glossary; never fails the page."""
+        try:
+            with Session(self.db) as s:
+                job = s.get(Job, job_id)
+                title = s.get(Title, job.title_id) if job is not None and job.title_id is not None else None
+                if title is not None:
+                    learn_terms(s, title, terms)
+        except Exception:  # noqa: BLE001
+            logger.exception("Could not save learned terms for %s", job_id)
+
+    def _cached(self, key: str, glossary: list[GlossaryTerm]) -> tuple[str, list[Region]] | None:
+        """A cached result, if the glossary terms on that page are still the same."""
         with Session(self.db) as s:
             hit = s.get(PageCache, key)
             if hit is None or not self.storage.exists(hit.result_path):
                 return None
-            return hit.result_path, regions_from_json(hit.regions_json)
+            regions = regions_from_json(hit.regions_json)
+            if (hit.terms_json or "[]") != page_terms(glossary, [r.text for r in regions]):
+                return None  # a name on this page changed: translate it again
+            hit.hits += 1
+            hit.last_used_at = now()
+            s.add(hit)
+            s.commit()
+            return hit.result_path, regions
 
-    def _store_cache(self, key: str, result_rel: str, regions: list[Region]) -> None:
+    def _store_cache(self, key: str, result_rel: str, regions: list[Region], job_id: str, *, size: int = 0) -> None:
         with Session(self.db) as s:
+            job = s.get(Job, job_id)
+            # The glossary as it is now, names learned from this page included
+            glossary = translation_options(s, job).glossary if job is not None else []
             row = s.get(PageCache, key) or PageCache(key=key, result_path=result_rel, regions_json="[]")
             row.result_path = result_rel
             row.regions_json = regions_to_json(regions)
+            row.terms_json = page_terms(glossary, [r.text for r in regions])
+            row.size_bytes = size
             row.created_at = now()
+            row.last_used_at = row.created_at
             s.add(row)
             s.commit()

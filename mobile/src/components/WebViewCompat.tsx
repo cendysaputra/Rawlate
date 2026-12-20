@@ -3,6 +3,9 @@ import type { StyleProp, ViewStyle } from 'react-native';
 import { WebView, type WebViewMessageEvent, type WebViewNavigation } from 'react-native-webview';
 import type { ShouldStartLoadRequest, WebViewOpenWindowEvent } from 'react-native-webview/lib/WebViewTypes';
 
+/** Scroll position reported by the WebView. */
+export type WebViewScrollEvent = { nativeEvent: { contentOffset: { x: number; y: number } } };
+
 /** Typed WebView wrapper. */
 export interface WebViewCompatProps {
   ref?: Ref<WebView>;
@@ -19,6 +22,8 @@ export interface WebViewCompatProps {
   mediaPlaybackRequiresUserAction?: boolean;
   pullToRefreshEnabled?: boolean;
   injectedJavaScriptBeforeContentLoaded?: string;
+  injectedJavaScript?: string;
+  onScroll?: (event: WebViewScrollEvent) => void;
   onShouldStartLoadWithRequest?: (event: ShouldStartLoadRequest) => boolean;
   onOpenWindow?: (event: WebViewOpenWindowEvent) => void;
 }

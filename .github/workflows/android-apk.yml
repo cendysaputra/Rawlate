@@ -1,0 +1,176 @@
+name: Android APK
+
+# Builds the Android APK (EAS profile "preview") on a GitHub runner with
+# `eas build --local`, so it does not use the Expo cloud build quota.
+# The signing keystore comes from Expo through the EXPO_TOKEN repository
+# secret, so the APK installs over earlier builds.
+#
+# A second build (x86_64, debug-signed, screenshots allowed) runs on an
+# emulator to take screenshots of the app. It is only for looking at.
+#
+# Runs when this file changes on main, or by hand from the Actions tab.
+
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/android-apk.yml', '.github/scripts/android-screenshots.sh', '.github/scripts/mock-server.py']
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Branch, tag or commit to build'
+        required: false
+        default: 'main'
+      screenshots:
+        description: 'Also take screenshots on an emulator'
+        type: boolean
+        required: false
+        default: false
+
+concurrency:
+  group: android-apk-${{ inputs.ref || github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    name: Signed APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Check the Expo token
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          if [ -z "$EXPO_TOKEN" ]; then
+            echo "::error::EXPO_TOKEN is empty. Add it under Settings > Secrets and variables > Actions > Secrets > Repository secrets."
+            exit 1
+          fi
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up EAS
+        uses: expo/expo-github-action@v8
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+
+      - name: Install app dependencies
+        working-directory: mobile
+        run: npm ci
+
+      - name: Read app version
+        id: version
+        working-directory: mobile
+        run: |
+          echo "version=$(node -p "require('./app.json').expo.version")" >> "$GITHUB_OUTPUT"
+          echo "code=$(node -p "require('./app.json').expo.android.versionCode")" >> "$GITHUB_OUTPUT"
+
+      - name: Build APK
+        working-directory: mobile
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx6g -Dorg.gradle.daemon=false
+        run: |
+          eas build --platform android --profile preview --local --non-interactive \
+            --output "$GITHUB_WORKSPACE/rawlate-${{ steps.version.outputs.version }}.apk"
+          ls -lh "$GITHUB_WORKSPACE"/*.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: rawlate-${{ steps.version.outputs.version }}-vc${{ steps.version.outputs.code }}-apk
+          path: rawlate-${{ steps.version.outputs.version }}.apk
+          if-no-files-found: error
+          retention-days: 30
+
+  screenshots:
+    name: Screenshots
+    if: github.event_name == 'push' || inputs.screenshots
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install app dependencies
+        working-directory: mobile
+        run: npm ci
+
+      - name: Build x86_64 APK for the emulator
+        working-directory: mobile
+        env:
+          GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx6g -Dorg.gradle.daemon=false
+        run: |
+          npx expo prebuild --platform android --no-install
+          cd android
+          ./gradlew assembleRelease -PreactNativeArchitectures=x86_64 --no-daemon
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/rawlate-emulator.apk"
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Take screenshots
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: .github/scripts/android-screenshots.sh "$GITHUB_WORKSPACE/rawlate-emulator.apk" "$GITHUB_WORKSPACE/screenshots"
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: screenshots/
+          if-no-files-found: warn
+          retention-days: 14

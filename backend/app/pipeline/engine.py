@@ -13,7 +13,7 @@ from PIL import Image
 
 from app.config import BACKEND_DIR
 from app.pipeline.llm_translator import LLMTranslator
-from app.pipeline.schemas import TranslationOptions
+from app.pipeline.schemas import GlossaryTerm, TranslationOptions
 from app.pipeline.typeset import bubble_flags, clip_mask_to_bubbles, overlay_regions, typeset
 
 ENGINE_DIR = BACKEND_DIR / "engine"
@@ -104,6 +104,8 @@ class LLMMangaTranslator(MangaTranslatorLocal):
         self.options = options
         self.fixed_translations: list[RegionText] | None = None
         self.last_dispatch: list[RegionText] = []
+        # Names the LLM used on the last page (glossary learning)
+        self.last_terms: list[GlossaryTerm] = []
         self.overlay_only = False
         self.last_overlay: dict[str, Any] | None = None
 
@@ -114,6 +116,7 @@ class LLMMangaTranslator(MangaTranslatorLocal):
             regions = list(getattr(ctx, "text_regions", None) or [])
             flags = bubble_flags(ctx.img_rgb, regions) if len(regions) == len(texts) else None
             translations = await self.llm.translate_page(texts, self.options, flags)
+            self.last_terms = list(getattr(self.llm, "last_terms", []))
         self.last_dispatch = [RegionText(text=t, translation=tr) for t, tr in zip(texts, translations, strict=True)]
         return translations
 
@@ -130,6 +133,7 @@ class LLMMangaTranslator(MangaTranslatorLocal):
         self.fixed_translations = fixed_translations
         self.font_path = font_path
         self.last_dispatch = []
+        self.last_terms = []
         self.overlay_only = overlay_only
         self.last_overlay = None
         try:

@@ -35,17 +35,25 @@ JUNK_DIR_RE = re.compile(
 JUNK_HOST_RE = re.compile(
     r"(doubleclick|googlesyndication|adservice|adnxs|exoclick|juicyads|popads|propellerads|mgid)\.", re.IGNORECASE
 )
-IMG_TAG_RE = re.compile(r"<img\b[^>]*>", re.IGNORECASE)
+# Tag starts; the tag ends at the next ">" (same as <img\b[^>]*>, but linear on unclosed tags)
+IMG_START_RE = re.compile(r"<img\b", re.IGNORECASE)
+SCRIPT_START_RE = re.compile(r"<script\b", re.IGNORECASE)
 ATTR_RE = re.compile(r"""([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""")
-SCRIPT_OPEN_RE = re.compile(r"<script\b[^>]*>", re.IGNORECASE)
+ATTR_NAME_RUN_RE = re.compile(r"[^\s=/>]+")
 SCRIPT_IMG_RE = re.compile(
     r"""https?:\\?/\\?/(?:[^"'\s<>\\]|\\/)+?\.(?:jpe?g|png|webp|avif)(?:\?[^"'\s<>\\]*)?""", re.IGNORECASE
 )
+# Pieces of SCRIPT_IMG_RE, to skip non-matching URLs in linear time
+SCRIPT_URL_START_RE = re.compile(r"https?:\\?/\\?/", re.IGNORECASE)
+SCRIPT_URL_RUN_RE = re.compile(r"""(?:[^"'\s<>\\]|\\/)*""")
+IMAGE_EXT_RE = re.compile(r"\.(?:jpe?g|png|webp|avif)", re.IGNORECASE)
 PLACEHOLDER_RE = re.compile(
     r"(^data:|\.svg(\?|$)|\.gif(\?|$)|(^|/)(blank|loading|lazy|placeholder|spacer|pixel)[\w-]*\.\w+(\?|$))",
     re.IGNORECASE,
 )
-TITLE_RE = re.compile(r"<title[^>]*>([^<]*)</title>", re.IGNORECASE)
+# <title[^>]*>([^<]*)</title>, matched in linear time by page_title
+TITLE_START_RE = re.compile(r"<title", re.IGNORECASE)
+TITLE_END_RE = re.compile(r"</title>", re.IGNORECASE)
 
 
 def is_junk_image(src: str, hint: str = "") -> bool:
@@ -78,13 +86,65 @@ def _decode(v: str) -> str:
     return v.replace("&lt;", "<").replace("&gt;", ">")
 
 
+def _attr_matches(s: str) -> list[re.Match[str]]:
+    """Same matches as ATTR_RE.finditer(s), in linear time.
+
+    A match can only start at the first unconsumed character of a run of name
+    characters (every later start in the run reaches the same run end, so it
+    fails the same way); runs that fail are skipped whole.
+    """
+    out: list[re.Match[str]] = []
+    pos = 0
+    while (run := ATTR_NAME_RUN_RE.search(s, pos)) is not None:
+        m = ATTR_RE.match(s, run.start())
+        if m is None:
+            pos = run.end()
+        else:
+            out.append(m)
+            pos = m.end()
+    return out
+
+
 def _attrs(tag: str) -> dict[str, str]:
     out: dict[str, str] = {}
-    for m in ATTR_RE.finditer(tag[4:]):
+    for m in _attr_matches(tag[4:]):
         key = m.group(1).lower()
         if key not in out:
             value = next((g for g in (m.group(2), m.group(3), m.group(4)) if g is not None), "")
             out[key] = _decode(value).strip()
+    return out
+
+
+def _tags(html: str, start_re: re.Pattern[str]) -> list[tuple[int, int]]:
+    """(start, end) of each <name\b[^>]*> tag, like finditer, in linear time."""
+    out: list[tuple[int, int]] = []
+    pos = 0
+    while (m := start_re.search(html, pos)) is not None:
+        end = html.find(">", m.end())
+        if end < 0:
+            break  # unclosed: no later tag can close either
+        out.append((m.start(), end + 1))
+        pos = end + 1
+    return out
+
+
+def script_image_urls(body: str) -> list[str]:
+    """Same matches as SCRIPT_IMG_RE.finditer(body), in linear time."""
+    out: list[str] = []
+    pos = 0
+    while (m := SCRIPT_URL_START_RE.search(body, pos)) is not None:
+        rest = m.end()
+        run_end = SCRIPT_URL_RUN_RE.match(body, rest).end()  # type: ignore[union-attr]  # * always matches
+        first = rest + (2 if body.startswith("\\/", rest) else 1)  # after the first URL character
+        if first > run_end or IMAGE_EXT_RE.search(body, first, run_end) is None:
+            pos = run_end  # later starts inside this run fail too
+            continue
+        full = SCRIPT_IMG_RE.match(body, m.start())
+        if full is None:  # not reached
+            pos = m.start() + 1
+            continue
+        out.append(full.group(0))
+        pos = full.end()
     return out
 
 
@@ -150,8 +210,8 @@ def extract_image_urls(html: str, base_url: str) -> list[str]:
             out.append(abs_url)
         return True
 
-    for tag in IMG_TAG_RE.findall(html):
-        a = _attrs(tag)
+    for start, end in _tags(html, IMG_START_RE):
+        a = _attrs(html[start:end])
         options = [a.get(k) if lazy_value_ok(k, a.get(k) or "") else None for k in LAZY_ATTRS]
         options += [
             best_from_srcset(a["data-srcset"]) if a.get("data-srcset") else None,
@@ -162,8 +222,8 @@ def extract_image_urls(html: str, base_url: str) -> list[str]:
             if add(o):
                 break
     for body in script_bodies(html):
-        for m in SCRIPT_IMG_RE.finditer(body):
-            add(m.group(0).replace("\\/", "/"))
+        for url in script_image_urls(body):
+            add(url.replace("\\/", "/"))
     return out
 
 
@@ -172,11 +232,14 @@ def script_bodies(html: str) -> list[str]:
     lower = html.lower()
     out: list[str] = []
     pos = 0
-    while (m := SCRIPT_OPEN_RE.search(html, pos)) is not None:
-        end = lower.find("</script", m.end())
+    while (m := SCRIPT_START_RE.search(html, pos)) is not None:
+        gt = html.find(">", m.end())
+        if gt < 0:
+            break  # unclosed tag: stop
+        end = lower.find("</script", gt + 1)
         if end < 0:
             break  # unclosed: stop
-        out.append(html[m.end() : end])
+        out.append(html[gt + 1 : end])
         pos = end + 8
     return out
 
@@ -197,5 +260,18 @@ def pick_static_images(urls: list[str]) -> list[str]:
 
 
 def page_title(html: str) -> str:
-    m = TITLE_RE.search(html)
-    return _decode(m.group(1)).strip()[:200] if m else ""
+    """First <title[^>]*>([^<]*)</title> match, in linear time."""
+    pos = 0
+    gt = text_end = -1
+    while (m := TITLE_START_RE.search(html, pos)) is not None:
+        if gt < m.end():  # first ">" after this start (shared by starts before it)
+            gt = html.find(">", m.end())
+            if gt < 0:
+                return ""
+            text_end = html.find("<", gt + 1)
+        if text_end < 0:
+            return ""
+        if TITLE_END_RE.match(html, text_end):
+            return _decode(html[gt + 1 : text_end]).strip()[:200]
+        pos = m.start() + 1
+    return ""

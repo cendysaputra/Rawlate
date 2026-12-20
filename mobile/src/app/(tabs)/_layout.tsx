@@ -3,6 +3,7 @@ import { Pressable, type ColorValue } from 'react-native';
 import { Tabs } from 'expo-router/tabs';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { tabBarStyle } from '@/components/tabBar';
 import { TabIcon, type TabIconName } from '@/components/TabIcon';
 import { useColors } from '@/components/ui';
 
@@ -15,8 +16,6 @@ function TabButton(props: ComponentProps<typeof Pressable> & Record<string, unkn
 export default function TabsLayout() {
   const c = useColors();
   const insets = useSafeAreaInsets();
-  // Stay above Android nav bar
-  const barSize = insets.bottom > 0 ? { height: 64 + insets.bottom, paddingBottom: insets.bottom } : { height: 64 };
   const icon = (name: TabIconName) =>
     function Icon({ color, focused }: { color: ColorValue; focused: boolean }) {
       return <TabIcon name={name} focused={focused} color={color} />;
@@ -28,7 +27,7 @@ export default function TabsLayout() {
         headerTintColor: c.text,
         headerTitleStyle: { fontWeight: '500', fontSize: 22, letterSpacing: -0.4 },
         headerShadowVisible: false,
-        tabBarStyle: { backgroundColor: c.bg, borderTopColor: c.border, ...barSize },
+        tabBarStyle: tabBarStyle(c, insets.bottom),
         tabBarActiveTintColor: c.text,
         tabBarInactiveTintColor: c.muted,
         tabBarLabelStyle: { fontWeight: '500', fontSize: 11 },

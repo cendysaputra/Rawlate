@@ -52,3 +52,16 @@ def test_stitch_keeps_different_widths_separate() -> None:
     out = stitch_webtoon(pages, target_height=1000)
     assert heights(out) == [400, 500]
     assert out[1].data is pages[2].data and out[1].spans == [(2, 0, 0, 500)]
+
+
+def test_stitch_splits_groups_over_the_pixel_limit() -> None:
+    pages = [slice_png(300, seed=i, gap_at=100 if i == 2 else None) for i in range(6)]
+    # Under the limit: same result as before
+    whole = stitch_webtoon(pages, target_height=1000, max_group_pixels=6 * 300 * 300)
+    assert [p.data for p in whole] == [p.data for p in stitch_webtoon(pages, target_height=1000)]
+    # Over it: stitched in parts of at most 3 slices, every source row kept once
+    parts = stitch_webtoon(pages, target_height=1000, max_group_pixels=3 * 300 * 300)
+    assert heights(parts) == [900, 900]
+    assert [sorted({s[0] for s in p.spans or []}) for p in parts] == [[0, 1, 2], [3, 4, 5]]
+    single = stitch_webtoon(pages[:2], target_height=1000, max_group_pixels=100)  # one slice per part
+    assert [p.data for p in single] == [p.data for p in pages[:2]]

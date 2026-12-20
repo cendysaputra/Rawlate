@@ -33,7 +33,14 @@ Code: `app/pipeline/llm_translator.py`, `app/pipeline/prompt.py`, provider selec
 - All text on one page is sent in a single request as JSON `[{id, text}]`, in the reading order from the engine.
 - The prompt sets a casual style, honorifics (`keep`/`adapt`), and SFX. Skipped SFX are returned as empty strings, so the original text stays in the image.
 - Output is validated: valid JSON, with no missing, duplicate, or unknown ids. On failure, the request is repeated with an error note (`LLM_MAX_RETRIES`).
-- The per-title glossary (SQLite) is inserted into the prompt.
+- The series glossary (SQLite) is inserted into the prompt: only the terms whose source text is on the page, user terms first, at most `GLOSSARY_PROMPT_LIMIT` (default 60).
+
+### Glossary per series
+
+- Every chapter belongs to a series (`Title`). The app sends the series name (its Pustaka folder, or the series in the page title); without one, the server takes it from the chapter name with the same rules as the app (`app/services/series.py`, checked against `shared/fixtures/series/titles.json`). Names are matched ignoring case and spacing, so "solo leveling" and "Solo Leveling" are one series.
+- **Learning** (`GLOSSARY_AUTO_LEARN=true`, default): for a page of a series, the LLM also returns the names it used (people, places, groups, techniques). Names whose source is on the page and whose translation was really used are kept as learned terms (`auto: true`). A learned term keeps its first translation, so the next chapters write the name the same way. A term the user saved is never changed; saving a learned term makes it the user's. At most 300 learned terms per series. A bad names list is ignored, never retried.
+- The names list only adds a few output tokens, and the per-page filter keeps the prompt short as the glossary grows, so translation speed stays the same.
+- Moving chapters between Pustaka folders moves them between series (`PUT /jobs/{id}/title`); moving a whole group merges the series and its glossary (`POST /titles/{id}/merge`).
 
 ### Providers and models
 
@@ -53,7 +60,7 @@ Code: `app/pipeline/llm_translator.py`, `app/pipeline/prompt.py`, provider selec
 - `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY`: the default provider, the model name as that provider names it, and its key.
 - `LLM_BASE_URL`: for another OpenAI-compatible server (`LLM_PROVIDER=openai`), or to override the default URL.
 - `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENAI_API_BASE`: provider-specific keys. If set, a job may choose that provider even if it is not the default.
-- `LLM_ALLOWED_MODELS`: models that may be requested per job (comma-separated). Empty means any.
+- `LLM_ALLOWED_MODELS`: models that may be requested per job (comma-separated). Empty means any model of the configured providers, so anyone with the API key can pick the most expensive one; list the models you want to pay for. `LLM_MODEL` is always allowed.
 - `LLM_EFFORT`: Claude only.
 
 The per-job model is set in the app's Settings: `nama-model` (default provider) or `provider:nama-model`, for example `claude:claude-haiku-5-5`. A prefix is treated as a provider only if the name is known, so ids like `llama3:8b` stay intact. Keys and base URLs always come from `.env`; the app cannot send a URL.
@@ -72,7 +79,7 @@ All endpoints except `/health` require the `X-API-Key` header.
 | `GET /health` | Server status. Details (LLM, GPU, queue) only with the correct key. |
 | `POST /jobs` | Upload images or a CBZ/ZIP, create a job. |
 | `POST /jobs/from-url` | JSON body `{url, source_lang?, honorifics?, translate_sfx?, title?, name?, stitch?, …}`. The server fetches the chapter itself (fallback without the app/extension). Replies 202 with `stage: "fetching"`; a link that was translated before is reused (`reused: true`). |
-| `POST /jobs/from-images` | JSON body `{page_url, image_urls[], source_lang?, honorifics?, translate_sfx?, font?, model?, name?, stitch?}`. The server downloads the images the app already found (Referer = `page_url`), so the phone does not need to upload. Replies 201 like `POST /jobs`; 422 if any image fails to download (the app then uploads them itself). Disabled together with links when `FETCH_MAX_JOBS_PER_HOUR=0`. |
+| `POST /jobs/from-images` | JSON body `{page_url, image_urls[], source_lang?, honorifics?, translate_sfx?, font?, model?, name?, stitch?}`. The server downloads the images the app already found (Referer = `page_url`), so the phone does not need to upload. Replies 201 like `POST /jobs`; 422 if any image fails to download (the app then uploads them itself). Disabled together with links when `FETCH_MAX_JOBS_PER_HOUR=0`; at most `FETCH_MAX_JOBS_PER_HOUR` such jobs per hour (429 after that, and the app uploads the images itself). `POST /jobs/{id}/pages/from-images` counts once per job per hour. |
 | `POST /jobs/{id}/pages` | Add pages to an existing job (image upload). Returns the job + `added[]`: the page number of each image, in file name order. Images already in the job are not added again, so resending is safe. Jobs from webtoon stitching are rejected (409). |
 | `POST /jobs/{id}/pages/from-images` | Same, with JSON body `{page_url, image_urls[]}`; the server downloads the images. |
 | `GET`/`DELETE /jobs/{id}` | Job details or delete the job. |
@@ -83,15 +90,28 @@ All endpoints except `/health` require the `X-API-Key` header.
 | `POST /jobs/{id}/font` | Change the font, re-render. |
 | `GET /jobs/{id}/download` | Download CBZ. Not used by the app. |
 | `GET /library`, `GET /fonts` | Chapter list, font list. |
-| `/titles`, `/titles/{id}/glossary` | Titles and glossary. |
+| `/titles`, `/titles/{id}/glossary` | Series and their glossary. Entries include `auto` (learned) and `hits`; titles include `learned`. |
+| `DELETE /titles/{id}/glossary` | Forget the learned terms of a series; the user's own stay. |
+| `POST /titles/{id}/merge` | JSON `{into}`: move the chapters and terms of a series into another (created if needed). |
+| `PUT /jobs/{id}/title` | JSON `{title}`: move a chapter to another series, or none with `null`. |
+| `POST /jobs/{id}/open` | JSON `{next_url?}`: the reader opened this chapter; a chapter made ahead gets normal priority. |
 
 - **Queue** (`app/services/worker.py`): one worker reads the queue from SQLite, so the queue survives a restart. One failed page does not stop the other pages.
 - **Two stages** (`FAST_OVERLAY=true`, default): the worker first runs detection, OCR, and the LLM for all pages, then saves the text boxes per page (`pages[].overlay: true`). Only after that are pages rendered (inpainting + typeset) using the saved translations, without calling the LLM again. The app's browser places those text boxes over the original image while waiting for the render, then replaces them. Plain bubbles are covered with a box in the bubble's color. Textured backgrounds, gradients, or artwork are covered only in the original text area, with the surrounding color fading at the edges, and the translated text gets an outline. Pages with no text finish in the first stage. The cost: detection and OCR run twice per page. `FAST_OVERLAY=false` goes back to a single stage.
 - **Uploads** (`app/services/storage.py`): hidden files and `__MACOSX` are dropped, natural ordering (`1, 2, 10`), limits on size and page count.
-- **Cache**: key = image hash + options + glossary + font + provider + model. The same page with the same options is not sent to the LLM again.
+- **Cache**: key = image hash + options + font + provider + model. The same page with the same options is not sent to the LLM again. The series glossary is not in the key, because it grows with every chapter: a cached page is reused while the glossary terms that appear on that page are unchanged (`page_terms`), and translated again when one of them changes. Names learned from a page are saved before the page is cached, so they count as part of it. `/health` (with the key) reports `cache`: pages kept, size, and how many pages were reused. Rows whose file is gone are dropped by the hourly cleanup.
+- **Same chapter, other link**: `POST /jobs/from-images` answers with the existing job (`reused: true`) when a chapter with exactly the same images in the same order was translated before, e.g. on a mirror site.
 - **Webtoon** (`app/services/webtoon.py`): slices of the same width are stitched, then re-cut at panel gaps.
 - **Job stage**: `GET /jobs/{id}` and `/library` include `stage` (`fetching`, `downloading`, `translating`, `done`, `failed`) and `fetch_error` (why a link failed, or how many images were skipped).
 - **Source URLs** are normalized (no `#fragment`, `utm_*`, or trailing slash; lowercase host) before they are saved and looked up, so the same chapter from the app, the extension, or a link uses the same result. Hash routes (`#/chapter/5`, `#!/chapter/5`) are kept because they mark different chapters. The TS and Python rules are kept identical through `shared/fixtures/urls/normalize.json`.
+
+### Next chapter made ahead (prefetch)
+
+- The app sends the next chapter while the current one is read: `POST /jobs/from-images` (or `/jobs/from-url`) with `prefetch: true`, plus `next_url` (the next chapter link seen on a page) with any new chapter.
+- **Priority**: the worker takes a page of a chapter made ahead only when no page of a chapter being read waits, in the text pass and in the render pass. At most the one page already running finishes first, so the reader's own pages keep their speed.
+- **Opening it** (`POST /jobs/{id}/open`, or asking for the same link or the same images without `prefetch`) makes it a chapter being read.
+- **Limits**: `PREFETCH_ENABLED` (default on; off answers 403), `PREFETCH_MAX_QUEUED` unfinished chapters made ahead at once (default 2; more answers 429). With `DAILY_PAGE_LIMIT`, chapters made ahead wait for the next quota day once `PREFETCH_QUOTA_RESERVE` (default 50) or fewer pages are left; opening one lets it go on. Chapters made ahead and never opened are deleted after `PREFETCH_KEEP_DAYS` (default 7).
+- `/health` (with the key) reports `prefetch`: `enabled`, `queued`, `max_queued`. Jobs carry `prefetch` and `next_url`.
 
 ### Fetch from a link (`app/services/fetcher/`)
 
@@ -135,18 +155,23 @@ The queue, cache, quota, and storage stay on this server. Each page is sent to a
 - `JOB_RETENTION_DAYS=30` automatically deletes chapters that are finished and unchanged for 30 days. Default `0` (never deleted).
 - Images are served with `Cache-Control: immutable` (versioned URLs), so the app does not download the same page again.
 - App: temporary files are cleaned when the app opens; Settings → Storage → **Hapus cache gambar** (Clear image cache).
+- App translation cache (`src/lib/chapterCache.ts`): result images the browser shows are kept per chapter in the phone's cache folder, up to 100 MB, 300 MB (default) or 1 GB; the chapters used longest ago go first, never the one just read. The reader uses those files too. Deleting a chapter, or **Hapus terjemahan di HP**, removes them.
 - The Android release build uses minify + shrink resources. For a smaller personal APK, build a single architecture: `npx expo run:android --variant release -- -PreactNativeArchitectures=arm64-v8a`.
 
 ## 4. Security
 
 - `app/security.py` (`ApiGuard`) checks the key before the body is read, so uploads without a key are never written to disk.
 - Keys are compared in constant time. An empty key or one still set to the example value is rejected (503).
-- Too many wrong keys from one client (`AUTH_MAX_FAILURES` per 5 minutes) are blocked temporarily (429).
+- Too many wrong keys from one client (`AUTH_MAX_FAILURES` per 5 minutes) are blocked temporarily (429). The key is checked first, so a request with the right key is never blocked, even when a stranger shares the client's address. The limit only slows guessing; a long random `API_KEY` (`openssl rand -hex 32`) is what keeps the server safe.
+- Behind a proxy (Railway), the client address comes from `X-Forwarded-For`: the Docker image starts uvicorn with `--proxy-headers` and `FORWARDED_ALLOW_IPS=*`. If port 8000 is reachable without a proxy in front (e.g. `docker compose` on a LAN), set `FORWARDED_ALLOW_IPS=127.0.0.1` so clients cannot choose their own address for the limit. Without Docker, add `--proxy-headers --forwarded-allow-ips '*'` to the uvicorn command only when it runs behind a proxy.
 - Request size is limited while streaming: `MAX_UPLOAD_MB` for uploads (`POST /jobs` and `POST /jobs/{id}/pages`), 1 MB for other endpoints.
 - The app uploads in batches, 8 files per request to the same job, and repeats requests whose connection dropped once the server answers again (max 3 times). CBZ/ZIP and stitched webtoons are still one request.
 - Only JPEG/PNG/WEBP/BMP/GIF (and AVIF if Pillow supports it) are decoded; the pixel limit and the archive extraction limit apply to the whole upload.
+- Each page may have at most `MAX_IMAGE_MEGAPIXELS` million pixels (default 50, e.g. a 1,000 × 50,000 px strip), read from the image header before anything is decoded; bigger pages are rejected (422, `Image too large`). Webtoon stitching decodes at most `MAX_STITCH_MEGAPIXELS` million pixels at once (default 100); a longer chapter is stitched in consecutive parts, so a part boundary falls between two original slices.
 - `/docs` and `/openapi.json` are off unless `ENABLE_DOCS=true`.
+- The Docker image runs the server as the unprivileged user `rawlate`. `backend/entrypoint.py` starts as root, hands the storage folder, the engine model folder (`ENGINE_MODEL_DIR`), `engine/result` and the SQLite folder to that user (so volumes written by older root containers keep working; the first start after the update may take a little longer on a big volume), then drops root and sets `HOME=/home/rawlate` for model caches. If a folder cannot be handed over (e.g. a read-only mount), it logs why and keeps running as root. `RAWLATE_RUN_AS_ROOT=1` skips the switch.
 - The backend API key never reaches site pages in the WebView or the extension's content script; messages from the page are validated before use.
+- `CORS_ORIGINS` (default `*`) only matters for the web version of the app: the phone app and the extension's background page are not limited by CORS. With `*`, any web page can send requests, but they still need the API key. Set it to your web app's origin, or leave it empty (CORS off) if you don't use the web version.
 - Do not expose the backend to the internet without HTTPS. Use a VPN (e.g. Tailscale) or a reverse proxy with TLS.
 
 ## 5. App (`mobile/`)
@@ -156,18 +181,21 @@ Expo SDK 58, expo-router, TypeScript.
 | Screen | Contents |
 |---|---|
 | Browser (start) | URL bar, history, bookmarks, popular sites; WebView with the **Terjemahkan halaman ini** (Translate this page) button. Web version: paste a chapter link, the server fetches it (`POST /jobs/from-url`). |
-| Library | All chapters, filter Diproses/Selesai/Offline (Processing/Done/Offline). Grouped by series (chapter markers such as `Chapter 12`, `Ep. 5`, `12화` are dropped from the title); long-press a chapter or use a group's `…` menu to move or merge into folders kept on the device. |
+| Library | All chapters, filter Diproses/Selesai/Offline (Processing/Done/Offline). Grouped by series (chapter markers such as `Chapter 12`, `Ep. 5`, `12화` are dropped from the title); long-press a chapter or use a group's `…` menu to move or merge into folders kept on the device. The `…` menu also opens the series glossary (**Glosarium seri**). A folder is also a series on the server: moving chapters moves them to the folder's series, and moving a whole group merges its glossary into the folder's. A series with the folder's name joins the folder. |
 | Upload | Gallery or files, language, honorifics, SFX, webtoon stitching, title, instructions, font. |
-| Settings | Server URL, API key, LLM model, translation defaults, reader mode, browser ad blocking, glossary. |
+| Settings | Server URL, API key, LLM model, translation defaults, reader mode, browser ad blocking, glossary (learned names are marked **Otomatis**; **Pakai** keeps one as the user's own, **Lupakan** forgets them all). |
 | Chapter | Per-page progress, retry, read, save offline, change font, delete. |
 | Reader | Webtoon, manga (right→left), book (left→right), zoom, original/translation toggle. |
 
 How the browser works:
 1. The script (`src/lib/browserScript.ts`, built from `shared/scan.ts`) scrolls the page so lazy-load images load, then collects the chapter images. It scrolls the window and the largest scroll box in the page (vertical or sideways, including right-to-left; scroll snapping is switched off meanwhile). At each step it waits for on-screen images that still show a spinner (up to 3 s each), and pages the site unloads off screen are put back from the URL they loaded with. Pages laid out side by side are ordered by DOM order. Page-by-page viewers that show a `3/50` counter and only keep a few canvases (e.g. the pixiv store's PUBLUS reader) are turned through every page with the arrow keys at scan time; a copy of each page is sent, the reader ends back on its page, and each translation is drawn onto the screen whenever its page is shown.
-2. If the URL was translated before, the old result is used.
-3. If not, the app downloads the images with the page's `Referer` header. If that is refused, the bytes are taken from inside the page. The images are sent to the backend as a `source=browser` job.
+2. If the URL was translated before, the old result is used. When every page of that chapter is still on the phone (Settings > Penyimpanan > **Simpan terjemahan di HP**, on by default), the translation is drawn from the phone at once, before the server is woken up; a small phone icon on the bottom bar shows it. The app then checks the job with the server in the background and redraws pages that were rendered again since.
+3. If not, the app downloads the images with the page's `Referer` header. If that is refused, the bytes are taken from inside the page. The images are sent to the backend as a `source=browser` job, with the series (its Pustaka folder, or the series in the page title) for the glossary.
 4. Each finished page replaces the image on the site right away. **Lihat asli** (View original) restores it.
 5. For sliced webtoons, the results are inserted after all pages finish.
+6. **Next chapter** (Settings > **Siapkan chapter berikutnya**, on by default): once every page of the chapter on screen has its text, the app sends the next chapter link the scan found. It reads that page's HTML itself (`src/lib/nextChapter.ts`, the shared static extraction) and lets the server download the images, or asks the server to fetch the page (`src/lib/prefetchChapter.ts`). The server translates it only when nothing being read waits. The next button shows an hourglass while it is prepared and lights up once its text is ready; on that chapter the main button reads **Terjemahan siap**. The reader shows a next button too, and prepares the next chapter two pages before the end. Chapters made ahead carry a **disiapkan** badge in Pustaka until opened.
+
+Page text (`src/lib/pageTranslate.ts`, `src/lib/usePageTranslate.ts`): the **文A** button in the address bar puts the page's own text (titles, menus, buttons, chapter lists, search placeholders) in Indonesian through Google Translate's free web endpoint, called from the phone. It never goes through the Rawlate server or its LLM, so comic translation speed and the LLM quota are untouched. Text on screen goes first, up to 100 texts per request, two requests at a time; results are cached for the app run. Text the site adds later (menus that open, lists that load) is translated as it appears. Images, Rawlate's text boxes, scripts, code, fields being typed in and `translate="no"` parts are left alone, and the page title is kept, so chapter names and series stay as the site wrote them; the next chapter link is found from the original text. It keeps translating while you stay on the same site; another site starts in its own language. Tap **文A** again for the original text. That endpoint is not an official API: when Google limits it (HTTP 429), the text done so far stays, a notice says so, and the app waits a minute before asking again.
 
 Ad blocking (`src/lib/adblock.ts`, on by default, **Blokir iklan** in Settings): pop-ups and moves to another site need a tap on a link, known ad hosts and `intent://` or store links are stopped, ad slots are hidden, and ad scripts and frames do not load. A notice offers to open a blocked page anyway. It does not touch `fetch` or images, so scanning and translating are unchanged.
 6. **Paged viewers** (manga that you swipe or click to change pages): after translation starts, the script watches the images on screen. Newly shown pages are sent automatically to the same job (`POST /jobs/{id}/pages`) and replaced in place, as long as the page address stays the same (query and hash may change). Pages already opened are not sent again. Viewers that redraw on one shared canvas are not detected yet.

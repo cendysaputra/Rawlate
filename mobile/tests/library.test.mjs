@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import { loadTs } from './load.mjs';
 
-const { groupJobs, seriesFromTitle, folderNames, moveJob, mergeGroup, EMPTY_FOLDERS } = await loadTs(
+const { groupJobs, seriesFromTitle, seriesForChapter, planSeriesSync, folderNames, moveJob, mergeGroup, EMPTY_FOLDERS } =
+  await loadTs(
   '../src/lib/library.ts',
 );
 
@@ -28,29 +30,10 @@ test('groups by title, then site, ungrouped last', () => {
   );
 });
 
-test('series name drops chapter, site and filler words', () => {
-  const cases = [
-    ['Solo Leveling Chapter 12 - Asura Scans', 'Solo Leveling'],
-    ['Read Solo Leveling Chapter 12.5 | MangaSite', 'Solo Leveling'],
-    ['Chapter 12 - Solo Leveling', 'Solo Leveling'],
-    ['Komik Solo Leveling Chapter 12 Bahasa Indonesia - Kiryuu', 'Solo Leveling'],
-    ['Omniscient Reader Ch. 101 - Reaper Scans', 'Omniscient Reader'],
-    ['Tower of God Ep. 5', 'Tower of God'],
-    ['Tower of God - Episode 6', 'Tower of God'],
-    ['One Piece Vol. 3 Ch. 20', 'One Piece'],
-    ['Kagurabachi Bab 45 | Komiku', 'Kagurabachi'],
-    ['나 혼자만 레벨업 12화', '나 혼자만 레벨업'],
-    ['ワンピース 第1050話', 'ワンピース'],
-    ['Re:Zero Chapter 3', 'Re:Zero'],
-  ];
-  for (const [raw, want] of cases) assert.equal(seriesFromTitle(raw), want, raw);
-});
-
-test('titles without a chapter keep no series', () => {
-  assert.equal(seriesFromTitle('Asura Scans'), null);
-  assert.equal(seriesFromTitle('Upload 5 halaman'), null);
-  assert.equal(seriesFromTitle('Step 3 of the guide'), null);
-  assert.equal(seriesFromTitle(''), null);
+test('series names match the shared fixture', () => {
+  const cases = JSON.parse(readFileSync(new URL('../../shared/fixtures/series/titles.json', import.meta.url), 'utf8'));
+  assert.ok(cases.length > 10);
+  for (const { in: raw, out } of cases) assert.equal(seriesFromTitle(raw), out, raw);
 });
 
 test('chapters of one series share a group', () => {
@@ -79,17 +62,14 @@ test('manual folder wins over auto, merge keeps new chapters together', () => {
   state = mergeGroup(state, auto.find((g) => g.title === 'Ore dake Level Up'), 'Solo Leveling');
   state = moveJob(state, '3', 'Solo Leveling');
   let groups = groupJobs(jobs, state);
-  // Merged auto group and moved job join the folder; the auto series stays apart
+  // Merged auto group and moved job join the folder, and so does the series of the same name
   assert.deepEqual(
     groups.map((g) => [g.title, g.kind, g.data.map((j) => j.id)]),
-    [
-      ['Solo Leveling', 'title', ['1']],
-      ['Solo Leveling', 'folder', ['2', '3']],
-    ],
+    [['Solo Leveling', 'folder', ['1', '2', '3']]],
   );
   // New chapter of the merged series
   groups = groupJobs([...jobs, job('4', null, null, 'Ore dake Level Up Chapter 3')], state);
-  assert.deepEqual(groups.find((g) => g.kind === 'folder').data.map((j) => j.id), ['2', '3', '4']);
+  assert.deepEqual(groups.find((g) => g.kind === 'folder').data.map((j) => j.id), ['1', '2', '3', '4']);
   // Folder names offered once
   assert.deepEqual(folderNames(groups, state), ['Solo Leveling']);
   // Rename, then empty
@@ -100,4 +80,37 @@ test('manual folder wins over auto, merge keeps new chapters together', () => {
   assert.deepEqual(state, { assign: {}, merge: {} });
   // Back to auto
   assert.deepEqual(moveJob(moveJob(EMPTY_FOLDERS, '1', 'X'), '1', null), { assign: {}, merge: {} });
+});
+
+test('new chapters take the folder their series was moved into', () => {
+  const folders = { assign: { x: 'Elsewhere' }, merge: { 't:ore dake level up': 'Solo Leveling' } };
+  assert.equal(seriesForChapter('Ore dake Level Up Chapter 4 | Site', folders), 'Solo Leveling');
+  assert.equal(seriesForChapter('Tower of God Ep. 5', folders), 'Tower of God');
+  assert.equal(seriesForChapter('Asura Scans', folders), null);
+  assert.equal(seriesForChapter(null), null);
+});
+
+test('folder changes follow on the server: whole series merge, single chapters move', () => {
+  const jobs = [
+    job('1', 'Ore dake Level Up', null, 'Ore dake Level Up Chapter 1'),
+    job('2', 'Ore dake Level Up', null, 'Ore dake Level Up Chapter 2'),
+    job('3', 'Tower of God', null, 'Tower of God Ep. 5'),
+    job('4', 'Tower of God', null, 'Tower of God Ep. 6'),
+  ];
+  let before = EMPTY_FOLDERS;
+  let after = mergeGroup(before, groupJobs(jobs).find((g) => g.title === 'Ore dake Level Up'), 'Solo Leveling');
+  after = moveJob(after, '3', 'Favorit');
+  assert.deepEqual(planSeriesSync(jobs, before, after), {
+    merges: [{ from: 'Ore dake Level Up', to: 'Solo Leveling' }],
+    moves: [{ jobId: '3', to: 'Favorit' }],
+  });
+  // Server already moved chapter 3: nothing to send again
+  const synced = jobs.map((j) => (j.id === '3' ? { ...j, title: 'Favorit' } : j));
+  assert.deepEqual(planSeriesSync(synced, before, after).moves, []);
+  // Out of the folder again: back to the series in its name
+  before = after;
+  after = moveJob(after, '3', null);
+  assert.deepEqual(planSeriesSync(synced, before, after), { merges: [], moves: [{ jobId: '3', to: 'Tower of God' }] });
+  // No change, no calls
+  assert.deepEqual(planSeriesSync(jobs, after, after), { merges: [], moves: [] });
 });

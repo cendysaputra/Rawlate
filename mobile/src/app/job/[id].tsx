@@ -6,6 +6,7 @@ import { Badge, Body, Button, Card, Chips, ErrorText, Label, ProgressBar, Screen
 import { api, LANG_LABELS, STATUS_LABELS } from '@/lib/api';
 import { clockTime } from '@/lib/format';
 import { usePolling } from '@/lib/hooks';
+import { forgetChapter, loadChapterCache } from '@/lib/chapterCache';
 import { deleteOffline, readOffline, saveOffline, type OfflineMeta } from '@/lib/offline';
 import { useSettings } from '@/lib/settings';
 import type { Job, PageInfo } from '@/lib/types';
@@ -60,6 +61,8 @@ export default function JobScreen() {
     await run(async () => {
       await api.deleteJob(settings, id);
       deleteOffline(id);
+      await loadChapterCache();
+      forgetChapter(id);
       router.back();
     });
   };
@@ -118,7 +121,10 @@ export default function JobScreen() {
               </Body>
               {job.source_url ? <Body muted>Sumber: {job.source_url}</Body> : null}
               {job.quota_wait_until ? (
-                <Body muted>Kuota LLM harian habis; terjemahan lanjut otomatis pukul {clockTime(job.quota_wait_until)}.</Body>
+                <Body muted>Kuota LLM habis, lanjut pukul {clockTime(job.quota_wait_until)}.</Body>
+              ) : null}
+              {job.prefetch ? (
+<Body muted>Disiapkan duluan sebagai chapter berikutnya.</Body>
               ) : null}
               {job.stage === 'fetching' ? <Body muted>Server sedang membuka link…</Body> : null}
               {job.stage === 'downloading' ? <Body muted>Server sedang mengunduh gambar chapter…</Body> : null}

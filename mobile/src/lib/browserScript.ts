@@ -7,6 +7,7 @@ import {
   type ScannedImage,
 } from '../../../shared/scan';
 import { groupOverlay, parseOverlay, type OverlayGroup } from '../../../shared/overlay';
+import { MAX_PAGE_TEXTS, MAX_TEXT_LENGTH } from './pageTranslate';
 import { SCAN_RUNTIME } from './scanRuntime.generated';
 
 export type { ScannedImage };
@@ -23,7 +24,9 @@ export type PageMessage =
   | { type: 'error'; id: number; message: string }
   | { type: 'meta'; url: string; title: string; image?: string }
   /** A tapped link or sent form (ad blocking) */
-  | { type: 'intent'; url: string };
+  | { type: 'intent'; url: string }
+  /** Page text to translate; `sid` names the page runtime, `initial` answers a tap */
+  | { type: 'texts'; sid: string; id: number; texts: string[]; initial: boolean; more: boolean };
 
 /** Page helpers, from shared/scan.ts. */
 export const BOOTSTRAP = `${SCAN_RUNTIME}\ntrue;`;
@@ -108,6 +111,14 @@ export function parsePageMessage(raw: string): PageMessage | null {
       return { type: 'replaced', count: Number(m.count) || 0 };
     case 'error':
       return { type: 'error', id: Number(m.id) || 0, message: str(m.message, 300) || 'Kesalahan di halaman' };
+    case 'texts': {
+      if (typeof m.sid !== 'string' || !m.sid || !Number.isInteger(m.id) || !Array.isArray(m.texts)) return null;
+      const texts: string[] = [];
+      for (const t of m.texts.slice(0, MAX_PAGE_TEXTS)) {
+        if (typeof t === 'string' && t && t.length <= MAX_TEXT_LENGTH) texts.push(t);
+      }
+      return { type: 'texts', sid: m.sid.slice(0, 40), id: m.id as number, texts, initial: m.initial === true, more: m.more === true };
+    }
     case 'intent':
       if (!isHttpUrl(m.url)) return null;
       return { type: 'intent', url: m.url.slice(0, 2000) };

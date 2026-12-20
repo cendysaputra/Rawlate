@@ -1,14 +1,39 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
+import Constants from 'expo-constants';
 import { router, useFocusEffect } from 'expo-router';
 
 import { Body, Button, Chips, ErrorText, Field, Label, Screen, Section, Select, Toggle, useColors } from '@/components/ui';
 import { api, LANG_LABELS } from '@/lib/api';
 import { clockTime, megabytes } from '@/lib/format';
+import { chapterCacheStats, clearChapterCache, loadChapterCache, trimChapterCache } from '@/lib/chapterCache';
 import { clearImageCache } from '@/lib/cleanup';
+import { isInsecureRemoteUrl } from '@/lib/serverUrl';
 import { normalizeServerUrl, useSettings } from '@/lib/settings';
 import type { Health, Honorifics, ReaderMode, SourceLang, TitleInfo } from '@/lib/types';
+
+const INSECURE_TITLE = 'Koneksi tidak terenkripsi';
+const INSECURE_MESSAGE = 'API key dan gambar dikirim lewat http:// tanpa enkripsi. Pakai https:// jika bisa. Tetap simpan?';
+
+/** App version from app.json (expo.version). */
+const APP_VERSION = Constants.expoConfig?.version ?? '-';
+
+/** Ask before saving an http:// address outside the local network. */
+function confirmInsecure(): Promise<boolean> {
+  if (Platform.OS === 'web') return Promise.resolve(globalThis.confirm?.(`${INSECURE_TITLE}\n\n${INSECURE_MESSAGE}`) ?? false);
+  return new Promise((resolve) =>
+    Alert.alert(
+      INSECURE_TITLE,
+      INSECURE_MESSAGE,
+      [
+        { text: 'Batal', style: 'cancel', onPress: () => resolve(false) },
+        { text: 'Tetap simpan', style: 'destructive', onPress: () => resolve(true) },
+      ],
+      { cancelable: true, onDismiss: () => resolve(false) },
+    ),
+  );
+}
 
 export default function SettingsScreen() {
   const c = useColors();
@@ -22,6 +47,14 @@ export default function SettingsScreen() {
   const [titles, setTitles] = useState<TitleInfo[]>([]);
   const [newTitle, setNewTitle] = useState('');
   const [cacheNote, setCacheNote] = useState<string | null>(null);
+  const [phoneCache, setPhoneCache] = useState<{ chapters: number; mb: number } | null>(null);
+
+  const loadPhoneCache = useCallback(() => {
+    loadChapterCache()
+      .then(() => setPhoneCache(chapterCacheStats()))
+      .catch(() => setPhoneCache(null));
+  }, []);
+  useFocusEffect(loadPhoneCache);
 
   useEffect(() => {
     setServerUrl(settings.serverUrl);
@@ -37,10 +70,11 @@ export default function SettingsScreen() {
   useFocusEffect(loadTitles);
 
   const saveAndTest = async () => {
+    const conn = { serverUrl: normalizeServerUrl(serverUrl), apiKey: apiKey.trim() };
+    if (isInsecureRemoteUrl(conn.serverUrl) && !(await confirmInsecure())) return;
     setTesting(true);
     setError(null);
     setHealth(null);
-    const conn = { serverUrl: normalizeServerUrl(serverUrl), apiKey: apiKey.trim() };
     try {
       await update({ serverUrl: conn.serverUrl, apiKey: conn.apiKey, model: model.trim() });
       const h = await api.health(conn);
@@ -78,6 +112,7 @@ export default function SettingsScreen() {
             autoCapitalize="none"
             autoCorrect={false}
             keyboardType="url"
+            secret
           />
           <Field
             label="API key"
@@ -86,7 +121,7 @@ export default function SettingsScreen() {
             placeholder="kunci rahasia"
             autoCapitalize="none"
             autoCorrect={false}
-            secureTextEntry
+            secret
           />
           <Field
             label="Model (opsional)"
@@ -128,6 +163,12 @@ export default function SettingsScreen() {
                       </Body>
                     )
                   ) : null}
+                  {health.cache?.pages ? (
+                    <Body muted>
+                      Cache server: {health.cache.pages} halaman ({megabytes(health.cache.size_mb)}), dipakai{' '}
+                      {health.cache.reused}×
+                    </Body>
+                  ) : null}
                 </>
               ) : null}
             </View>
@@ -168,10 +209,26 @@ export default function SettingsScreen() {
         <Section title="Browser">
           <Toggle
             label="Blokir iklan"
-            hint="Tahan pop-up, redirect ke situs lain, dan slot iklan di browser dalam app."
             value={settings.adBlock}
             onChange={(v) => update({ adBlock: v })}
           />
+        </Section>
+
+        <Section title="Chapter berikutnya">
+          <Toggle
+            label="Siapkan chapter berikutnya"
+            hint="Ikut memakai kuota LLM."
+            value={settings.prefetchNext}
+            onChange={(v) => update({ prefetchNext: v })}
+          />
+          {health?.prefetch && !health.prefetch.enabled ? (
+            <Body muted>Dimatikan di server.</Body>
+          ) : null}
+          {health?.prefetch?.enabled && health.prefetch.queued ? (
+            <Body muted>
+              Disiapkan: {health.prefetch.queued}/{health.prefetch.max_queued} chapter
+            </Body>
+          ) : null}
         </Section>
 
         <Section title="Glosarium">
@@ -184,7 +241,7 @@ export default function SettingsScreen() {
             >
               <Text style={{ color: c.text, flex: 1, fontSize: 15 }}>{t.name}</Text>
               <Text style={{ color: c.muted, fontSize: 13 }}>
-                {t.terms} istilah · {t.chapters} ch
+                {t.terms} istilah{t.learned ? ` (${t.learned} otomatis)` : ''} · {t.chapters} ch
               </Text>
               <Ionicons name="chevron-forward" size={16} color={c.muted} />
             </Pressable>
@@ -208,17 +265,45 @@ export default function SettingsScreen() {
             }}
           />
           {cacheNote ? <Body muted>{cacheNote}</Body> : null}
+          <Body muted>
+            Terjemahan di HP: {phoneCache?.chapters ?? 0} chapter ({megabytes(Math.round(phoneCache?.mb ?? 0))})
+          </Body>
+          <Toggle
+            label="Simpan terjemahan di HP"
+            value={settings.cacheTranslations}
+            onChange={(v) => update({ cacheTranslations: v })}
+          />
+          {settings.cacheTranslations ? (
+            <Chips<string>
+              value={String(settings.cacheLimitMb)}
+              onChange={(v) => {
+                const mb = Number(v);
+                void update({ cacheLimitMb: mb });
+                trimChapterCache(mb);
+                setPhoneCache(chapterCacheStats());
+              }}
+              options={[100, 300, 1000].map((mb) => ({ value: String(mb), label: `Maks ${megabytes(mb)}` }))}
+            />
+          ) : null}
+          <Button
+            title="Hapus terjemahan di HP"
+            kind="secondary"
+            disabled={!phoneCache?.chapters}
+            onPress={() => {
+              clearChapterCache();
+              setPhoneCache({ chapters: 0, mb: 0 });
+            }}
+          />
         </Section>
 
-        <Body muted style={{ fontSize: 12, textAlign: 'center' }}>
-          Untuk pemakaian pribadi
-        </Body>
+        <Text style={[styles.version, { color: c.muted }]}>Versi {APP_VERSION}</Text>
       </ScrollView>
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
+  version: { fontSize: 12, textAlign: 'center' },
   content: { padding: 16, gap: 22, paddingBottom: 40 },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 8 },
 });

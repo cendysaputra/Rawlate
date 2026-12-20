@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Pressable, RefreshControl, SectionList, StyleSheet, Text, View } from 'react-native';
+import { LayoutAnimation, Pressable, RefreshControl, SectionList, StyleSheet, Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
 import { router, useFocusEffect } from 'expo-router';
@@ -10,7 +10,16 @@ import { api, authHeaders, originalImageUrl, pageImageUrl, STATUS_LABELS } from 
 import { usePolling } from '@/lib/hooks';
 import { FolderSheet, type SheetAction } from '@/components/FolderSheet';
 import { useFolders } from '@/lib/folders';
-import { autoGroup, folderNames, groupJobs, mergeGroup, moveJob, type JobGroup } from '@/lib/library';
+import {
+  autoGroup,
+  folderNames,
+  groupJobs,
+  mergeGroup,
+  moveJob,
+  planSeriesSync,
+  type FolderState,
+  type JobGroup,
+} from '@/lib/library';
 import { listOffline, type OfflineMeta } from '@/lib/offline';
 import { isConfigured, useSettings } from '@/lib/settings';
 import type { Job } from '@/lib/types';
@@ -26,9 +35,12 @@ export default function LibraryScreen() {
   const [filter, setFilter] = useState<Filter>('all');
   const [offline, setOffline] = useState<OfflineMeta[]>([]);
   const [grouped, setGrouped] = useState(true);
-  const [folders, setFolders] = useFolders();
+  const [folders, setLocalFolders] = useFolders();
+  const [syncError, setSyncError] = useState<string | null>(null);
   /** Sheet target: one chapter or a whole group */
   const [sheet, setSheet] = useState<{ job: Job } | { group: JobGroup } | null>(null);
+  /** Folders the user opened; every folder starts closed */
+  const [openKeys, setOpenKeys] = useState<Set<string>>(() => new Set());
 
   const { data, error, loading, refresh } = usePolling(() => api.library(settings), {
     enabled: loaded && configured,
@@ -59,11 +71,59 @@ export default function LibraryScreen() {
     return jobs;
   }, [data, error, filter, offline]);
 
-  const sections: JobGroup[] = useMemo(
+  const groups: JobGroup[] = useMemo(
     () => (grouped ? groupJobs(items, folders) : [{ key: 'all', title: '', kind: 'none', data: items }]),
     [grouped, items, folders],
   );
+  /** A closed folder keeps its header but lists no chapters */
+  const sections = useMemo(
+    () => groups.map((g) => ({ ...g, group: g, data: !grouped || openKeys.has(g.key) ? g.data : [] })),
+    [groups, grouped, openKeys],
+  );
+  const toggleFolder = (key: string) => {
+    LayoutAnimation.configureNext(LayoutAnimation.create(180, 'easeInEaseOut', 'opacity'));
+    setOpenKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
   const names = useMemo(() => folderNames(groupJobs(items, folders), folders), [items, folders]);
+
+  /** Change folders, then move the chapters' series on the server so the glossary follows. */
+  const setFolders = (next: (s: FolderState) => FolderState) => {
+    const before = folders;
+    const after = next(before);
+    setLocalFolders(() => after);
+    const jobs = data ?? [];
+    if (!configured || !jobs.length) return;
+    const plan = planSeriesSync(jobs, before, after);
+    if (!plan.merges.length && !plan.moves.length) return;
+    void (async () => {
+      try {
+        for (const m of plan.merges) {
+          const title = await api.createTitle(settings, m.from);
+          await api.mergeTitle(settings, title.id, m.to);
+        }
+        for (const m of plan.moves) await api.setJobTitle(settings, m.jobId, m.to);
+        setSyncError(null);
+      } catch (e) {
+        setSyncError(`Glosarium seri belum ikut pindah: ${(e as Error).message}`);
+      }
+      void refresh();
+    })();
+  };
+
+  /** The series glossary behind a group. */
+  const openGlossary = async (group: JobGroup) => {
+    try {
+      const title = await api.createTitle(settings, group.title);
+      router.push({ pathname: '/glossary/[titleId]', params: { titleId: String(title.id), name: title.name } });
+    } catch (e) {
+      setSyncError((e as Error).message);
+    }
+  };
 
 
   if (loaded && !configured) {
@@ -125,19 +185,28 @@ export default function LibraryScreen() {
     }
     const { group } = sheet;
     const isFolder = group.kind === 'folder';
-    const actions: SheetAction[] = isFolder
-      ? [
-          {
-            label: 'Bubarkan folder',
-            icon: 'folder-open-outline',
-            danger: true,
-            onPress: () => {
-              setFolders((s) => mergeGroup(s, group, null));
-              setSheet(null);
-            },
-          },
-        ]
-      : [];
+    const actions: SheetAction[] = [];
+    if (configured && (isFolder || group.kind === 'title')) {
+      actions.push({
+        label: 'Glosarium seri',
+        icon: 'book-outline',
+        onPress: () => {
+          setSheet(null);
+          void openGlossary(group);
+        },
+      });
+    }
+    if (isFolder) {
+      actions.push({
+        label: 'Bubarkan folder',
+        icon: 'folder-open-outline',
+        danger: true,
+        onPress: () => {
+          setFolders((s) => mergeGroup(s, group, null));
+          setSheet(null);
+        },
+      });
+    }
     return {
       title: `${group.title} · ${group.data.length} chapter`,
       current: isFolder ? group.title : null,
@@ -197,31 +266,66 @@ export default function LibraryScreen() {
           <ErrorText>{error}</ErrorText>
         </View>
       ) : null}
+      {syncError ? (
+        <Pressable onPress={() => setSyncError(null)} style={{ paddingHorizontal: 16 }} accessibilityLabel="Tutup pesan">
+          <ErrorText>{syncError}</ErrorText>
+        </Pressable>
+      ) : null}
       <SectionList
         sections={items.length ? sections : []}
         keyExtractor={(j) => j.id}
         stickySectionHeadersEnabled={false}
         contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 24 }}
-        renderSectionHeader={({ section }) =>
-          grouped && section.title ? (
-            <View style={styles.sectionRow}>
-              {section.kind === 'folder' ? <Ionicons name="folder-outline" size={14} color={c.muted} /> : null}
-              <Text style={[styles.section, { color: c.muted, flex: 1 }]} accessibilityRole="header" numberOfLines={1}>
-                {section.title} · {section.data.length}
-              </Text>
-              {section.kind !== 'none' ? (
+        renderSectionHeader={({ section }) => {
+          if (!grouped || !section.title) return null;
+          const group = section.group;
+          const isOpen = openKeys.has(group.key);
+          const first = group.data[0];
+          return (
+            <Pressable
+              onPress={() => toggleFolder(group.key)}
+              onLongPress={group.kind !== 'none' ? () => setSheet({ group }) : undefined}
+              accessibilityRole="button"
+              accessibilityState={{ expanded: isOpen }}
+              accessibilityLabel={`${isOpen ? 'Tutup' : 'Buka'} folder ${group.title}, ${group.data.length} chapter`}
+              style={({ pressed }) => [styles.folder, { backgroundColor: pressed ? c.chip : c.card }]}
+            >
+              {first ? (
+                <Image
+                  source={{
+                    uri:
+                      first.status === 'done'
+                        ? pageImageUrl(settings, first.id, 1)
+                        : originalImageUrl(settings, first.id, 1),
+                    headers: authHeaders(settings),
+                  }}
+                  style={[styles.folderCover, { backgroundColor: c.chip }]}
+                  contentFit="cover"
+                />
+              ) : null}
+              <View style={{ flex: 1, gap: 2 }}>
+                <View style={styles.sectionRow}>
+                  <Ionicons name={isOpen ? 'folder-open-outline' : 'folder-outline'} size={15} color={c.muted} />
+                  <Text style={{ color: c.text, fontSize: 15, fontWeight: '600', flex: 1 }} numberOfLines={1}>
+                    {group.title}
+                  </Text>
+                </View>
+                <Text style={{ color: c.muted, fontSize: 13 }}>{group.data.length} chapter</Text>
+              </View>
+              {group.kind !== 'none' ? (
                 <Pressable
-                  onPress={() => setSheet({ group: section })}
+                  onPress={() => setSheet({ group })}
                   hitSlop={8}
-                  accessibilityLabel={`Atur folder ${section.title}`}
+                  accessibilityLabel={`Atur folder ${group.title}`}
                   style={styles.sectionBtn}
                 >
                   <Ionicons name="ellipsis-horizontal" size={16} color={c.muted} />
                 </Pressable>
               ) : null}
-            </View>
-          ) : null
-        }
+              <Ionicons name={isOpen ? 'chevron-up' : 'chevron-down'} size={18} color={c.muted} />
+            </Pressable>
+          );
+        }}
         refreshControl={
           <RefreshControl
             refreshing={loading && !!data}
@@ -303,6 +407,7 @@ function JobRow({
             <Badge text={`${job.done_pages}/${job.total_pages} hlm`} />
             {job.failed_pages ? <Badge text={`${job.failed_pages} gagal`} color={c.danger} /> : null}
             {offline ? <Badge text="offline" color={c.ok} /> : null}
+            {job.prefetch ? <Badge text="disiapkan" color={c.accent} /> : null}
             {job.source !== 'upload' ? <Badge text={job.source} /> : null}
           </View>
           {ACTIVE.has(job.status) ? <ProgressBar value={job.progress} /> : null}
@@ -319,7 +424,8 @@ const styles = StyleSheet.create({
   viewBtn: { marginRight: 16, width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center' },
   cover: { width: 64, height: 90, borderRadius: 12 },
   jobRow: { flexDirection: 'row', gap: 12, paddingVertical: 8 },
-  section: { fontSize: 13, fontWeight: '500', textTransform: 'uppercase', letterSpacing: 0.5 },
-  sectionRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8 },
-  sectionBtn: { width: 28, height: 24, alignItems: 'center', justifyContent: 'center' },
+  sectionRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  sectionBtn: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
+  folder: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 10, borderRadius: 18, marginTop: 10 },
+  folderCover: { width: 40, height: 56, borderRadius: 8 },
 });

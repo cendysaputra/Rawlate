@@ -21,7 +21,7 @@ from PIL import Image
 from app.config import BACKEND_DIR, Settings, get_settings
 from app.pipeline.errors import EngineError, RateLimitedError
 from app.pipeline.processor import EngineProcessor, OverlayPage, PageProcessor, ProcessedPage, Region
-from app.pipeline.schemas import TranslationOptions
+from app.pipeline.schemas import GlossaryTerm, TranslationOptions
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +47,8 @@ LLM_FIELDS = (
     "anthropic_api_key",
     "openai_api_key",
     "openai_api_base",
+    "glossary_auto_learn",
+    "glossary_prompt_limit",
 )
 
 
@@ -69,6 +71,14 @@ def _dump_regions(regions: list[Region]) -> list[dict[str, str]]:
 
 def _load_regions(raw: list[dict[str, str]]) -> list[Region]:
     return [Region(text=r["text"], translation=r["translation"]) for r in raw]
+
+
+def _dump_terms(terms: list[GlossaryTerm]) -> list[dict[str, str]]:
+    return [{"source": t.source, "target": t.target} for t in terms]
+
+
+def _load_terms(raw: list[dict[str, str]] | None) -> list[GlossaryTerm]:
+    return [GlossaryTerm(source=t["source"], target=t["target"]) for t in raw or []]
 
 
 def encode_request(
@@ -100,21 +110,31 @@ async def serve_process(processor: PageProcessor, req: dict[str, Any]) -> dict[s
     image, options = _open(req)
     fixed = _load_regions(req["fixed"]) if req["fixed"] is not None else None
     out = await processor.process(image, options, font=req["font"], model=req["model"], fixed_translations=fixed)
-    return {"png": out.png, "regions": _dump_regions(out.regions)}
+    return {"png": out.png, "regions": _dump_regions(out.regions), "terms": _dump_terms(out.terms)}
 
 
 async def serve_overlay(processor: EngineProcessor, req: dict[str, Any]) -> dict[str, Any]:
     image, options = _open(req)
     out = await processor.overlay(image, options, model=req["model"])
-    return {"png": out.png, "regions": _dump_regions(out.regions), "overlay": out.overlay}
+    return {
+        "png": out.png,
+        "regions": _dump_regions(out.regions),
+        "overlay": out.overlay,
+        "terms": _dump_terms(out.terms),
+    }
 
 
 def decode_processed(resp: dict[str, Any]) -> ProcessedPage:
-    return ProcessedPage(png=resp["png"], regions=_load_regions(resp["regions"]))
+    return ProcessedPage(png=resp["png"], regions=_load_regions(resp["regions"]), terms=_load_terms(resp.get("terms")))
 
 
 def decode_overlay(resp: dict[str, Any]) -> OverlayPage:
-    return OverlayPage(regions=_load_regions(resp["regions"]), overlay=resp["overlay"], png=resp["png"])
+    return OverlayPage(
+        regions=_load_regions(resp["regions"]),
+        overlay=resp["overlay"],
+        png=resp["png"],
+        terms=_load_terms(resp.get("terms")),
+    )
 
 
 async def guard(call: Awaitable[dict[str, Any]]) -> dict[str, Any]:
@@ -122,7 +142,7 @@ async def guard(call: Awaitable[dict[str, Any]]) -> dict[str, Any]:
     try:
         return await call
     except RateLimitedError as e:
-        raise RateLimitedError(str(e)) from None
+        raise type(e)(str(e)) from None  # keeps ProviderBusyError apart from 429
     except Exception as e:  # noqa: BLE001
         raise EngineError(f"{type(e).__name__}: {e}") from None
 

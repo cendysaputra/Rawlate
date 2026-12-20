@@ -9,6 +9,9 @@ from PIL import Image
 
 from app.services.storage import PageFile
 
+# Default for Settings.max_stitch_megapixels: slices decoded at once (about 14 bytes per pixel)
+DEFAULT_MAX_GROUP_PIXELS = 100_000_000
+
 TARGET_HEIGHT = 4000
 # Cut window
 SEARCH_FROM = 0.6
@@ -32,6 +35,21 @@ def _group_by_width(pages: list[PageFile], widths: list[int]) -> list[list[int]]
         else:
             groups.append([i])
     return groups
+
+
+def _split_by_pixels(group: list[int], widths: list[int], heights: list[int], max_pixels: int) -> list[list[int]]:
+    """Consecutive runs of a group, each at most max_pixels (one slice always fits)."""
+    runs: list[list[int]] = []
+    total = 0
+    for i in group:
+        pixels = widths[i] * heights[i]
+        if runs and total + pixels <= max_pixels:
+            runs[-1].append(i)
+            total += pixels
+        else:
+            runs.append([i])
+            total = pixels
+    return runs
 
 
 def find_cuts(gray: np.ndarray, target: int = TARGET_HEIGHT) -> list[int]:
@@ -58,8 +76,14 @@ def find_cuts(gray: np.ndarray, target: int = TARGET_HEIGHT) -> list[int]:
     return cuts
 
 
-def stitch_webtoon(pages: list[PageFile], *, target_height: int = TARGET_HEIGHT) -> list[PageFile]:
-    """Restitch strips."""
+def stitch_webtoon(
+    pages: list[PageFile], *, target_height: int = TARGET_HEIGHT, max_group_pixels: int = DEFAULT_MAX_GROUP_PIXELS
+) -> list[PageFile]:
+    """Restitch strips.
+
+    Sizes come from the headers; a group bigger than max_group_pixels is
+    stitched in consecutive parts, so memory stays bounded.
+    """
     if len(pages) < 2:
         return pages
     widths: list[int] = []
@@ -71,7 +95,10 @@ def stitch_webtoon(pages: list[PageFile], *, target_height: int = TARGET_HEIGHT)
 
     out: list[PageFile] = []
     strip_no = 0
-    for group in _group_by_width(pages, widths):
+    groups = [
+        run for group in _group_by_width(pages, widths) for run in _split_by_pixels(group, widths, heights, max_group_pixels)
+    ]
+    for group in groups:
         if len(group) == 1:
             i = group[0]
             out.append(PageFile(name=pages[i].name, data=pages[i].data, ext=pages[i].ext, spans=[(i, 0, 0, heights[i])]))
@@ -80,6 +107,7 @@ def stitch_webtoon(pages: list[PageFile], *, target_height: int = TARGET_HEIGHT)
         arrays = [_load(pages[i]) for i in group]
         offsets = np.concatenate([[0], np.cumsum([a.shape[0] for a in arrays])])
         strip = np.concatenate([a[:, :width] if a.shape[1] >= width else _pad(a, width) for a in arrays], axis=0)
+        del arrays  # the strip holds a copy
         gray = strip.mean(axis=2)
         lossy = all(pages[i].ext in LOSSY_EXTS for i in group)
         start = 0

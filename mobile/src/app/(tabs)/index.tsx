@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { ActivityIndicator, Animated, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Directory, File, Paths } from 'expo-file-system';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams, useNavigation } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
 
 import { BrowserHome } from '@/components/BrowserHome';
-import { Body, Button, ErrorText, ProgressBar, Toggle, useColors } from '@/components/ui';
+import { tabBarStyle } from '@/components/tabBar';
+import { Body, Button, ErrorText, Toggle, useColors } from '@/components/ui';
 import {
   WebViewCompat,
   type ShouldStartLoadRequest,
@@ -14,10 +15,28 @@ import {
   type WebViewMessageEvent,
   type WebViewNavigation,
   type WebViewOpenWindowEvent,
+  type WebViewScrollEvent,
 } from '@/components/WebViewCompat';
 import { buildAdblockScript, decideNavigation, decidePopup, GRACE_MS, type NavIntent } from '@/lib/adblock';
 import { addPages, api, ApiError, authHeaders, createJob, pageImageUrl, resultType, wakeServer } from '@/lib/api';
+import {
+  cachedChapterByJob,
+  cachedChapterByUrl,
+  cachedPageUri,
+  forgetChapter,
+  jobFromCache,
+  keepPage,
+  loadChapterCache,
+  markChapterUsed,
+  rememberChapter,
+  trimChapterCache,
+} from '@/lib/chapterCache';
+import { nextButton, shouldSendAhead, type AheadStatus } from '@/lib/ahead';
+import { isComplete } from '@/lib/chapterCacheIndex';
+import { aheadServerOff, startAhead, useAhead } from '@/lib/useAhead';
 import { clockTime } from '@/lib/format';
+import { useFolders } from '@/lib/folders';
+import { seriesForChapter } from '@/lib/library';
 import { hostOf, useBrowserData } from '@/lib/browserData';
 import {
   extFromMime,
@@ -37,6 +56,7 @@ import {
   type ScannedImage,
 } from '@/lib/browserScript';
 import { isConfigured, useSettings } from '@/lib/settings';
+import { usePageTranslate, type PageTextStatus } from '@/lib/usePageTranslate';
 import type { Job, UploadFile } from '@/lib/types';
 
 type Scan = { images: ScannedImage[]; pageUrl: string; title: string; userAgent: string; nextUrl?: string };
@@ -50,7 +70,7 @@ type Phase =
   | { kind: 'fetching' }
   | { kind: 'uploading'; progress: number }
   | { kind: 'translating'; job: Job; replaced: number; overlaid: number }
-  | { kind: 'done'; job: Job; showing: boolean; scanned: number };
+  | { kind: 'done'; job: Job; showing: boolean; scanned: number; local?: boolean };
 
 const ACTIVE = new Set(['queued', 'processing']);
 /** A job reopened in a paged viewer: ask the server which pages these few images are */
@@ -83,6 +103,16 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** Built once per app run. */
 const ADBLOCK_SCRIPT = buildAdblockScript();
 
+/** A tap in the page brings the bars back (only shows them, never acts). */
+const TAP_MESSAGE = '{"type":"tap"}';
+const TAP_SCRIPT = `(function(){if(window.__rawlateTap)return;window.__rawlateTap=1;var t=0;document.addEventListener('click',function(){var n=Date.now();if(n-t<400)return;t=n;if(window.ReactNativeWebView)window.ReactNativeWebView.postMessage('${TAP_MESSAGE}');},true);})();true;`;
+/** Scroll this far one way before the bar hides or comes back. */
+const BAR_TRAVEL = 60;
+/** Scroll events right after the bar moved are not counted, so it cannot flicker. */
+const BAR_SETTLE_MS = 350;
+/** Near the top of the page the bars always show. */
+const BAR_TOP = 48;
+
 export default function BrowserScreen() {
   return <NativeBrowser />;
 }
@@ -93,6 +123,10 @@ function NativeBrowser() {
   const params = useLocalSearchParams<{ url?: string }>();
   const { settings } = useSettings();
   const data = useBrowserData();
+  const [folders] = useFolders();
+  const ahead = useAhead();
+  /** User-Agent of the WebView, from the last scan */
+  const userAgent = useRef<string | undefined>(undefined);
   const webRef = useRef<WebView>(null);
   const [url, setUrl] = useState<string | null>(params.url ? normalizeUrl(params.url) : null);
   const [address, setAddress] = useState(url ?? '');
@@ -131,8 +165,20 @@ function NativeBrowser() {
   const graceSetAt = useRef(0);
   const [blocked, setBlocked] = useState<{ url: string; host: string } | null>(null);
   const blockedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const navigation = useNavigation();
+  /** Address bar and bottom bar shown (they hide while scrolling down) */
+  const [chrome, setChrome] = useState(true);
+  const chromeRef = useRef(true);
+  const scrollY = useRef(0);
+  const travel = useRef(0);
+  /** 0: bottom bar shown, 1: slid away. It moves over the page and never resizes it. */
+  const dockAnim = useRef(new Animated.Value(0)).current;
+  const lastToggle = useRef(0);
+  const [dockH, setDockH] = useState(56);
 
   const inject = (js: string) => webRef.current?.injectJavaScript(js);
+  /** Page text (titles, menus, buttons) in Indonesian, through Google Translate */
+  const pageText = usePageTranslate(inject);
 
   /** The user asked for this page. */
   const allowNext = (target?: string) => {
@@ -217,6 +263,7 @@ function NativeBrowser() {
 
   const goHome = () => {
     cancel();
+    pageText.reset();
     setUrl(null);
     setAddress('');
     setNav(null);
@@ -277,15 +324,27 @@ function NativeBrowser() {
     token: number,
   ) => {
     const { ext, mime } = resultType(version);
-    const dir = new Directory(Paths.cache, 'browser-result');
-    if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
-    const file = await File.downloadFileAsync(
-      pageImageUrl(settings, job.id, pageIndex, version),
-      new File(dir, `${job.id}-${pageIndex}.${ext}`),
-      { headers: authHeaders(settings), idempotent: true },
-    );
-    const b64 = await file.base64();
-    file.delete();
+    // Already on the phone: no download
+    const local = settings.cacheTranslations ? cachedPageUri(job.id, pageIndex, version) : null;
+    let b64: string;
+    if (local) {
+      b64 = await new File(local).base64();
+    } else {
+      const dir = new Directory(Paths.cache, 'browser-result');
+      if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
+      const file = await File.downloadFileAsync(
+        pageImageUrl(settings, job.id, pageIndex, version),
+        new File(dir, `${job.id}-${pageIndex}.${ext}`),
+        { headers: authHeaders(settings), idempotent: true },
+      );
+      b64 = await file.base64();
+      // Keep it for next time; without a chapter entry or a version it is just deleted
+      const kept =
+        settings.cacheTranslations && version && cachedChapterByJob(job.id)
+          ? await keepPage(job.id, pageIndex, version, file).catch(() => null)
+          : null;
+      if (!kept && file.exists) file.delete();
+    }
     if (token !== run.current) return; // page changed
     inject(runReplace(mode, k, `data:${mime};base64,${b64}`, total));
   };
@@ -338,8 +397,21 @@ function NativeBrowser() {
     return res;
   };
 
+  /** Note the chapter in the phone cache, so its pages can be kept. */
+  const remember = (job: Job, pageUrl: string) => {
+    if (!settings.cacheTranslations) return;
+    rememberChapter({
+      jobId: job.id,
+      sourceUrl: normalizeSourceUrl(pageUrl),
+      name: job.name,
+      totalPages: job.total_pages,
+      stitched: isStitched(job),
+    });
+  };
+
   /** Map the scanned images to the job's pages, then watch it. */
   const begin = async (job: Job, scan: Scan, token: number) => {
+    remember(job, scan.pageUrl);
     const pages = job.pages ?? [];
     slots.current.clear();
     pageOfSrc.current.clear();
@@ -441,6 +513,9 @@ function NativeBrowser() {
       }
       if (token !== run.current) return;
       if (finished) {
+        // Final page count, for chapters that grew while being read
+        remember(job, job.source_url ?? follow.current?.pageUrl ?? '');
+        if (settings.cacheTranslations) trimChapterCache(settings.cacheLimitMb, job.id);
         setPhase({ kind: 'done', job, showing: shown.size > 0, scanned: scannedCount });
         return;
       }
@@ -475,11 +550,60 @@ function NativeBrowser() {
     });
   };
 
+  /** A chapter read before: show the copy on the phone at once, without waking the server. */
+  const showFromPhone = async (scan: Scan, token: number): Promise<boolean> => {
+    if (!settings.cacheTranslations) return false;
+    await loadChapterCache();
+    const cached = cachedChapterByUrl(normalizeSourceUrl(scan.pageUrl));
+    // Each image needs its page, unless the results replace the whole chapter
+    if (!cached || !isComplete(cached) || (!cached.stitched && cached.pages.length !== scan.images.length)) return false;
+    const job = jobFromCache(cached);
+    slots.current.clear();
+    pageOfSrc.current.clear();
+    shownSlots.current.clear();
+    boxedSlots.current.clear();
+    follow.current = null;
+    try {
+      for (const [k, page] of cached.pages.entries()) {
+        if (cached.stitched) await injectResult(job, page.index, page.version, 'insert', k, cached.pages.length, token);
+        else await injectResult(job, page.index, page.version, 'swap', scan.images[k].i, 0, token);
+        if (token !== run.current) return true;
+        shownSlots.current.add(cached.stitched ? k : scan.images[k].i);
+      }
+    } catch {
+      inject(runRestore()); // a file went missing: start over with the server
+      shownSlots.current.clear();
+      return false;
+    }
+    markChapterUsed(job.id);
+    setPhase({ kind: 'done', job, showing: true, scanned: scan.images.length, local: true });
+    void checkWithServer(job, scan, token);
+    return true;
+  };
+
+  /** After showing the phone copy: redraw pages the server rendered again since. */
+  const checkWithServer = async (local: Job, scan: Scan, token: number) => {
+    try {
+      const fresh = await api.job(settings, local.id);
+      if (token !== run.current) return;
+      const saved = new Map((local.pages ?? []).map((p) => [p.index, p.version]));
+      const changed =
+        fresh.total_pages !== local.total_pages ||
+        (fresh.pages ?? []).some((p) => p.status === 'done' && p.version !== saved.get(p.index));
+      if (changed) await begin(fresh, scan, token);
+    } catch (e) {
+      // Deleted on the server: what is on screen stays, the copy goes
+      if (e instanceof ApiError && e.status === 404) forgetChapter(local.id);
+    }
+  };
+
   /** Reuse or upload. */
   const translate = async (scan: Scan, useStitch: boolean) => {
     // New run: a second tap replaces the first
     const token = ++run.current;
     setError(null);
+    if (await showFromPhone(scan, token).catch(() => false)) return;
+    if (token !== run.current) return;
     setPhase({ kind: 'downloading', done: 0, total: scan.images.length });
     try {
       await wakeServer(settings, () => {
@@ -489,7 +613,9 @@ function NativeBrowser() {
       const sourceUrl = normalizeSourceUrl(scan.pageUrl);
       const existing = (await api.jobsBySourceUrl(settings, sourceUrl)).find((j) => j.status !== 'failed');
       if (existing) {
-        await begin(await api.job(settings, existing.id), scan, token);
+        // Opened now: a chapter made ahead gets normal priority; an older server lacks the call
+        const job = await api.openJob(settings, existing.id, scan.nextUrl).catch(() => api.job(settings, existing.id));
+        await begin(job, scan, token);
         return;
       }
       const options = {
@@ -499,7 +625,11 @@ function NativeBrowser() {
         font: settings.font || undefined,
         model: settings.model || undefined,
         name: scan.title.slice(0, 120) || undefined,
+        // Series for the glossary: its Pustaka folder, or the one in the page title
+        title: seriesForChapter(scan.title, folders)?.slice(0, 120) || undefined,
         stitch: useStitch,
+        // Lets the reader and the app find the next chapter later
+        next_url: scan.nextUrl,
       };
       // Server downloads first: no upload on slow data
       if (scan.images.every((img) => /^https?:\/\//i.test(img.src))) {
@@ -555,6 +685,10 @@ function NativeBrowser() {
   };
 
   const onMessage = (event: WebViewMessageEvent) => {
+    if (event.nativeEvent.data === TAP_MESSAGE) {
+      showChrome(true);
+      return;
+    }
     // Untrusted message
     const msg = parsePageMessage(event.nativeEvent.data);
     if (!msg) return;
@@ -575,6 +709,10 @@ function NativeBrowser() {
     }
     if (msg.type === 'more') {
       if (msg.id === scanSeq.current) onMorePages(msg.images, msg.pageUrl);
+      return;
+    }
+    if (msg.type === 'texts') {
+      void pageText.onTexts(msg);
       return;
     }
     if (msg.type === 'intent') {
@@ -604,6 +742,7 @@ function NativeBrowser() {
       nextUrl: msg.nextUrl,
     };
     setNextUrl(msg.nextUrl ?? null);
+    userAgent.current = msg.userAgent;
     if (msg.images.length < 1) {
       setError('Gambar chapter tidak ditemukan.');
       setPhase({ kind: 'idle' });
@@ -628,12 +767,95 @@ function NativeBrowser() {
       setAddress(n.url);
       data.addHistory(n.url, n.title);
       inject(runMeta());
+      pageText.onPageLoaded(n.url);
     }
   };
 
   const bookmarked = !!nav && data.isBookmarked(nav.url);
   // Current URL
   const secure = (nav?.url ?? url ?? '').startsWith('https://');
+  const reading = url !== null;
+  /** Something on screen needs an answer: keep the bars up */
+  const pinned = editing || !!error || !!blocked || !!pageText.note || phase.kind === 'found';
+  const pinnedRef = useRef(pinned);
+  pinnedRef.current = pinned;
+
+  const showChrome = (show: boolean) => {
+    if (chromeRef.current === show) return;
+    chromeRef.current = show;
+    lastToggle.current = Date.now();
+    travel.current = 0;
+    Animated.timing(dockAnim, { toValue: show ? 0 : 1, duration: 180, useNativeDriver: true }).start();
+    setChrome(show);
+  };
+
+  const onScroll = (event: WebViewScrollEvent) => {
+    const y = event.nativeEvent.contentOffset.y;
+    const dy = y - scrollY.current;
+    scrollY.current = y;
+    if (y < BAR_TOP) {
+      travel.current = 0;
+      showChrome(true);
+      return;
+    }
+    if (dy === 0) return;
+    if (Date.now() - lastToggle.current < BAR_SETTLE_MS) return;
+    // Direction changed: count again
+    if (dy > 0 !== travel.current > 0) travel.current = 0;
+    travel.current += dy;
+    if (travel.current > BAR_TRAVEL && !pinnedRef.current) showChrome(false);
+    else if (travel.current < -BAR_TRAVEL) showChrome(true);
+  };
+
+  // Next chapter ahead: once this one has all its text, so it never waits behind it
+  const aheadUrl = nextUrl ? normalizeSourceUrl(nextUrl) : null;
+  const aheadEntry = ahead.entry(aheadUrl);
+  /** This page is a chapter made ahead */
+  const hereEntry = ahead.entry(nav?.url ? normalizeSourceUrl(nav.url) : null);
+  useEffect(() => {
+    const job = phase.kind === 'translating' || phase.kind === 'done' ? phase.job : null;
+    const send = shouldSendAhead({
+      enabled: settings.prefetchNext && configured,
+      serverAllows: !aheadServerOff(settings.serverUrl),
+      nextUrl: aheadUrl,
+      current: job,
+      entry: aheadEntry,
+      now: Date.now(),
+    });
+    if (!send || !job || !aheadUrl) return;
+    void startAhead(settings, {
+      url: aheadUrl,
+      title: job.title ?? seriesForChapter(navRef.current?.title, folders) ?? undefined,
+      userAgent: userAgent.current,
+      referer: navRef.current?.url,
+    });
+  }, [phase, aheadUrl, aheadEntry, settings, configured, folders]);
+
+  // Bars come back for anything that needs the reader
+  useEffect(() => {
+    if (pinned) showChrome(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pinned]);
+  useEffect(() => {
+    if (phase.kind === 'done') showChrome(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase.kind]);
+  // New page: start with the bars up
+  useEffect(() => {
+    scrollY.current = 0;
+    travel.current = 0;
+    showChrome(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [url]);
+
+  // The app's tabs make way while a page is open; Beranda brings them back
+  useEffect(() => {
+    (navigation as unknown as { setOptions: (options: object) => void }).setOptions({
+      tabBarStyle: reading ? { display: 'none' } : tabBarStyle(c, insets.bottom),
+    });
+  }, [navigation, reading, c, insets.bottom]);
+
+  const progress = barProgress(phase);
 
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: c.bg }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
@@ -647,6 +869,7 @@ function NativeBrowser() {
         />
       ) : (
         <>
+          {/* The address bar stays put: hiding it would resize the page while it scrolls */}
           <View style={[styles.bar, { paddingTop: insets.top + 6, backgroundColor: c.bg }]}>
             <View style={[styles.address, { backgroundColor: c.card, borderColor: editing ? c.text : c.card }]}>
               <Ionicons
@@ -672,6 +895,9 @@ function NativeBrowser() {
                 placeholderTextColor={c.muted}
                 style={[styles.addressInput, { color: c.text, textAlign: editing ? 'left' : 'center' }]}
               />
+              {nav && !editing ? (
+                <PageTextButton status={pageText.status} onPress={() => pageText.toggle(navRef.current?.url ?? nav.url)} />
+              ) : null}
               <Pressable
                 onPress={() => {
                   if (nav?.loading) {
@@ -688,100 +914,201 @@ function NativeBrowser() {
               </Pressable>
             </View>
           </View>
-          <WebViewCompat
-            ref={webRef}
-            source={{ uri: url }}
-            style={{ flex: 1 }}
-            onMessage={onMessage}
-            onNavigationStateChange={onNavigation}
-            setSupportMultipleWindows={adBlock}
-            injectedJavaScriptBeforeContentLoaded={adBlock ? ADBLOCK_SCRIPT : undefined}
-            onShouldStartLoadWithRequest={adBlock ? onShouldStart : undefined}
-            onOpenWindow={adBlock ? onOpenWindow : undefined}
-            allowsBackForwardNavigationGestures
-            sharedCookiesEnabled
-            thirdPartyCookiesEnabled
-            javaScriptEnabled
-            domStorageEnabled
-            mediaPlaybackRequiresUserAction
-            pullToRefreshEnabled
-          />
-          {blocked ? (
-            <View style={[styles.blocked, { backgroundColor: c.card, borderColor: c.border }]}>
-              <Ionicons name="shield-checkmark-outline" size={16} color={c.muted} />
-              <Body muted style={{ flex: 1, fontSize: 13 }}>
-                Pindah ke {blocked.host} diblokir
-              </Body>
-              <Pressable
+          <View style={{ flex: 1 }}>
+            <WebViewCompat
+              ref={webRef}
+              source={{ uri: url }}
+              style={{ flex: 1 }}
+              onMessage={onMessage}
+              onNavigationStateChange={onNavigation}
+              onScroll={onScroll}
+              setSupportMultipleWindows={adBlock}
+              injectedJavaScriptBeforeContentLoaded={adBlock ? ADBLOCK_SCRIPT : undefined}
+              injectedJavaScript={TAP_SCRIPT}
+              onShouldStartLoadWithRequest={adBlock ? onShouldStart : undefined}
+              onOpenWindow={adBlock ? onOpenWindow : undefined}
+              allowsBackForwardNavigationGestures
+              sharedCookiesEnabled
+              thirdPartyCookiesEnabled
+              javaScriptEnabled
+              domStorageEnabled
+              mediaPlaybackRequiresUserAction
+              pullToRefreshEnabled
+            />
+            <Animated.View
+              style={[
+                styles.overlays,
+                {
+                  bottom: dockH + 8,
+                  transform: [
+                    {
+                      translateY: dockAnim.interpolate({
+                        inputRange: [0, 1],
+                        outputRange: [0, Math.max(0, dockH - insets.bottom)],
+                      }),
+                    },
+                  ],
+                },
+              ]}
+              pointerEvents="box-none"
+            >
+              {blocked ? (
+                <View style={[styles.sheet, styles.sheetRow, { backgroundColor: c.card, borderColor: c.border }]}>
+                  <Ionicons name="shield-checkmark-outline" size={16} color={c.muted} />
+                  <Body muted style={{ flex: 1, fontSize: 13 }}>
+                    Pindah ke {blocked.host} diblokir
+                  </Body>
+                  <Pressable
+                    onPress={() => {
+                      const target = blocked.url;
+                      setBlocked(null);
+                      allowNext(target);
+                      inject(`window.location.href = ${JSON.stringify(target)}; true;`);
+                    }}
+                    hitSlop={8}
+                    accessibilityLabel={`Buka ${blocked.host}`}
+                  >
+                    <Body style={{ fontSize: 13, fontWeight: '600' }}>Buka</Body>
+                  </Pressable>
+                </View>
+              ) : null}
+              {pageText.note ? (
+                <View style={[styles.sheet, styles.sheetRow, { backgroundColor: c.card, borderColor: c.border }]}>
+                  <Text allowFontScaling={false} style={[styles.textGlyph, { color: c.muted }]}>
+                    文A
+                  </Text>
+                  {pageText.note.error ? (
+                    <View style={{ flex: 1 }}>
+                      <ErrorText>{pageText.note.text}</ErrorText>
+                    </View>
+                  ) : (
+                    <Body muted style={{ flex: 1, fontSize: 13 }}>
+                      {pageText.note.text}
+                    </Body>
+                  )}
+                  <Pressable onPress={pageText.dismissNote} hitSlop={8} accessibilityLabel="Tutup">
+                    <Ionicons name="close" size={18} color={c.muted} />
+                  </Pressable>
+                </View>
+              ) : null}
+              <StatusSheet
+                phase={phase}
+                error={error}
+                stitch={stitch}
+                setStitch={setStitch}
+                onTranslate={(scan) => void translate(scan, stitch)}
+                onCancel={cancel}
+                onDismissError={() => setError(null)}
+              />
+            </Animated.View>
+            <Animated.View
+              onLayout={(e) => setDockH(e.nativeEvent.layout.height)}
+              pointerEvents={chrome ? 'auto' : 'none'}
+              style={[
+                styles.dock,
+                {
+                  paddingBottom: insets.bottom + 6,
+                  backgroundColor: c.bg,
+                  borderColor: c.border,
+                  transform: [{ translateY: dockAnim.interpolate({ inputRange: [0, 1], outputRange: [0, dockH] }) }],
+                },
+              ]}
+            >
+              {progress !== null ? (
+                <View style={[styles.progressTrack, { backgroundColor: c.border }]}>
+                  <View
+                    style={[styles.progressFill, { backgroundColor: c.text, width: `${Math.round(Math.max(0.03, progress) * 100)}%` }]}
+                  />
+                </View>
+              ) : null}
+              <ToolButton
+                icon="chevron-back"
+                label="Kembali"
+                disabled={!nav?.canGoBack}
                 onPress={() => {
-                  const target = blocked.url;
-                  setBlocked(null);
-                  allowNext(target);
-                  inject(`window.location.href = ${JSON.stringify(target)}; true;`);
+                  allowNext();
+                  webRef.current?.goBack();
                 }}
-                hitSlop={8}
-                accessibilityLabel={`Buka ${blocked.host}`}
-              >
-                <Body style={{ fontSize: 13, fontWeight: '600' }}>Buka</Body>
-              </Pressable>
-            </View>
-          ) : null}
-          <StatusPanel
-            phase={phase}
-            error={error}
-            configured={configured}
-            stitch={stitch}
-            setStitch={setStitch}
-            onScan={startScan}
-            onTranslate={(scan) => void translate(scan, stitch)}
-            onCancel={cancel}
-            onRestore={(job) => {
-              inject(runRestore());
-              setPhase((p) => ({ kind: 'done', job, showing: false, scanned: p.kind === 'done' ? p.scanned : job.total_pages }));
-            }}
-            onShow={(job) => {
-              const token = ++run.current;
-              const p = phaseRef.current;
-              shownSlots.current.clear();
-              boxedSlots.current.clear();
-              if (follow.current) follow.current.run = token;
-              void monitor(job, p.kind === 'done' ? p.scanned : job.total_pages, token);
-            }}
-            nextUrl={nextUrl}
-            onNext={(u) => open(u)}
-          />
+              />
+              <ToolButton
+                icon="chevron-forward"
+                label="Maju"
+                disabled={!nav?.canGoForward}
+                onPress={() => {
+                  allowNext();
+                  webRef.current?.goForward();
+                }}
+              />
+              <View style={styles.dockCenter}>
+                <DockAction
+                  phase={phase}
+                  configured={configured}
+                  nextUrl={nextUrl}
+                  nextStatus={aheadEntry?.status ?? null}
+                  nextReason={aheadEntry?.reason}
+                  readyHere={hereEntry?.status === 'ready'}
+                  onScan={startScan}
+                  onCancel={cancel}
+                  onRestore={(job) => {
+                    inject(runRestore());
+                    setPhase((p) => ({ kind: 'done', job, showing: false, scanned: p.kind === 'done' ? p.scanned : job.total_pages }));
+                  }}
+                  onShow={(job) => {
+                    const token = ++run.current;
+                    const p = phaseRef.current;
+                    shownSlots.current.clear();
+                    boxedSlots.current.clear();
+                    if (follow.current) follow.current.run = token;
+                    void monitor(job, p.kind === 'done' ? p.scanned : job.total_pages, token);
+                  }}
+                  onNext={(u) => open(u)}
+                />
+              </View>
+              <ToolButton
+                icon={bookmarked ? 'bookmark' : 'bookmark-outline'}
+                label="Bookmark"
+                disabled={!nav}
+                onPress={() => nav && data.toggleBookmark(nav.url, nav.title)}
+              />
+              <ToolButton icon="home-outline" label="Beranda" onPress={goHome} />
+            </Animated.View>
+          </View>
         </>
       )}
-
-      <View style={[styles.toolbar, { paddingBottom: insets.bottom ? 4 : 8, backgroundColor: c.bg, borderColor: c.border }]}>
-        <ToolButton
-          icon="chevron-back"
-          label="Kembali"
-          disabled={!nav?.canGoBack || url === null}
-          onPress={() => {
-            allowNext();
-            webRef.current?.goBack();
-          }}
-        />
-        <ToolButton
-          icon="chevron-forward"
-          label="Maju"
-          disabled={!nav?.canGoForward || url === null}
-          onPress={() => {
-            allowNext();
-            webRef.current?.goForward();
-          }}
-        />
-        <ToolButton
-          icon={bookmarked ? 'bookmark' : 'bookmark-outline'}
-          label="Bookmark"
-          disabled={!nav || url === null}
-          onPress={() => nav && data.toggleBookmark(nav.url, nav.title)}
-        />
-        <ToolButton icon="home-outline" label="Beranda" onPress={goHome} />
-      </View>
     </KeyboardAvoidingView>
   );
+}
+
+/** "Terjemahkan halaman" in the address bar: page text to Indonesian, tap again for the original. */
+function PageTextButton({ status, onPress }: { status: PageTextStatus; onPress: () => void }) {
+  const c = useColors();
+  const on = status !== 'off';
+  return (
+    <Pressable
+      onPress={onPress}
+      hitSlop={8}
+      accessibilityRole="button"
+      accessibilityLabel={on ? 'Tampilkan teks asli halaman' : 'Terjemahkan halaman'}
+      accessibilityState={{ selected: on, busy: status === 'working' }}
+      style={[styles.textBtn, on && { backgroundColor: c.brand }]}
+    >
+      {status === 'working' ? (
+        <ActivityIndicator size="small" color={c.brandInk} style={{ transform: [{ scale: 0.7 }] }} />
+      ) : (
+        <Text allowFontScaling={false} style={[styles.textGlyph, { color: on ? c.brandInk : c.text }]}>
+          文A
+        </Text>
+      )}
+    </Pressable>
+  );
+}
+
+/** Share of the current run that is done, for the thin line on the bar. */
+function barProgress(phase: Phase): number | null {
+  if (phase.kind === 'downloading') return phase.total ? phase.done / phase.total : 0;
+  if (phase.kind === 'uploading') return phase.progress;
+  if (phase.kind === 'translating') return phase.job.progress;
+  return null;
 }
 
 function ToolButton({
@@ -797,130 +1124,195 @@ function ToolButton({
 }) {
   const c = useColors();
   return (
-    <Pressable onPress={onPress} disabled={disabled} style={styles.iconBtn} hitSlop={6} accessibilityLabel={label}>
+    <Pressable onPress={onPress} disabled={disabled} style={styles.iconBtn} hitSlop={4} accessibilityLabel={label}>
       <Ionicons name={icon} size={22} color={disabled ? c.border : c.text} />
     </Pressable>
   );
 }
 
-function StatusPanel({
+/** Small rounded button for the bottom bar. */
+function Pill({
+  title,
+  icon,
+  onPress,
+  primary,
+  label,
+}: {
+  title?: string;
+  icon?: ComponentProps<typeof Ionicons>['name'];
+  onPress: () => void;
+  primary?: boolean;
+  label?: string;
+}) {
+  const c = useColors();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label ?? title}
+      onPress={onPress}
+      hitSlop={4}
+      style={({ pressed }) => [
+        styles.pill,
+        { backgroundColor: primary ? c.brand : c.card, opacity: pressed ? 0.75 : 1 },
+        !title && styles.pillIcon,
+      ]}
+    >
+      {icon ? <Ionicons name={icon} size={15} color={c.text} /> : null}
+      {title ? (
+        <Text numberOfLines={1} allowFontScaling={false} style={[styles.pillText, { color: c.text }]}>
+          {title}
+        </Text>
+      ) : null}
+    </Pressable>
+  );
+}
+
+/** Status line with a cancel button. */
+function DockStatus({ text, onCancel }: { text: string; onCancel?: () => void }) {
+  const c = useColors();
+  return (
+    <View style={styles.dockStatus}>
+      <Text numberOfLines={1} allowFontScaling={false} style={[styles.dockText, { color: c.muted }]}>
+        {text}
+      </Text>
+      {onCancel ? (
+        <Pressable onPress={onCancel} hitSlop={8} accessibilityLabel="Batal">
+          <Ionicons name="close-circle" size={18} color={c.muted} />
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
+/** The one action that fits the moment, in the middle of the bottom bar. */
+function DockAction({
   phase,
-  error,
   configured,
-  stitch,
-  setStitch,
+  nextUrl,
+  nextStatus,
+  nextReason,
+  readyHere,
   onScan,
-  onTranslate,
   onCancel,
   onRestore,
   onShow,
-  nextUrl,
   onNext,
 }: {
   phase: Phase;
-  error: string | null;
   configured: boolean;
-  stitch: boolean;
-  setStitch: (v: boolean) => void;
+  nextUrl: string | null;
+  /** How far the next chapter made ahead got */
+  nextStatus: AheadStatus | null;
+  /** Why it could not be prepared */
+  nextReason?: string;
+  /** The page on screen was made ahead and its text is ready */
+  readyHere: boolean;
   onScan: () => void;
-  onTranslate: (scan: Scan) => void;
   onCancel: () => void;
   onRestore: (job: Job) => void;
   onShow: (job: Job) => void;
-  nextUrl: string | null;
   onNext: (url: string) => void;
 }) {
-  const c = useColors();
-  let body: ReactNode = null;
-  if (!configured) {
-    body = <Button title="Atur server dulu" kind="secondary" small onPress={() => router.navigate('/settings')} />;
-  } else if (phase.kind === 'idle') {
-    body = <Button title="Terjemahkan halaman ini" small onPress={onScan} />;
-  } else if (phase.kind === 'scanning') {
-    body = <Body muted>Mencari gambar chapter…</Body>;
-  } else if (phase.kind === 'waking') {
-    body = (
-      <View style={styles.row}>
-        <Body muted style={{ flex: 1 }}>Server sedang bangun…</Body>
-        <Button title="Batal" kind="secondary" small onPress={onCancel} />
-      </View>
-    );
-  } else if (phase.kind === 'found') {
-    body = (
-      <>
-        <Body>{phase.scan.images.length} gambar ditemukan.</Body>
-        <Toggle label="Webtoon terpotong: sambung dulu" value={stitch} onChange={setStitch} />
-        <View style={styles.row}>
-          <Button title="Batal" kind="secondary" small onPress={onCancel} style={{ flex: 1 }} />
-          <Button title="Terjemahkan" small onPress={() => onTranslate(phase.scan)} style={{ flex: 2 }} />
-        </View>
-      </>
-    );
-  } else if (phase.kind === 'downloading') {
-    body = (
-      <>
-        <Body muted>
-          Mengambil gambar {Math.min(phase.done + 1, phase.total)}/{phase.total}…
-        </Body>
-        <ProgressBar value={phase.done / phase.total} />
-      </>
-    );
-  } else if (phase.kind === 'fetching') {
-    body = (
-      <View style={styles.row}>
-        <Body muted style={{ flex: 1 }}>Server mengambil gambar…</Body>
-        <Button title="Batal" kind="secondary" small onPress={onCancel} />
-      </View>
-    );
-  } else if (phase.kind === 'uploading') {
-    const sent = phase.progress >= 1;
-    body = (
-      <>
-        <Body muted>{sent ? 'Menunggu server…' : `Mengirim ke server… ${Math.round(phase.progress * 100)}%`}</Body>
-        <ProgressBar value={phase.progress} />
-      </>
-    );
-  } else if (phase.kind === 'translating') {
-    const j = phase.job;
-    body = (
-      <>
-        <Body muted>
-          Menerjemahkan {j.done_pages + j.failed_pages}/{j.total_pages}
-          {phase.replaced ? ` · ${phase.replaced} sudah tampil` : ''}
-          {phase.overlaid > phase.replaced ? ` · teks di ${phase.overlaid} halaman` : ''}…
-        </Body>
-        {j.quota_wait_until ? (
-          <Body muted>Kuota LLM harian habis; lanjut otomatis pukul {clockTime(j.quota_wait_until)}.</Body>
-        ) : null}
-        <ProgressBar value={j.progress} />
-      </>
-    );
-  } else {
-    const j = phase.job;
-    body = (
-      <View style={styles.row}>
-        {phase.showing ? (
-          <Button title="Lihat asli" kind="secondary" small onPress={() => onRestore(j)} style={{ flexGrow: 1 }} />
-        ) : (
-          <Button title="Tampilkan terjemahan" small onPress={() => onShow(j)} style={{ flexGrow: 1 }} />
-        )}
-        <Button
-          title="Buka di reader"
-          kind="secondary"
-          small
-          onPress={() => router.push({ pathname: '/reader/[id]', params: { id: j.id } })}
-          style={{ flexGrow: 1 }}
-        />
-        {nextUrl ? (
-          <Button title="Berikutnya" kind="secondary" small onPress={() => onNext(nextUrl)} style={{ flexGrow: 1 }} />
-        ) : null}
-      </View>
-    );
+  if (!configured) return <Pill title="Atur server" icon="settings-outline" onPress={() => router.navigate('/settings')} />;
+  switch (phase.kind) {
+    case 'idle':
+      return readyHere ? (
+        <Pill title="Terjemahan siap" icon="checkmark-circle-outline" primary label="Tampilkan terjemahan yang sudah siap" onPress={onScan} />
+      ) : (
+        <Pill title="Terjemahkan" icon="language-outline" primary onPress={onScan} />
+      );
+    case 'scanning':
+      return <DockStatus text="Mencari gambar…" />;
+    case 'waking':
+      return <DockStatus text="Server bangun…" onCancel={onCancel} />;
+    case 'found':
+      return <DockStatus text={`${phase.scan.images.length} gambar`} />;
+    case 'downloading':
+      return <DockStatus text={`Ambil gambar ${Math.min(phase.done + 1, phase.total)}/${phase.total}`} />;
+    case 'fetching':
+      return <DockStatus text="Server ambil gambar…" onCancel={onCancel} />;
+    case 'uploading':
+      return <DockStatus text={phase.progress >= 1 ? 'Menunggu server…' : `Kirim ${Math.round(phase.progress * 100)}%`} />;
+    case 'translating': {
+      const j = phase.job;
+      return <DockStatus text={`Terjemah ${j.done_pages + j.failed_pages}/${j.total_pages}`} />;
+    }
+    case 'done': {
+      const j = phase.job;
+      return (
+        <>
+          {phase.local && phase.showing ? <LocalMark /> : null}
+          {phase.showing ? (
+            <Pill title="Asli" icon="image-outline" label="Lihat asli" onPress={() => onRestore(j)} />
+          ) : (
+            <Pill title="Terjemahan" icon="language-outline" primary label="Tampilkan terjemahan" onPress={() => onShow(j)} />
+          )}
+          <Pill
+            icon="book-outline"
+            label="Buka di reader"
+            onPress={() => router.push({ pathname: '/reader/[id]', params: { id: j.id } })}
+          />
+          {nextUrl ? <Pill {...nextButton(nextStatus, nextReason)} onPress={() => onNext(nextUrl)} /> : null}
+        </>
+      );
+    }
   }
+}
+
+/** The translation on screen came from the phone, not the server. */
+function LocalMark() {
+  const c = useColors();
   return (
-    <View style={[styles.panel, { backgroundColor: c.card, borderColor: c.border }]}>
-      <ErrorText>{error}</ErrorText>
-      {body}
+    <View accessible accessibilityLabel="Terjemahan dari HP" style={styles.localMark}>
+      <Ionicons name="phone-portrait-outline" size={14} color={c.muted} />
+    </View>
+  );
+}
+
+/** Card over the page for what needs an answer: an error, or the images found. */
+function StatusSheet({
+  phase,
+  error,
+  stitch,
+  setStitch,
+  onTranslate,
+  onCancel,
+  onDismissError,
+}: {
+  phase: Phase;
+  error: string | null;
+  stitch: boolean;
+  setStitch: (v: boolean) => void;
+  onTranslate: (scan: Scan) => void;
+  onCancel: () => void;
+  onDismissError: () => void;
+}) {
+  const c = useColors();
+  const quota = phase.kind === 'translating' ? phase.job.quota_wait_until : null;
+  if (!error && phase.kind !== 'found' && !quota) return null;
+  return (
+    <View style={[styles.sheet, { backgroundColor: c.card, borderColor: c.border }]}>
+      {error ? (
+        <View style={styles.sheetRow}>
+          <View style={{ flex: 1 }}>
+            <ErrorText>{error}</ErrorText>
+          </View>
+          <Pressable onPress={onDismissError} hitSlop={8} accessibilityLabel="Tutup">
+            <Ionicons name="close" size={18} color={c.muted} />
+          </Pressable>
+        </View>
+      ) : null}
+      {quota ? <Body muted>Kuota LLM habis, lanjut pukul {clockTime(quota)}.</Body> : null}
+      {phase.kind === 'found' ? (
+        <>
+          <Body>{phase.scan.images.length} gambar ditemukan.</Body>
+          <Toggle label="Webtoon terpotong: sambung dulu" value={stitch} onChange={setStitch} />
+          <View style={styles.row}>
+            <Button title="Batal" kind="secondary" small onPress={onCancel} style={{ flex: 1 }} />
+            <Button title="Terjemahkan" small onPress={() => onTranslate(phase.scan)} style={{ flex: 2 }} />
+          </View>
+        </>
+      ) : null}
     </View>
   );
 }
@@ -936,27 +1328,45 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
   },
   addressInput: { flex: 1, paddingVertical: 9, fontSize: 14, fontWeight: '500' },
-  iconBtn: { minWidth: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
-  blocked: {
-    position: 'absolute',
-    left: 12,
-    right: 12,
-    bottom: 120,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
+  iconBtn: { width: 38, height: 40, alignItems: 'center', justifyContent: 'center' },
+  overlays: { position: 'absolute', left: 12, right: 12, bottom: 12, gap: 8 },
+  sheet: {
     paddingHorizontal: 12,
     paddingVertical: 10,
+    gap: 6,
     borderRadius: 14,
     borderWidth: StyleSheet.hairlineWidth,
   },
-  panel: { paddingHorizontal: 10, paddingVertical: 8, gap: 6, borderTopWidth: StyleSheet.hairlineWidth },
-  toolbar: {
+  sheetRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  dock: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-around',
-    paddingTop: 4,
+    paddingHorizontal: 6,
+    paddingTop: 6,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
+  dockCenter: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, minWidth: 0 },
+  dockStatus: { flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1 },
+  dockText: { fontSize: 13, fontWeight: '500', flexShrink: 1 },
+  pill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    height: 34,
+    paddingHorizontal: 12,
+    borderRadius: 999,
+    flexShrink: 1,
+  },
+  pillIcon: { width: 34, paddingHorizontal: 0, justifyContent: 'center', flexShrink: 0 },
+  pillText: { fontSize: 13, fontWeight: '600', flexShrink: 1 },
+  textBtn: { minWidth: 30, height: 24, paddingHorizontal: 5, borderRadius: 999, alignItems: 'center', justifyContent: 'center' },
+  textGlyph: { fontSize: 12, fontWeight: '700', letterSpacing: -0.3 },
+  localMark: { width: 22, height: 34, alignItems: 'center', justifyContent: 'center' },
+  progressTrack: { position: 'absolute', left: 0, right: 0, top: 0, height: 2 },
+  progressFill: { height: 2 },
   row: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
 });

@@ -20,6 +20,7 @@ from app.services.fetcher.extract import (
     best_from_srcset,
     extract_image_urls,
     is_junk_image,
+    page_title,
     pick_static_images,
 )
 from app.services.fetcher.guard import (
@@ -52,6 +53,45 @@ def test_unclosed_scripts_stay_linear() -> None:
     assert time.perf_counter() - start < 1.0
     closed = '<SCRIPT>a="https:\\/\\/c.test\\/p\\/01.jpg"</script><script>b="https://c.test/p/02.png"</script>'
     assert extract_image_urls(closed, "https://s.test/") == ["https://c.test/p/01.jpg", "https://c.test/p/02.png"]
+
+
+@pytest.mark.parametrize(
+    "html",
+    [
+        "<img " * 40_000,  # unclosed img tags
+        "<title" * 40_000,  # unclosed title tags
+        "<title>x<" * 40_000,  # title never closed
+        "<script " * 40_000,  # unclosed script tags
+        "<img " + "a" * 200_000 + ">",  # one long attribute name
+        "<script>" + "https://" * 40_000 + "</script>",  # URLs without an image extension
+    ],
+)
+def test_hostile_html_stays_linear(html: str) -> None:
+    # Each took minutes to hours with the old regexes
+    start = time.perf_counter()
+    extract_image_urls(html, "https://s.test/")
+    page_title(html)
+    assert time.perf_counter() - start < 1.0
+
+
+def test_linear_extraction_keeps_results() -> None:
+    html = (
+        "<TITLE lang=en>Chapter &amp; 1</title><title>second</title>"
+        "<img alt=x <img data-src='https://c.test/p/01.jpg' src=\"data:image/gif;base64,AA\">"
+        '<IMG src="https://c.test/p/02.jpg"/><imgx src="https://c.test/p/03.jpg">'
+        '<img broken"="1" a="2"b="https://c.test/p/04.jpg" src=https://c.test/p/05.jpg>'
+        "<script type=x>u='https:\\/\\/c.test\\/p\\/06.jpeg?w=1'; v='https://c.test/a/b'; w='http://c.test/p/07.PNG'</script>"
+    )
+    assert page_title(html) == "Chapter & 1"
+    assert page_title("<title>a<b></title><title>ok</title>") == "ok"
+    assert page_title("<title") == ""
+    assert extract_image_urls(html, "https://s.test/") == [
+        "https://c.test/p/01.jpg",
+        "https://c.test/p/02.jpg",
+        "https://c.test/p/05.jpg",
+        "https://c.test/p/06.jpeg?w=1",
+        "http://c.test/p/07.PNG",
+    ]
 
 
 def test_static_extraction_edge_cases() -> None:
@@ -90,6 +130,9 @@ def test_srcset_and_junk() -> None:
         "http://100.64.0.1/x",
         "http://[fd12::1]/x",
         "http://[::ffff:127.0.0.1]/x",
+        "http://[64:ff9b::7f00:1]/x",  # NAT64 of 127.0.0.1
+        "http://[64:ff9b::a9fe:a9fe]/x",  # NAT64 of 169.254.169.254
+        "http://[64:ff9b:1::808:808]/x",  # local-use NAT64
         "http://metadata/x",
         "http://api.railway.internal/x",
         "http://site.test:8080/x",
@@ -106,6 +149,11 @@ def test_check_url_allows_public() -> None:
     assert check_url("http://93.184.215.14/x")
     assert is_public_ip("8.8.8.8")
     assert not is_public_ip("192.168.1.1")
+    # NAT64: the embedded IPv4 address decides
+    assert is_public_ip("64:ff9b::808:808")
+    assert not is_public_ip("64:ff9b::a00:1")
+    assert not is_public_ip("64:ff9b::c0a8:101")
+    assert not is_public_ip("64:ff9b:1::a00:1")
 
 
 def test_backend_blocks_private_dns_answer(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -120,6 +168,20 @@ def test_backend_blocks_private_dns_answer(monkeypatch: pytest.MonkeyPatch) -> N
             await GuardedBackend().connect_tcp("evil.example.com", 443)
         with pytest.raises(BlockedUrlError):
             await GuardedBackend().connect_tcp("example.com", 22)
+
+    asyncio.run(go())
+
+
+def test_backend_blocks_nat64_dns_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+    # DNS64 answer that embeds an internal IPv4 address
+    async def fake_getaddrinfo(host: str, port: int, **kw: object) -> list:
+        return [(socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("64:ff9b::a00:5", port, 0, 0))]
+
+    async def go() -> None:
+        loop = asyncio.get_running_loop()
+        monkeypatch.setattr(loop, "getaddrinfo", fake_getaddrinfo)
+        with pytest.raises(BlockedUrlError):
+            await GuardedBackend().connect_tcp("evil.example.com", 443)
 
     asyncio.run(go())
 
@@ -279,6 +341,34 @@ def test_link_job_over_size_limit_says_so(link_env: tuple[TestClient, list[httpx
     assert job["status"] == "failed" and "melebihi" in job["fetch_error"]
 
 
+def test_link_job_made_ahead(link_env: tuple[TestClient, list[httpx.Request], dict]) -> None:
+    client, _, _ = link_env
+    job = client.post("/jobs/from-url", headers=KEY, json={"url": PAGE, "prefetch": True}).json()
+    assert job["prefetch"] is True
+    wait_fetch(client)
+    # A second ahead request for the same link reuses it instead of counting against the limit
+    client.app_state.settings.prefetch_max_queued = 1  # type: ignore[attr-defined]
+    again = client.post("/jobs/from-url", headers=KEY, json={"url": PAGE, "prefetch": True}).json()
+    assert again["id"] == job["id"] and again["reused"] is True
+    other = client.post("/jobs/from-url", headers=KEY, json={"url": f"{PAGE}?n=2", "prefetch": True})
+    assert other.status_code == 429
+
+
+def test_reading_a_chapter_made_ahead_promotes_it(link_env: tuple[TestClient, list[httpx.Request], dict]) -> None:
+    client, _, _ = link_env
+    ahead = {"page_url": PAGE, "image_urls": [f"{CDN}01.png"], "prefetch": True}
+    job = client.post("/jobs/from-images", headers=KEY, json=ahead).json()
+    assert job["prefetch"] is True
+    # The same images asked for reading (another link): same job, now being read
+    read = client.post("/jobs/from-images", headers=KEY, json={**ahead, "page_url": f"{PAGE}?r=1", "prefetch": False})
+    assert read.json()["id"] == job["id"] and read.json()["prefetch"] is False
+    # By link too
+    link = client.post("/jobs/from-url", headers=KEY, json={"url": f"{PAGE}?n=7", "prefetch": True}).json()
+    wait_fetch(client)
+    again = client.post("/jobs/from-url", headers=KEY, json={"url": f"{PAGE}?n=7"}).json()
+    assert again["id"] == link["id"] and again["prefetch"] is False
+
+
 def test_same_site_links_run_one_at_a_time(link_env: tuple[TestClient, list[httpx.Request], dict]) -> None:
     client, requests, behaviour = link_env
     behaviour["slow"] = 0.05
@@ -312,6 +402,50 @@ def test_from_images_downloads_on_server(link_env: tuple[TestClient, list[httpx.
     assert client.get(f"/jobs/{job['id']}", headers=KEY).json()["status"] == "done"
 
 
+def test_from_images_reuses_a_chapter_with_the_same_images(link_env: tuple[TestClient, list[httpx.Request], dict]) -> None:
+    client, _, _ = link_env
+    body = {"page_url": PAGE, "image_urls": [f"{CDN}01.png", f"{CDN}02.png"]}
+    first = client.post("/jobs/from-images", headers=KEY, json=body).json()
+    drain(client)
+    # Another link for the same chapter (the test site checks the Referer, so only the query differs)
+    mirror = {"page_url": f"{PAGE}?mirror=1", "image_urls": body["image_urls"]}
+    r = client.post("/jobs/from-images", headers=KEY, json=mirror)
+    assert r.status_code == 201, r.text
+    again = r.json()
+    assert again["id"] == first["id"] and again["reused"] is True
+    assert len(client.get("/library", headers=KEY).json()["items"]) == 1
+    # A different number of pages is another chapter
+    other = client.post("/jobs/from-images", headers=KEY, json={**mirror, "image_urls": [f"{CDN}01.png"]}).json()
+    assert other["id"] != first["id"] and "reused" not in other
+
+
+def test_from_images_ahead_and_next_link(link_env: tuple[TestClient, list[httpx.Request], dict]) -> None:
+    client, _, _ = link_env
+    body = {
+        "page_url": PAGE,
+        "image_urls": [f"{CDN}01.png"],
+        "prefetch": True,
+        "next_url": "https://Reader.example.com/series/x/chapter-4/#top",
+    }
+    job = client.post("/jobs/from-images", headers=KEY, json=body).json()
+    assert job["prefetch"] is True and job["next_url"] == "https://reader.example.com/series/x/chapter-4"
+    bad = {**body, "page_url": f"{PAGE}?b=1", "next_url": "javascript:alert(1)"}
+    assert client.post("/jobs/from-images", headers=KEY, json=bad).status_code == 422
+
+
+def test_from_images_ahead_is_limited(link_env: tuple[TestClient, list[httpx.Request], dict]) -> None:
+    client, _, _ = link_env
+    settings = client.app_state.settings  # type: ignore[attr-defined]
+    settings.prefetch_max_queued = 1
+    ahead = {"page_url": PAGE, "image_urls": [f"{CDN}01.png"], "prefetch": True}
+    assert client.post("/jobs/from-images", headers=KEY, json=ahead).status_code == 201
+    # One unfinished chapter made ahead is enough
+    r = client.post("/jobs/from-images", headers=KEY, json={**ahead, "image_urls": [f"{CDN}01.png", f"{CDN}02.png"]})
+    assert r.status_code == 429
+    settings.prefetch_enabled = False
+    assert client.post("/jobs/from-images", headers=KEY, json=ahead).status_code == 403
+
+
 def test_from_images_rejects_partial_and_internal(link_env: tuple[TestClient, list[httpx.Request], dict]) -> None:
     client, _, behaviour = link_env
     behaviour["missing"] = 2
@@ -339,3 +473,42 @@ def test_more_images_join_the_same_job(link_env: tuple[TestClient, list[httpx.Re
     assert client.get(f"/jobs/{job['id']}", headers=KEY).json()["done_pages"] == 2
     blocked = {"page_url": PAGE, "image_urls": ["http://127.0.0.1/a.png"]}
     assert client.post(f"/jobs/{job['id']}/pages/from-images", headers=KEY, json=blocked).status_code == 422
+
+
+def test_from_images_share_the_hourly_budget(link_env: tuple[TestClient, list[httpx.Request], dict]) -> None:
+    client, requests, behaviour = link_env  # FETCH_MAX_JOBS_PER_HOUR=3
+    body = {"page_url": PAGE, "image_urls": [f"{CDN}01.png"]}
+    first = client.post("/jobs/from-images", headers=KEY, json=body).json()
+    # More pages for a job the server already downloaded for are free
+    more = {"page_url": PAGE, "image_urls": [f"{CDN}02.png"]}
+    for _ in range(3):
+        assert client.post(f"/jobs/{first['id']}/pages/from-images", headers=KEY, json=more).status_code == 201
+    # A job made by upload uses one unit the first time only
+    shot = io.BytesIO()
+    Image.new("RGB", (40, 60), "navy").save(shot, "PNG")
+    uploaded = client.post("/jobs", headers=KEY, files=[("files", ("0001.png", shot.getvalue()))]).json()
+    for _ in range(2):
+        assert client.post(f"/jobs/{uploaded['id']}/pages/from-images", headers=KEY, json=more).status_code == 201
+    behaviour["missing"] = 1  # failed downloads still count
+    assert client.post("/jobs/from-images", headers=KEY, json=body).status_code == 422
+    sent = len(requests)
+    r = client.post("/jobs/from-images", headers=KEY, json=body)
+    assert r.status_code == 429 and r.headers["retry-after"] == "600"
+    other = client.post("/jobs", headers=KEY, files=[("files", ("0001.png", shot.getvalue()))]).json()
+    assert client.post(f"/jobs/{other['id']}/pages/from-images", headers=KEY, json=more).status_code == 429
+    assert len(requests) == sent  # nothing downloaded
+    assert client.post(f"/jobs/{first['id']}/pages/from-images", headers=KEY, json=more).status_code == 201
+    too_many = {"page_url": PAGE, "image_urls": [f"{CDN}01.png"] * 501}
+    assert client.post(f"/jobs/{first['id']}/pages/from-images", headers=KEY, json=too_many).status_code == 422
+
+
+def test_hourly_budget_expires(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services.fetcher import runner
+
+    now = [100.0]
+    monkeypatch.setattr(runner.time, "monotonic", lambda: now[0])
+    budget = runner.HourlyBudget(window=60)
+    assert budget.take(2) and budget.take(2, "job") and not budget.take(2)
+    assert budget.take(2, "job")  # covered
+    now[0] += 60
+    assert budget.take(2) and budget.take(2) and not budget.take(2, "job")

@@ -56,3 +56,11 @@ def mark_waiting(job_data: dict[str, Any], status: dict[str, Any]) -> dict[str, 
 
 def quota_exhausted(session: Session, settings: Settings) -> bool:
     return bool(settings.daily_page_limit) and used_today(session, settings) >= settings.daily_page_limit
+
+
+def reserve_reached(session: Session, settings: Settings) -> bool:
+    """Few pages left today: chapters made ahead wait, the rest stays for chapters being read."""
+    limit = settings.daily_page_limit
+    if not limit:
+        return False
+    return limit - used_today(session, settings) <= settings.prefetch_quota_reserve

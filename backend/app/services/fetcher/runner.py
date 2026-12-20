@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
+from collections import deque
 from collections.abc import Callable
 from urllib.parse import urlsplit
 
@@ -16,7 +18,8 @@ from app.config import Settings
 from app.models import Job
 from app.services.fetcher.client import FetchError, download_images, fetch_html, make_client
 from app.services.fetcher.extract import extract_image_urls, page_title, pick_static_images
-from app.services.jobs import add_pages, now, refresh_job_status
+from app.services.glossary import get_or_create_title
+from app.services.jobs import add_pages, now, refresh_job_status, series_title_for
 from app.services.storage import Storage, UploadError, collect_pages, validate_image
 from app.services.webtoon import stitch_webtoon
 
@@ -26,6 +29,42 @@ NO_IMAGES = (
     "Tidak menemukan gambar chapter di halaman ini. Situs mungkin memuat gambar lewat JavaScript; "
     "buka chapter lewat app atau ekstensi browser."
 )
+
+
+class HourlyBudget:
+    """Jobs whose images the server downloads, per hour (in memory).
+
+    One unit covers a job for the hour: more pages for the same job are free.
+    """
+
+    def __init__(self, window: float = 3600.0) -> None:
+        self.window = window
+        self._uses: deque[float] = deque()
+        self._covered: dict[str, float] = {}
+
+    def _prune(self, now: float) -> None:
+        while self._uses and now - self._uses[0] >= self.window:
+            self._uses.popleft()
+        for job_id, at in list(self._covered.items()):
+            if now - at >= self.window:
+                del self._covered[job_id]
+
+    def take(self, limit: int, job_id: str | None = None) -> bool:
+        """Use one unit (unless job_id is covered); False when the hour's budget is spent."""
+        now = time.monotonic()
+        self._prune(now)
+        if job_id is not None and job_id in self._covered:
+            return True
+        if len(self._uses) >= limit:
+            return False
+        self._uses.append(now)
+        if job_id is not None:
+            self._covered[job_id] = now
+        return True
+
+    def cover(self, job_id: str) -> None:
+        """Job made by a request that already used a unit."""
+        self._covered[job_id] = time.monotonic()
 
 
 class LinkFetcher:
@@ -49,6 +88,8 @@ class LinkFetcher:
         # Jobs using or waiting on each lock
         self._domain_users: dict[str, int] = {}
         self._slots = asyncio.Semaphore(settings.fetch_parallel_jobs)
+        # POST /jobs/from-images and /jobs/{id}/pages/from-images
+        self.image_budget = HourlyBudget()
 
     def recover(self) -> int:
         """Fail fetches cut by a restart."""
@@ -150,7 +191,7 @@ class LinkFetcher:
     def _prepare(
         self, files: list[tuple[str, bytes]], failed: list[str], stitch: bool
     ) -> tuple[list[tuple[str, bytes]], int]:
-        valid = _valid_only(files)
+        valid = _valid_only(files, self.settings.max_image_pixels)
         skipped = len(failed) + len(files) - len(valid)
         if not valid:
             raise FetchError("Gambar chapter tidak bisa diunduh (situs menolak server). Pakai app atau ekstensi.")
@@ -158,8 +199,11 @@ class LinkFetcher:
             valid,
             max_total_bytes=self.settings.max_upload_mb * 1024 * 1024,
             max_pages=self.settings.max_pages_per_job,
+            max_pixels=self.settings.max_image_pixels,
         )
-        return (stitch_webtoon(pages) if stitch else pages), skipped
+        if stitch:
+            pages = stitch_webtoon(pages, max_group_pixels=self.settings.max_stitch_pixels)
+        return pages, skipped
 
     def _persist(self, job_id: str, pages: list[tuple[str, bytes]], skipped: int, title: str) -> None:
         with Session(self.db) as s:
@@ -172,6 +216,9 @@ class LinkFetcher:
                 job.fetch_error = f"{skipped} gambar gagal diunduh dan dilewati"
             if title:
                 job.name = title[:200]
+                series = series_title_for(None, title) if job.title_id is None else None
+                if series:
+                    job.title_id = get_or_create_title(s, series[:200]).id
             refresh_job_status(s, job)
             s.commit()
 
@@ -183,11 +230,11 @@ class LinkFetcher:
                 s.commit()
 
 
-def _valid_only(files: list[tuple[str, bytes]]) -> list[tuple[str, bytes]]:
+def _valid_only(files: list[tuple[str, bytes]], max_pixels: int) -> list[tuple[str, bytes]]:
     out = []
     for name, data in files:
         try:
-            validate_image(data, name)
+            validate_image(data, name, max_pixels=max_pixels)
         except UploadError:
             continue
         out.append((name, data))

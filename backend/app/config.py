@@ -52,6 +52,10 @@ class Settings(BaseSettings):
     llm_max_retries: int = Field(default=2, ge=0, description="Retries on invalid JSON")
     llm_timeout_seconds: float = 120.0
 
+    # Glossary per series
+    glossary_auto_learn: bool = Field(default=True, description="Keep the names the LLM uses as learned terms")
+    glossary_prompt_limit: int = Field(default=60, ge=0, description="Glossary terms per page prompt; 0: all")
+
     # Provider credentials
     anthropic_api_key: str | None = None
     openai_api_key: str | None = None
@@ -70,6 +74,14 @@ class Settings(BaseSettings):
     modal_idle_seconds: int = Field(default=120, ge=2, le=1200, description="Keep the GPU warm this long after a page")
     modal_fallback_local: bool = Field(default=True, description="Use the local CPU engine when Modal is unreachable")
 
+    # Next chapter made ahead
+    prefetch_enabled: bool = Field(default=True, description="Accept chapters made ahead (lowest priority)")
+    prefetch_max_queued: int = Field(default=2, ge=0, le=10, description="Unfinished chapters made ahead at once")
+    prefetch_quota_reserve: int = Field(
+        default=50, ge=0, description="With a daily limit, pages left for chapters being read before ahead ones wait"
+    )
+    prefetch_keep_days: int = Field(default=7, ge=0, description="Delete chapters made ahead and never opened; 0 keeps")
+
     # LLM quota
     daily_page_limit: int = Field(default=0, ge=0, description="Pages sent to the LLM per day; 0: no limit")
     daily_reset_hour_utc: int = Field(default=8, ge=0, le=23, description="Hour (UTC) the daily count resets")
@@ -84,6 +96,12 @@ class Settings(BaseSettings):
     # Server
     max_upload_mb: int = Field(default=200, ge=1, description="Max upload per job")
     max_pages_per_job: int = Field(default=500, ge=1)
+    max_image_megapixels: float = Field(
+        default=50, gt=0, description="Largest page (width x height, million pixels), checked before decoding"
+    )
+    max_stitch_megapixels: float = Field(
+        default=100, gt=0, description="Webtoon slices decoded at once when stitching; bigger groups are split"
+    )
     cors_origins: str = Field(default="*", description="Comma-separated web origins")
 
     # Fetch chapter from link
@@ -128,6 +146,14 @@ class Settings(BaseSettings):
     def model_dir(self) -> Path:
         """Engine model folder in use."""
         return Path(self.engine_model_dir) if self.engine_model_dir else BACKEND_DIR / "engine" / "models"
+
+    @property
+    def max_image_pixels(self) -> int:
+        return int(self.max_image_megapixels * 1_000_000)
+
+    @property
+    def max_stitch_pixels(self) -> int:
+        return int(self.max_stitch_megapixels * 1_000_000)
 
     @property
     def api_key_usable(self) -> bool:
