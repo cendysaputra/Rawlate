@@ -16,6 +16,7 @@ import os
 import pwd
 import stat
 import sys
+from collections.abc import MutableMapping
 from pathlib import Path
 
 APP_USER = "rawlate"
@@ -78,9 +79,22 @@ def hand_over(trees: list[Path], single: list[Path], uid: int, gid: int) -> None
                 _own(Path(folder) / name, uid, gid)
 
 
+def trust_platform_proxy(env: MutableMapping[str, str]) -> None:
+    """On Railway every request comes through its proxy: trust its X-Forwarded-For.
+
+    Anywhere else the variable stays unset, so uvicorn trusts 127.0.0.1 only and a
+    client that reaches the port directly cannot choose its own address.
+    """
+    if "FORWARDED_ALLOW_IPS" in env:
+        return
+    if any(env.get(name) for name in ("RAILWAY_ENVIRONMENT", "RAILWAY_ENVIRONMENT_NAME", "RAILWAY_PROJECT_ID")):
+        env["FORWARDED_ALLOW_IPS"] = "*"
+
+
 def main(argv: list[str]) -> None:
     if not argv:
         sys.exit("entrypoint: no command given")
+    trust_platform_proxy(os.environ)
     if os.geteuid() == 0 and os.environ.get("RAWLATE_RUN_AS_ROOT", "").strip().lower() not in ("1", "true", "yes"):
         try:
             user = pwd.getpwnam(APP_USER)

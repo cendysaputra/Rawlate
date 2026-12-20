@@ -7,10 +7,11 @@
 # written by older root containers included), then drops root. If it cannot,
 # it keeps running as root and logs why. RAWLATE_RUN_AS_ROOT=1 skips the switch.
 #
-# FORWARDED_ALLOW_IPS="*" makes uvicorn take the client address from the
-# proxy's X-Forwarded-For header (Railway), so the wrong-key limit is per
-# client. When the port is reachable without a proxy in front, set it to
-# 127.0.0.1 (uvicorn's default) so clients cannot pick their own address.
+# FORWARDED_ALLOW_IPS decides which proxies may give the client address in
+# X-Forwarded-For (used by the wrong-key limit). It is unset here, so uvicorn
+# trusts 127.0.0.1 only and clients cannot pick their own address. On Railway
+# entrypoint.py sets it to "*", because every request comes through Railway's
+# proxy. Behind another proxy, set it yourself.
 #
 # The engine (zyddnys/manga-image-translator) is fetched at the commit pinned
 # by the backend/engine submodule, so the image also builds on hosts that do
@@ -23,8 +24,7 @@ ARG ENGINE_REPO=https://github.com/zyddnys/manga-image-translator.git
 ARG ENGINE_REF=89d7a8ead7fc6f9b21236a6c51d3854ccfe0acbf
 ENV PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
-    HF_HUB_DISABLE_XET=1 \
-    FORWARDED_ALLOW_IPS="*"
+    HF_HUB_DISABLE_XET=1
 
 # Build and OpenCV deps
 RUN apt-get update \

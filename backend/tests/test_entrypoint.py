@@ -77,3 +77,15 @@ def test_main_stays_root_when_folders_cannot_be_handed_over(monkeypatch: pytest.
     entrypoint.os.environ["RAWLATE_RUN_AS_ROOT"] = "1"
     entrypoint.main(["uvicorn", "app.main:app"])
     assert calls == [("exec", ["uvicorn", "app.main:app"])]
+
+
+def test_proxy_header_is_trusted_only_on_railway() -> None:
+    env: dict[str, str] = {}
+    entrypoint.trust_platform_proxy(env)
+    assert "FORWARDED_ALLOW_IPS" not in env  # uvicorn default: 127.0.0.1
+    env = {"RAILWAY_PROJECT_ID": "abc"}
+    entrypoint.trust_platform_proxy(env)
+    assert env["FORWARDED_ALLOW_IPS"] == "*"
+    env = {"RAILWAY_PROJECT_ID": "abc", "FORWARDED_ALLOW_IPS": "10.0.0.1"}
+    entrypoint.trust_platform_proxy(env)
+    assert env["FORWARDED_ALLOW_IPS"] == "10.0.0.1"  # the owner's choice wins
