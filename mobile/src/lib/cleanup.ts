@@ -1,4 +1,3 @@
-import { Platform } from 'react-native';
 import { Image } from 'expo-image';
 import { Directory, File, Paths } from 'expo-file-system';
 
@@ -8,7 +7,6 @@ const TEMP_DIRS = ['browser', 'browser-result', 'shared'];
 
 /** Remove leftover temp files. */
 export function cleanTempFiles(): void {
-  if (Platform.OS === 'web') return;
   try {
     for (const name of TEMP_DIRS) {
       const dir = new Directory(Paths.cache, name);

@@ -42,6 +42,12 @@ async function tabState(): Promise<{ state: TabState; canToggle: boolean } | nul
   }
 }
 
+function showError(text: string): void {
+  statusEl.textContent = text;
+  statusEl.className = 'error';
+  mainEl.dataset.phase = 'error';
+}
+
 function render(r: { state: TabState; canToggle: boolean } | null): void {
   const s = r?.state ?? { phase: 'idle' as const };
   let text = PHASE_TEXT[s.phase];
@@ -49,6 +55,7 @@ function render(r: { state: TabState; canToggle: boolean } | null): void {
   if (s.message) text = s.phase === 'error' ? s.message : `${text} ${s.message}`;
   statusEl.textContent = text;
   statusEl.className = s.phase === 'error' ? 'error' : '';
+  mainEl.dataset.phase = s.phase;
   const busy = ['waking', 'scanning', 'downloading', 'uploading', 'translating'].includes(s.phase);
   bar.hidden = !(s.total && busy);
   fill.style.width = `${s.total ? Math.round(((s.done ?? 0) / s.total) * 100) : 0}%`;
@@ -68,8 +75,7 @@ async function inject(): Promise<boolean> {
     await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] });
     return true;
   } catch (e) {
-    statusEl.textContent = `Halaman ini tidak bisa diterjemahkan (${(e as Error).message}).`;
-    statusEl.className = 'error';
+    showError(`Halaman ini tidak bisa diterjemahkan (${(e as Error).message}).`);
     return false;
   }
 }
@@ -95,13 +101,11 @@ grantBtn.onclick = async () => {
   try {
     ok = await chrome.permissions.request({ origins: hostPermissionOrigins(blocked) });
   } catch (e) {
-    statusEl.textContent = `Izin gagal diminta: ${(e as Error).message}`;
-    statusEl.className = 'error';
+    showError(`Izin gagal diminta: ${(e as Error).message}`);
     return;
   }
   if (!ok) {
-    statusEl.textContent = 'Izin tidak diberikan.';
-    statusEl.className = 'error';
+    showError('Izin tidak diberikan.');
     return;
   }
   await start();

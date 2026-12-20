@@ -95,7 +95,7 @@ All endpoints except `/health` require the `X-API-Key` header.
 
 ### Fetch from a link (`app/services/fetcher/`)
 
-Fallback for the web version without the extension. Many sites block datacenter IPs or load images through JavaScript; for those sites the error message suggests the app or the extension.
+Used by `POST /jobs/from-url` and, for image lists, by `POST /jobs/from-images` (the app and extension send image URLs; the server downloads them). Many sites block datacenter IPs or load images through JavaScript; for those sites the error message suggests the app or the extension.
 
 - `guard.py`: only `http`/`https` on port 80/443, no user:pass, rejects `localhost`/`*.internal`/single-label names. The IP is checked **when the connection is opened** (a custom httpcore network backend), so redirects and DNS rebinding to private IPs, loopback, link-local (cloud metadata), CGNAT, or the Railway private network (IPv6 ULA) are rejected. Proxies from the environment are ignored.
 - `client.py`: redirects followed manually (max 5, each target checked again), size limits for HTML (`FETCH_MAX_HTML_MB`) and images, timeout (`FETCH_TIMEOUT_SECONDS`), browser User-Agent (`FETCH_USER_AGENT`), per-job cookies, `Referer` = chapter URL, limited parallel downloads (`FETCH_CONCURRENCY`) with a small delay per host, retry with backoff for 429/5xx, magic bytes check.
@@ -136,7 +136,6 @@ The queue, cache, quota, and storage stay on this server. Each page is sent to a
 - Images are served with `Cache-Control: immutable` (versioned URLs), so the app does not download the same page again.
 - App: temporary files are cleaned when the app opens; Settings → Storage → **Hapus cache gambar** (Clear image cache).
 - The Android release build uses minify + shrink resources. For a smaller personal APK, build a single architecture: `npx expo run:android --variant release -- -PreactNativeArchitectures=arm64-v8a`.
-- Web version (`npx expo export -p web`): about 1 MB transferred (gzip), split per screen.
 
 ## 4. Security
 
@@ -157,9 +156,9 @@ Expo SDK 58, expo-router, TypeScript.
 | Screen | Contents |
 |---|---|
 | Browser (start) | URL bar, history, bookmarks, popular sites; WebView with the **Terjemahkan halaman ini** (Translate this page) button. Web version: paste a chapter link, the server fetches it (`POST /jobs/from-url`). |
-| Library | All chapters, filter Diproses/Selesai/Offline (Processing/Done/Offline). |
+| Library | All chapters, filter Diproses/Selesai/Offline (Processing/Done/Offline). Grouped by series (chapter markers such as `Chapter 12`, `Ep. 5`, `12화` are dropped from the title); long-press a chapter or use a group's `…` menu to move or merge into folders kept on the device. |
 | Upload | Gallery or files, language, honorifics, SFX, webtoon stitching, title, instructions, font. |
-| Settings | Server URL, API key, LLM model, translation defaults, reader mode, glossary. |
+| Settings | Server URL, API key, LLM model, translation defaults, reader mode, browser ad blocking, glossary. |
 | Chapter | Per-page progress, retry, read, save offline, change font, delete. |
 | Reader | Webtoon, manga (right→left), book (left→right), zoom, original/translation toggle. |
 
@@ -169,13 +168,15 @@ How the browser works:
 3. If not, the app downloads the images with the page's `Referer` header. If that is refused, the bytes are taken from inside the page. The images are sent to the backend as a `source=browser` job.
 4. Each finished page replaces the image on the site right away. **Lihat asli** (View original) restores it.
 5. For sliced webtoons, the results are inserted after all pages finish.
+
+Ad blocking (`src/lib/adblock.ts`, on by default, **Blokir iklan** in Settings): pop-ups and moves to another site need a tap on a link, known ad hosts and `intent://` or store links are stopped, ad slots are hidden, and ad scripts and frames do not load. A notice offers to open a blocked page anyway. It does not touch `fetch` or images, so scanning and translating are unchanged.
 6. **Paged viewers** (manga that you swipe or click to change pages): after translation starts, the script watches the images on screen. Newly shown pages are sent automatically to the same job (`POST /jobs/{id}/pages`) and replaced in place, as long as the page address stays the same (query and hash may change). Pages already opened are not sent again. Viewers that redraw on one shared canvas are not detected yet.
 7. Pages laid out in one row are ordered from the right if the viewer is `direction: rtl`.
 
 Images or CBZ files shared from other apps go to the Upload screen; links open in the Browser.
 
 
-Translation results do not leave the app: screenshots, screen recording, and the recent apps preview are blocked (`expo-screen-capture`; Android and iOS 13+), the app has no download or share button, and translated images in the Browser cannot be saved with a long press. Offline copies are kept in the app's private storage. This does not apply to the web app and the extension, because browsers cannot block screenshots.
+Translation results do not leave the app: screenshots, screen recording, and the recent apps preview are blocked (`expo-screen-capture`; Android and iOS 13+), the app has no download or share button, and translated images in the Browser cannot be saved with a long press. Offline copies are kept in the app's private storage. This does not apply to the extension, because browsers cannot block screenshots.
 
 When the app opens, the splash screen shows the logo (`expo-splash-screen`, `assets/splash.png`) until the first screen is ready.
 
@@ -250,8 +251,8 @@ Unit tests: `python -m pytest` in `backend/` (needs the `engine` submodule and O
 
 Already tested automatically (without a device):
 - Chrome extension end-to-end with a fake backend and a hotlink-protected test site (`extension/e2e/run_e2e.py`): scan, download with Referer, AVIF conversion, image replacement, Lihat asli, API key not exposed to the page;
-- web version: paste link → server fetches → chapter done; internal links rejected;
-- Android and web bundles (`npx expo export`).
+- server link fetch: paste link → server fetches → chapter done; internal links rejected;
+- Android bundle (`npx expo export --platform android`).
 
 Not yet tested:
 - the app on a real phone (native WebView, share, offline, gestures);

@@ -7,7 +7,15 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 
 import { BrowserHome } from '@/components/BrowserHome';
 import { Body, Button, ErrorText, ProgressBar, Toggle, useColors } from '@/components/ui';
-import { WebViewCompat, type WebView, type WebViewMessageEvent, type WebViewNavigation } from '@/components/WebViewCompat';
+import {
+  WebViewCompat,
+  type ShouldStartLoadRequest,
+  type WebView,
+  type WebViewMessageEvent,
+  type WebViewNavigation,
+  type WebViewOpenWindowEvent,
+} from '@/components/WebViewCompat';
+import { buildAdblockScript, decideNavigation, decidePopup, GRACE_MS, type NavIntent } from '@/lib/adblock';
 import { addPages, api, ApiError, authHeaders, createJob, pageImageUrl, resultType, wakeServer } from '@/lib/api';
 import { clockTime } from '@/lib/format';
 import { hostOf, useBrowserData } from '@/lib/browserData';
@@ -72,72 +80,11 @@ function normalizeUrl(input: string): string {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** Built once per app run. */
+const ADBLOCK_SCRIPT = buildAdblockScript();
+
 export default function BrowserScreen() {
-  return Platform.OS === 'web' ? <WebPreviewBrowser /> : <NativeBrowser />;
-}
-
-/** Web: server fetches pasted links. */
-function WebPreviewBrowser() {
-  const data = useBrowserData();
-  const { settings } = useSettings();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [last, setLast] = useState<string | null>(null);
-
-  const submit = async (input: string) => {
-    const u = normalizeUrl(input);
-    if (u.startsWith(SEARCH_URL)) {
-      globalThis.open?.(u, '_blank');
-      return;
-    }
-    data.addHistory(u, '');
-    setLast(u);
-    setError(null);
-    if (!isConfigured(settings)) {
-      setError('Isi API key di Pengaturan dulu.');
-      return;
-    }
-    setBusy(true);
-    try {
-      const job = await api.fromUrl(settings, {
-        url: u,
-        source_lang: settings.sourceLang,
-        honorifics: settings.honorifics,
-        translate_sfx: settings.translateSfx,
-        font: settings.font || undefined,
-        model: settings.model || undefined,
-      });
-      router.push({ pathname: '/job/[id]', params: { id: job.id } });
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <BrowserHome
-      history={data.history}
-      bookmarks={data.bookmarks}
-      onOpen={(input) => void submit(input)}
-      onClearHistory={data.clearHistory}
-      topInset={0}
-      placeholder="Tempel link chapter untuk diterjemahkan"
-      notice={
-        <View style={{ gap: 6 }}>
-          <Body muted>
-            {busy
-              ? 'Mengirim link ke server…'
-              : 'Versi web: tempel link chapter.'}
-          </Body>
-          <ErrorText>{error}</ErrorText>
-          {last && error ? (
-            <Button title="Buka situs di tab baru" kind="secondary" small onPress={() => globalThis.open?.(last, '_blank')} />
-          ) : null}
-        </View>
-      }
-    />
-  );
+  return <NativeBrowser />;
 }
 
 function NativeBrowser() {
@@ -176,8 +123,69 @@ function NativeBrowser() {
   const monitoring = useRef(false);
   const moreQueue = useRef<Promise<void>>(Promise.resolve());
   const configured = isConfigured(settings);
+  const adBlock = settings.adBlock;
+  /** Recent taps and typed addresses */
+  const intents = useRef<NavIntent[]>([]);
+  /** Redirects allowed until */
+  const graceUntil = useRef(0);
+  const graceSetAt = useRef(0);
+  const [blocked, setBlocked] = useState<{ url: string; host: string } | null>(null);
+  const blockedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const inject = (js: string) => webRef.current?.injectJavaScript(js);
+
+  /** The user asked for this page. */
+  const allowNext = (target?: string) => {
+    const now = Date.now();
+    if (target) intents.current = [...intents.current.filter((i) => now - i.at < 10000), { url: target, at: now }];
+    graceUntil.current = now + GRACE_MS;
+    graceSetAt.current = now;
+  };
+
+  const showBlocked = (target: string) => {
+    let host = target;
+    try {
+      host = new URL(target).host;
+    } catch {
+      // keep raw
+    }
+    setBlocked({ url: target, host });
+    if (blockedTimer.current) clearTimeout(blockedTimer.current);
+    blockedTimer.current = setTimeout(() => setBlocked(null), 4000);
+  };
+
+  useEffect(
+    () => () => {
+      if (blockedTimer.current) clearTimeout(blockedTimer.current);
+    },
+    [],
+  );
+
+  const onShouldStart = (req: ShouldStartLoadRequest): boolean => {
+    const now = Date.now();
+    const decision = decideNavigation({
+      url: req.url,
+      currentUrl: navRef.current?.url ?? null,
+      isTopFrame: req.isTopFrame,
+      intents: intents.current,
+      graceUntil: graceUntil.current,
+      now,
+    });
+    if (decision.allow) {
+      if (decision.trusted) allowNext();
+      return true;
+    }
+    // Only real page moves get a notice
+    if (decision.reason === 'redirect' && req.isTopFrame !== false) showBlocked(req.url);
+    return false;
+  };
+
+  const onOpenWindow = (event: WebViewOpenWindowEvent) => {
+    const target = event.nativeEvent.targetUrl;
+    if (!decidePopup(target, navRef.current?.url ?? null, intents.current, Date.now())) return;
+    allowNext(target);
+    inject(`window.location.href = ${JSON.stringify(target)}; true;`);
+  };
 
   /** Stop the current run and its page work. */
   const stopRun = () => {
@@ -196,6 +204,7 @@ function NativeBrowser() {
 
   const open = (input: string) => {
     const u = normalizeUrl(input);
+    allowNext(u);
     cancel();
     setUrl(u);
     setAddress(u);
@@ -568,6 +577,11 @@ function NativeBrowser() {
       if (msg.id === scanSeq.current) onMorePages(msg.images, msg.pageUrl);
       return;
     }
+    if (msg.type === 'intent') {
+      const now = Date.now();
+      intents.current = [...intents.current.filter((i) => now - i.at < 10000), { url: msg.url, at: now }];
+      return;
+    }
     if (msg.type === 'meta') {
       // Current page only
       if (msg.url === navRef.current?.url) data.setMeta(msg.url, msg.title, msg.image);
@@ -608,6 +622,8 @@ function NativeBrowser() {
       setNextUrl(null);
     }
     setNav(n);
+    // Load done: redirect window over
+    if (!n.loading && Date.now() - graceSetAt.current > 1500) graceUntil.current = 0;
     if (!n.loading) {
       setAddress(n.url);
       data.addHistory(n.url, n.title);
@@ -657,7 +673,14 @@ function NativeBrowser() {
                 style={[styles.addressInput, { color: c.text, textAlign: editing ? 'left' : 'center' }]}
               />
               <Pressable
-                onPress={() => (nav?.loading ? webRef.current?.stopLoading() : webRef.current?.reload())}
+                onPress={() => {
+                  if (nav?.loading) {
+                    webRef.current?.stopLoading();
+                    return;
+                  }
+                  allowNext();
+                  webRef.current?.reload();
+                }}
                 hitSlop={8}
                 accessibilityLabel={nav?.loading ? 'Berhenti' : 'Muat ulang'}
               >
@@ -671,7 +694,10 @@ function NativeBrowser() {
             style={{ flex: 1 }}
             onMessage={onMessage}
             onNavigationStateChange={onNavigation}
-            setSupportMultipleWindows={false}
+            setSupportMultipleWindows={adBlock}
+            injectedJavaScriptBeforeContentLoaded={adBlock ? ADBLOCK_SCRIPT : undefined}
+            onShouldStartLoadWithRequest={adBlock ? onShouldStart : undefined}
+            onOpenWindow={adBlock ? onOpenWindow : undefined}
             allowsBackForwardNavigationGestures
             sharedCookiesEnabled
             thirdPartyCookiesEnabled
@@ -680,6 +706,26 @@ function NativeBrowser() {
             mediaPlaybackRequiresUserAction
             pullToRefreshEnabled
           />
+          {blocked ? (
+            <View style={[styles.blocked, { backgroundColor: c.card, borderColor: c.border }]}>
+              <Ionicons name="shield-checkmark-outline" size={16} color={c.muted} />
+              <Body muted style={{ flex: 1, fontSize: 13 }}>
+                Pindah ke {blocked.host} diblokir
+              </Body>
+              <Pressable
+                onPress={() => {
+                  const target = blocked.url;
+                  setBlocked(null);
+                  allowNext(target);
+                  inject(`window.location.href = ${JSON.stringify(target)}; true;`);
+                }}
+                hitSlop={8}
+                accessibilityLabel={`Buka ${blocked.host}`}
+              >
+                <Body style={{ fontSize: 13, fontWeight: '600' }}>Buka</Body>
+              </Pressable>
+            </View>
+          ) : null}
           <StatusPanel
             phase={phase}
             error={error}
@@ -708,8 +754,24 @@ function NativeBrowser() {
       )}
 
       <View style={[styles.toolbar, { paddingBottom: insets.bottom ? 4 : 8, backgroundColor: c.bg, borderColor: c.border }]}>
-        <ToolButton icon="chevron-back" label="Kembali" disabled={!nav?.canGoBack || url === null} onPress={() => webRef.current?.goBack()} />
-        <ToolButton icon="chevron-forward" label="Maju" disabled={!nav?.canGoForward || url === null} onPress={() => webRef.current?.goForward()} />
+        <ToolButton
+          icon="chevron-back"
+          label="Kembali"
+          disabled={!nav?.canGoBack || url === null}
+          onPress={() => {
+            allowNext();
+            webRef.current?.goBack();
+          }}
+        />
+        <ToolButton
+          icon="chevron-forward"
+          label="Maju"
+          disabled={!nav?.canGoForward || url === null}
+          onPress={() => {
+            allowNext();
+            webRef.current?.goForward();
+          }}
+        />
         <ToolButton
           icon={bookmarked ? 'bookmark' : 'bookmark-outline'}
           label="Bookmark"
@@ -875,6 +937,19 @@ const styles = StyleSheet.create({
   },
   addressInput: { flex: 1, paddingVertical: 9, fontSize: 14, fontWeight: '500' },
   iconBtn: { minWidth: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
+  blocked: {
+    position: 'absolute',
+    left: 12,
+    right: 12,
+    bottom: 120,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
   panel: { paddingHorizontal: 10, paddingVertical: 8, gap: 6, borderTopWidth: StyleSheet.hairlineWidth },
   toolbar: {
     flexDirection: 'row',

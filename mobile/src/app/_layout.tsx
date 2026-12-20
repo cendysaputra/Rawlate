@@ -16,7 +16,7 @@ function RootStack() {
   return (
     <>
       <StatusBar style="auto" />
-      {Platform.OS !== 'web' ? <ShareHandler /> : null}
+      <ShareHandler />
       <Stack
         screenOptions={{
           headerStyle: { backgroundColor: c.card },
@@ -43,7 +43,6 @@ SplashScreen.setOptions({ fade: true, duration: 250 });
 export default function RootLayout() {
   // Translated pages stay in the app: no screenshots, recordings, or app switcher preview
   useEffect(() => {
-    if (Platform.OS === 'web') return;
     ScreenCapture.preventScreenCaptureAsync().catch(() => {});
     if (Platform.OS === 'ios') ScreenCapture.enableAppSwitcherProtectionAsync().catch(() => {});
   }, []);

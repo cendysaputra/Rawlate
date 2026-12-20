@@ -1,19 +1,18 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, FlatList, Platform, StyleSheet, Text, View } from 'react-native';
+import { Alert, FlatList, StyleSheet, Text, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 
 import { Badge, Body, Button, Card, Chips, ErrorText, Label, ProgressBar, Screen, statusColor, useColors } from '@/components/ui';
 import { api, LANG_LABELS, STATUS_LABELS } from '@/lib/api';
 import { clockTime } from '@/lib/format';
 import { usePolling } from '@/lib/hooks';
-import { deleteOffline, offlineSupported, readOffline, saveOffline, type OfflineMeta } from '@/lib/offline';
+import { deleteOffline, readOffline, saveOffline, type OfflineMeta } from '@/lib/offline';
 import { useSettings } from '@/lib/settings';
 import type { Job, PageInfo } from '@/lib/types';
 
 const busyJob = (j?: Job) => !j || j.status === 'queued' || j.status === 'processing' || !!j.pages?.some((p) => p.rerender_pending);
 
 function confirm(title: string, message: string): Promise<boolean> {
-  if (Platform.OS === 'web') return Promise.resolve(globalThis.confirm?.(`${title}\n\n${message}`) ?? true);
   return new Promise((resolve) =>
     Alert.alert(title, message, [
       { text: 'Batal', style: 'cancel', onPress: () => resolve(false) },
@@ -139,15 +138,13 @@ export default function JobScreen() {
               />
             </View>
             <View style={styles.actions}>
-              {offlineSupported ? (
-                <Button
-                  title={savingOffline ? `Menyimpan ${savingOffline}` : offline ? 'Hapus offline' : 'Simpan offline'}
-                  kind="secondary"
-                  onPress={toggleOffline}
-                  disabled={!!savingOffline || (!offline && job.done_pages === 0)}
-                  style={{ flex: 1 }}
-                />
-              ) : null}
+              <Button
+                title={savingOffline ? `Menyimpan ${savingOffline}` : offline ? 'Hapus offline' : 'Simpan offline'}
+                kind="secondary"
+                onPress={toggleOffline}
+                disabled={!!savingOffline || (!offline && job.done_pages === 0)}
+                style={{ flex: 1 }}
+              />
               <Button title="Hapus" kind="danger" onPress={remove} style={{ flex: 1 }} />
             </View>
             {offline ? <Body muted>Tersimpan offline {new Date(offline.savedAt).toLocaleString()}.</Body> : null}

@@ -13,6 +13,8 @@ export interface Settings {
   model: string;
   font: string;
   readerMode: ReaderMode;
+  /** In-app browser ad blocking */
+  adBlock: boolean;
 }
 
 /** Rawlate backend on Railway. Used when no address has been saved. */
@@ -27,6 +29,7 @@ export const DEFAULT_SETTINGS: Settings = {
   model: '',
   font: '',
   readerMode: 'vertical',
+  adBlock: true,
 };
 
 const STORAGE_KEY = 'rawlate.settings';

@@ -1,4 +1,3 @@
-import { Platform } from 'react-native';
 import { Directory, File, Paths } from 'expo-file-system';
 
 import { authHeaders, pageImageUrl, resultType } from './api';
@@ -13,8 +12,6 @@ export interface OfflineMeta {
   /** page → file */
   files: Record<number, string>;
 }
-
-export const offlineSupported = Platform.OS !== 'web';
 
 function rootDir(): Directory {
   const dir = new Directory(Paths.document, 'offline');
@@ -31,7 +28,6 @@ function pad(n: number): string {
 }
 
 export async function readOffline(jobId: string): Promise<OfflineMeta | null> {
-  if (!offlineSupported) return null;
   const meta = new File(jobDir(jobId), 'meta.json');
   if (!meta.exists) return null;
   try {
@@ -47,7 +43,6 @@ export function offlinePageUri(jobId: string, meta: OfflineMeta, index: number):
 }
 
 export async function listOffline(): Promise<OfflineMeta[]> {
-  if (!offlineSupported) return [];
   const out: OfflineMeta[] = [];
   for (const entry of rootDir().list()) {
     if (entry instanceof Directory) {
@@ -64,7 +59,6 @@ export async function saveOffline(
   job: Job,
   onProgress?: (done: number, total: number) => void,
 ): Promise<OfflineMeta> {
-  if (!offlineSupported) throw new Error('Simpan offline hanya tersedia di aplikasi HP');
   const pages = (job.pages ?? []).filter((p) => p.status === 'done');
   const dir = jobDir(job.id);
   if (dir.exists) dir.delete();
@@ -88,7 +82,6 @@ export async function saveOffline(
 }
 
 export function deleteOffline(jobId: string): void {
-  if (!offlineSupported) return;
   const dir = jobDir(jobId);
   if (dir.exists) dir.delete();
 }
