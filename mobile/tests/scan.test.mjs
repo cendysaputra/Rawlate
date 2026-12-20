@@ -25,6 +25,13 @@ test('junk images', () => {
   assert.equal(scan.isJunkImage('https://s.test/uploads/ch1/01.jpg'), false);
   assert.equal(scan.isJunkImage('https://pagead2.googlesyndication.com/x.jpg'), true);
   assert.equal(scan.isJunkImage('https://s.test/a.jpg', 'wp-post-image avatar'), true);
+  // A file is junk by its last word, so a title that starts with one stays a page
+  for (const page of ['ad-astra-001.jpg', 'avatar-the-last-airbender_03.jpg', 'icon-of-sin-12.webp']) {
+    assert.equal(scan.isJunkImage(`https://s.test/uploads/${page}`), false, page);
+  }
+  for (const junk of ['site-logo.png', 'banner-728x90.jpg', 'logo-dark@2x.png', 'ad_1.gif', 'ko-fi.png', 'top-banner-new.jpg']) {
+    assert.equal(scan.isJunkImage(`https://s.test/uploads/${junk}`), true, junk);
+  }
 });
 
 test('normalize source url', () => {

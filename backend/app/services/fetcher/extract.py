@@ -27,6 +27,17 @@ JUNK_RE = re.compile(
     r"|gravatar|discord|patreon|ko-?fi|paypal|facebook|twitter|social)([\W_]|$)",
     re.IGNORECASE,
 )
+# One junk word, and words that only describe it ("banner-top", "logo-dark")
+JUNK_WORD_RE = re.compile(
+    r"^(logo|icon|favicon|avatar|banner|ads?|advert\w*|sponsor\w*|promo|thumb(nail)?s?|emoji|badge|button"
+    r"|gravatar|discord|patreon|kofi|paypal|facebook|twitter|social)$",
+    re.IGNORECASE,
+)
+JUNK_QUALIFIER_RE = re.compile(
+    r"^(top|bottom|left|right|side|header|footer|small|large|big|mobile|desktop|dark|light|new|img|image)$",
+    re.IGNORECASE,
+)
+FILE_EXT_RE = re.compile(r"\.[a-z0-9]+$", re.IGNORECASE)
 JUNK_DIR_RE = re.compile(
     r"^(ads?|adverts?|advertising|banners?|icons?|logos?|avatars?|emojis?|badges?|buttons?|sponsors?|promos?"
     r"|thumbs?|thumbnails?|social)$",
@@ -56,8 +67,18 @@ TITLE_START_RE = re.compile(r"<title", re.IGNORECASE)
 TITLE_END_RE = re.compile(r"</title>", re.IGNORECASE)
 
 
+def is_junk_file(file: str) -> bool:
+    """File named like junk: its last word is a junk word ("site-logo.png").
+
+    A title that only starts with one ("ad-astra-001.jpg") is a page.
+    """
+    stem = re.sub(r"ko-fi", "kofi", FILE_EXT_RE.sub("", file), flags=re.IGNORECASE)
+    words = [w for w in re.split(r"[^a-zA-Z]+", stem) if len(w) > 1 and not JUNK_QUALIFIER_RE.match(w)]
+    return bool(words) and bool(JUNK_WORD_RE.match(words[-1]))
+
+
 def is_junk_image(src: str, hint: str = "") -> bool:
-    """Ad, logo or icon."""
+    """Ad, logo or icon. `hint` is the element's id and class, never its alt text."""
     path = src
     try:
         parts = urlsplit(src)
@@ -68,7 +89,7 @@ def is_junk_image(src: str, hint: str = "") -> bool:
     except ValueError:
         pass
     *folders, file = path.split("/")
-    return bool(JUNK_RE.search(file) or any(JUNK_DIR_RE.match(f) for f in folders) or JUNK_RE.search(hint))
+    return bool(is_junk_file(file) or any(JUNK_DIR_RE.match(f) for f in folders) or JUNK_RE.search(hint))
 
 
 def lazy_value_ok(attr: str, v: str) -> bool:

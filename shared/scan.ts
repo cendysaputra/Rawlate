@@ -21,7 +21,7 @@ export interface Candidate {
   top: number;
   left: number;
   hidden?: boolean;
-  /** id/class/alt text */
+  /** id/class */
   hint?: string;
 }
 
@@ -52,7 +52,25 @@ const JUNK_HOST_RE = /(doubleclick|googlesyndication|adservice|adnxs|exoclick|ju
 const JUNK_DIR_RE =
   /^(ads?|adverts?|advertising|banners?|icons?|logos?|avatars?|emojis?|badges?|buttons?|sponsors?|promos?|thumbs?|thumbnails?|social)$/i;
 
-/** Ad, logo or icon. */
+// One junk word, and words that only describe it ("banner-top", "logo-dark")
+const JUNK_WORD_RE =
+  /^(logo|icon|favicon|avatar|banner|ads?|advert\w*|sponsor\w*|promo|thumb(nail)?s?|emoji|badge|button|gravatar|discord|patreon|kofi|paypal|facebook|twitter|social)$/i;
+const JUNK_QUALIFIER_RE = /^(top|bottom|left|right|side|header|footer|small|large|big|mobile|desktop|dark|light|new|img|image)$/i;
+
+/**
+ * File named like junk: its last word is a junk word ("site-logo.png"). A title that
+ * only starts with one ("ad-astra-001.jpg", "avatar-the-last-airbender_03.jpg") is a page.
+ */
+function isJunkFile(file: string): boolean {
+  const words = file
+    .replace(/\.[a-z0-9]+$/i, '')
+    .replace(/ko-fi/gi, 'kofi')
+    .split(/[^a-z]+/i)
+    .filter((w) => w.length > 1 && !JUNK_QUALIFIER_RE.test(w));
+  return words.length > 0 && JUNK_WORD_RE.test(words[words.length - 1]);
+}
+
+/** Ad, logo or icon. `hint` is the element's id and class, never its alt text. */
 export function isJunkImage(src: string, hint = ''): boolean {
   let path = src;
   try {
@@ -64,7 +82,7 @@ export function isJunkImage(src: string, hint = ''): boolean {
   }
   const segments = path.split('/');
   const file = segments.pop() ?? '';
-  return JUNK_RE.test(file) || segments.some((s) => JUNK_DIR_RE.test(s)) || JUNK_RE.test(hint);
+  return isJunkFile(file) || segments.some((s) => JUNK_DIR_RE.test(s)) || JUNK_RE.test(hint);
 }
 
 /** Chapter images, in reading order. */
@@ -828,7 +846,8 @@ export async function scanDocument(win: Window, doc: Document, opts: ScanOptions
       top: rect.top + win.scrollY,
       left: rect.left,
       hidden: style.display === 'none' || style.visibility === 'hidden' || rect.width === 0,
-      hint: `${img.id} ${typeof img.className === 'string' ? img.className : ''} ${img.alt}`.slice(0, 200),
+      // No alt text: it holds the series title ("Avatar ch. 5 page 3")
+      hint: `${img.id} ${typeof img.className === 'string' ? img.className : ''}`.slice(0, 200),
     };
   });
   const groups: PageImage[][] = [pickChapterImages(candidates).map((k) => all[k])];

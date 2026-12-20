@@ -112,6 +112,11 @@ def test_srcset_and_junk() -> None:
     assert is_junk_image("https://s.test/img/logo.png")
     assert not is_junk_image("https://s.test/uploads/ch1/01.jpg")
     assert is_junk_image("https://pagead2.googlesyndication.com/x.jpg")
+    # A file is junk by its last word, so a title that starts with one stays a page
+    for page in ("ad-astra-001.jpg", "avatar-the-last-airbender_03.jpg", "icon-of-sin-12.webp"):
+        assert not is_junk_image(f"https://s.test/uploads/{page}"), page
+    for junk in ("site-logo.png", "banner-728x90.jpg", "logo-dark@2x.png", "ad_1.gif", "ko-fi.png", "top-banner-new.jpg"):
+        assert is_junk_image(f"https://s.test/uploads/{junk}"), junk
 
 
 # --- SSRF guard ---
