@@ -140,8 +140,13 @@ async def create(
             raise HTTPException(413, f"Upload exceeds {settings.max_upload_mb} MB")
         raw.append((f.filename or "page.png", data))
     try:
-        pages = collect_pages(
-            raw, max_total_bytes=limit, max_pages=settings.max_pages_per_job, max_pixels=settings.max_image_pixels
+        # Unzip, verify and hash off the event loop: a large CBZ takes seconds
+        pages = await run_in_threadpool(
+            collect_pages,
+            raw,
+            max_total_bytes=limit,
+            max_pages=settings.max_pages_per_job,
+            max_pixels=settings.max_image_pixels,
         )
     except UploadError as e:
         raise HTTPException(422, str(e)) from e
@@ -398,8 +403,13 @@ async def add_pages_upload(
             raise HTTPException(413, f"Upload exceeds {settings.max_upload_mb} MB")
         raw.append((f.filename or "page.png", data))
     try:
-        pages = collect_pages(
-            raw, max_total_bytes=limit, max_pages=settings.max_pages_per_job, max_pixels=settings.max_image_pixels
+        # Unzip, verify and hash off the event loop: a large CBZ takes seconds
+        pages = await run_in_threadpool(
+            collect_pages,
+            raw,
+            max_total_bytes=limit,
+            max_pages=settings.max_pages_per_job,
+            max_pixels=settings.max_image_pixels,
         )
     except UploadError as e:
         raise HTTPException(422, str(e)) from e
