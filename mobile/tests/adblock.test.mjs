@@ -4,7 +4,7 @@ import vm from 'node:vm';
 
 import { loadTs } from './load.mjs';
 
-const { buildAdblockScript, decideNavigation, decidePopup, isAdUrl, siteOf, GRACE_MS, INTENT_MS } = await loadTs(
+const { AD_SELECTORS, buildAdblockScript, decideNavigation, decidePopup, isAdUrl, isWebNavigation, siteOf, GRACE_MS, INTENT_MS } = await loadTs(
   '../src/lib/adblock.ts',
 );
 const { parsePageMessage } = await loadTs('../src/lib/browserScript.ts');
@@ -60,6 +60,21 @@ test('app-store and intent schemes are blocked, about and data pass', () => {
   assert.deepEqual(decideNavigation({ ...base, url: 'intent://x#Intent;end' }), { allow: false, reason: 'scheme' });
   assert.deepEqual(decideNavigation({ ...base, url: 'market://details?id=x' }), { allow: false, reason: 'scheme' });
   assert.equal(decideNavigation({ ...base, url: 'about:blank' }).allow, true);
+});
+
+test('only web pages load, with or without ad blocking', () => {
+  for (const url of ['https://komik.test/ch/2', 'http://komik.test/', 'about:blank', 'blob:https://komik.test/x']) {
+    assert.equal(isWebNavigation(url), true, url);
+  }
+  for (const url of ['rawlate://glossary/1', 'tel:112', 'market://details?id=x', 'intent://x#Intent;end', 'file:///sdcard/a']) {
+    assert.equal(isWebNavigation(url), false, url);
+  }
+});
+
+test('the ads. iframe rule names a host label', () => {
+  assert.ok(AD_SELECTORS.includes('iframe[src*="//ads."]'));
+  // "uploads." and "downloads." hold "ads." too
+  assert.equal(AD_SELECTORS.includes('iframe[src*="ads."]'), false);
 });
 
 test('frames load from other sites unless ads', () => {

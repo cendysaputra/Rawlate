@@ -139,7 +139,9 @@ export const AD_SELECTORS: readonly string[] = [
   '.floating-ads',
   '.ad-sticky',
   '#ad-sticky',
-  'iframe[src*="ads."]',
+  // "ads." as a host label, not the end of "uploads." or "downloads."
+  'iframe[src*="//ads."]',
+  'iframe[src*=".ads."]',
   'iframe[id^="aswift_"]',
 ];
 
@@ -214,6 +216,11 @@ export const INTENT_MS = 4000;
 export const GRACE_MS = 10000;
 
 const PASS_SCHEMES = /^(about|data|blob|javascript):/i;
+
+/** A navigation the in-app browser may load: web pages and in-page schemes, never another app's. */
+export function isWebNavigation(url: string): boolean {
+  return PASS_SCHEMES.test(url) || /^https?:\/\//i.test(url);
+}
 
 /** Decide one navigation while blocking is on. */
 export function decideNavigation(check: NavCheck): NavDecision {

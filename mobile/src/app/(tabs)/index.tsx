@@ -17,7 +17,7 @@ import {
   type WebViewOpenWindowEvent,
   type WebViewScrollEvent,
 } from '@/components/WebViewCompat';
-import { buildAdblockScript, decideNavigation, decidePopup, GRACE_MS, type NavIntent } from '@/lib/adblock';
+import { buildAdblockScript, decideNavigation, decidePopup, GRACE_MS, isWebNavigation, type NavIntent } from '@/lib/adblock';
 import { addPages, api, ApiError, authHeaders, createJob, pageImageUrl, resultType, wakeServer } from '@/lib/api';
 import {
   cachedChapterByJob,
@@ -84,6 +84,15 @@ function samePath(a: string, b: string): boolean {
     const x = new URL(a);
     const y = new URL(b);
     return x.origin === y.origin && x.pathname === y.pathname;
+  } catch {
+    return false;
+  }
+}
+
+/** Same site (host), whatever the page. */
+function sameHost(a: string, b: string): boolean {
+  try {
+    return new URL(a).host === new URL(b).host;
   } catch {
     return false;
   }
@@ -208,6 +217,10 @@ function NativeBrowser() {
   );
 
   const onShouldStart = (req: ShouldStartLoadRequest): boolean => {
+    // Only web pages load here. A page must not hand the reader to another app
+    // (rawlate://, tel:, market://) on its own: the WebView would open those itself.
+    if (!isWebNavigation(req.url)) return false;
+    if (!adBlock) return true;
     const now = Date.now();
     const decision = decideNavigation({
       url: req.url,
@@ -252,6 +265,10 @@ function NativeBrowser() {
     const u = normalizeUrl(input);
     allowNext(u);
     cancel();
+    // Same address as the last one opened: the source does not change, so move the page itself
+    if (u === url && navRef.current && navRef.current.url !== u) {
+      inject(`window.location.href = ${JSON.stringify(u)}; true;`);
+    }
     setUrl(u);
     setAddress(u);
   };
@@ -528,6 +545,12 @@ function NativeBrowser() {
       } catch (e) {
         if (token !== run.current) return;
         setError((e as Error).message);
+        // Job deleted or key refused: asking again changes nothing
+        if (e instanceof ApiError && (e.status === 401 || e.status === 404)) {
+          stopRun();
+          setPhase({ kind: 'idle' });
+          return;
+        }
         await sleep(4000);
       }
     }
@@ -734,14 +757,23 @@ function NativeBrowser() {
     if (msg.type !== 'scan') return;
     const current = phaseRef.current;
     if (current.kind !== 'scanning' || msg.id !== scanSeq.current) return; // stale scan
+    // The chapter URL is the key of the saved translations: a page may not name another site's chapter
+    const here = navRef.current?.url;
+    if (!here || !sameHost(msg.pageUrl, here)) {
+      setError('Halaman ini tidak bisa dipindai.');
+      setPhase({ kind: 'idle' });
+      return;
+    }
+    // Next chapter on the same site only (the scanner's own rule)
+    const next = msg.nextUrl && sameHost(msg.nextUrl, msg.pageUrl) ? msg.nextUrl : undefined;
     const scan: Scan = {
       images: msg.images,
       pageUrl: msg.pageUrl,
       title: msg.title,
       userAgent: msg.userAgent,
-      nextUrl: msg.nextUrl,
+      nextUrl: next,
     };
-    setNextUrl(msg.nextUrl ?? null);
+    setNextUrl(next ?? null);
     userAgent.current = msg.userAgent;
     if (msg.images.length < 1) {
       setError('Gambar chapter tidak ditemukan.');
@@ -755,7 +787,8 @@ function NativeBrowser() {
 
   const onNavigation = (n: WebViewNavigation) => {
     const prev = navRef.current;
-    if (n.loading && prev && n.url !== prev.url) {
+    // A new page, or the same one loading again (reload): its translations are gone
+    if (n.loading && prev && (n.url !== prev.url || !prev.loading)) {
       stopRun(); // cancel old run
       setPhase({ kind: 'idle' });
       setNextUrl(null);
@@ -925,7 +958,9 @@ function NativeBrowser() {
               setSupportMultipleWindows={adBlock}
               injectedJavaScriptBeforeContentLoaded={adBlock ? ADBLOCK_SCRIPT : undefined}
               injectedJavaScript={TAP_SCRIPT}
-              onShouldStartLoadWithRequest={adBlock ? onShouldStart : undefined}
+              // Every scheme reaches onShouldStart; outside the list the WebView opens the URL in another app
+              originWhitelist={['*']}
+              onShouldStartLoadWithRequest={onShouldStart}
               onOpenWindow={adBlock ? onOpenWindow : undefined}
               allowsBackForwardNavigationGestures
               sharedCookiesEnabled
@@ -1222,7 +1257,7 @@ function DockAction({
         <Pill title="Terjemahkan" icon="language-outline" primary onPress={onScan} />
       );
     case 'scanning':
-      return <DockStatus text="Mencari gambar…" />;
+      return <DockStatus text="Mencari gambar…" onCancel={onCancel} />;
     case 'waking':
       return <DockStatus text="Server bangun…" onCancel={onCancel} />;
     case 'found':
@@ -1235,7 +1270,7 @@ function DockAction({
       return <DockStatus text={phase.progress >= 1 ? 'Menunggu server…' : `Kirim ${Math.round(phase.progress * 100)}%`} />;
     case 'translating': {
       const j = phase.job;
-      return <DockStatus text={`Terjemah ${j.done_pages + j.failed_pages}/${j.total_pages}`} />;
+      return <DockStatus text={`Terjemah ${j.done_pages + j.failed_pages}/${j.total_pages}`} onCancel={onCancel} />;
     }
     case 'done': {
       const j = phase.job;

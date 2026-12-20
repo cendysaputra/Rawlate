@@ -24,6 +24,8 @@ export interface WebViewCompatProps {
   injectedJavaScriptBeforeContentLoaded?: string;
   injectedJavaScript?: string;
   onScroll?: (event: WebViewScrollEvent) => void;
+  /** Origins the WebView asks onShouldStartLoadWithRequest about; any other URL it opens in another app */
+  originWhitelist?: string[];
   onShouldStartLoadWithRequest?: (event: ShouldStartLoadRequest) => boolean;
   onOpenWindow?: (event: WebViewOpenWindowEvent) => void;
 }
