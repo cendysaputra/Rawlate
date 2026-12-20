@@ -12,11 +12,19 @@ import {
   type PageImage,
   type ScannedImage,
 } from '../../shared/scan';
-import { PORT_NAME, type BgToPage, type PageToBg, type TabCommand, type TabState, base64Bytes } from './protocol';
+import {
+  PORT_NAME,
+  type BgToPage,
+  type PageToBg,
+  type TabCommand,
+  type TabState,
+  base64Bytes,
+  looksLikeChapter,
+} from './protocol';
 
 declare const __FIREFOX__: boolean;
 
-const AUTO_MIN_IMAGES = 2;
+const AUTO_MIN_IMAGES = 3;
 const g = globalThis as unknown as { __rawlateExt?: boolean };
 
 if (!g.__rawlateExt) {
@@ -248,8 +256,13 @@ function main(): void {
     });
   }
 
-  async function start(isAuto: boolean): Promise<void> {
+  async function start(isAuto: boolean, force = false): Promise<void> {
     if (busy()) return;
+    if (isAuto && !looksLikeChapter(location.href, document.title)) {
+      // Listing or home page: no sweep, no upload; the button stays for a manual start
+      render();
+      return;
+    }
     hidden = false;
     restoreImages(imgs, inserted);
     results.forEach(revoke);
@@ -278,6 +291,7 @@ function main(): void {
         title: r.title,
         images,
         nextUrl: r.nextUrl ?? undefined,
+        force,
       } satisfies PageToBg);
     } catch (e) {
       setState({ phase: 'error', message: String((e as Error)?.message ?? e) });
@@ -336,7 +350,7 @@ function main(): void {
     if (cmd.type === 'get-state') {
       sendResponse({ state, canToggle: results.size > 0 });
     } else if (cmd.type === 'start') {
-      void start(false);
+      void start(false, cmd.force === true);
       sendResponse({ ok: true });
     } else if (cmd.type === 'toggle') {
       toggle();

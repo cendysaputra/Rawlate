@@ -132,7 +132,9 @@ async function fetchDirect(src: string, signal: AbortSignal): Promise<Blob> {
   const timer = setTimeout(() => controller.abort(), 45000);
   try {
     const res = await fetch(src, {
-      credentials: 'include',
+      // No cookies: a page chooses these URLs, and the result goes back to that page.
+      // Cookie-gated images still load through the in-page fallback, under the page's own CORS.
+      credentials: 'omit',
       signal: AbortSignal.any([controller.signal, signal]),
       headers: { Accept: 'image/avif,image/webp,image/*,*/*;q=0.8' },
     });
@@ -303,17 +305,23 @@ async function monitor(run: Run, s: ExtSettings, initial: Job, slots: number[], 
   // Page and version shown
   const shown = new Set<string>();
   const key = (p: { index: number; version: string | null }) => `${p.index}:${p.version ?? ''}`;
+  // Extra rounds to fetch results that failed to load once the job is over
+  let lateTries = 0;
   for (;;) {
     if (run.cancelled) return job;
     const pages = job.pages ?? [];
     const stitched = pages.some((p) => p.name.startsWith('strip-'));
     const mode: 'swap' | 'insert' = !stitched && pages.length === slots.length ? 'swap' : 'insert';
     const finished = !ACTIVE.has(job.status) && !pages.some((p) => p.rerender_pending);
-    try {
-      if (mode === 'swap' || finished) {
-        for (let k = 0; k < pages.length; k++) {
-          const p = pages[k];
-          if (p.status !== 'done' || shown.has(key(p))) continue;
+    // Done pages whose result could not be fetched this round
+    let missing = 0;
+    let fetchError = '';
+    if (mode === 'swap' || finished) {
+      for (let k = 0; k < pages.length; k++) {
+        const p = pages[k];
+        if (p.status !== 'done' || shown.has(key(p))) continue;
+        try {
+          // One page failing must not drop the pages after it
           const blob = await api.pageResult(s, job.id, p.index, p.version);
           if (run.cancelled) return job;
           post(run, {
@@ -324,13 +332,34 @@ async function monitor(run: Run, s: ExtSettings, initial: Job, slots: number[], 
             dataUrl: await blobToDataUrl(blob),
           });
           shown.add(key(p));
+        } catch (e) {
+          if (run.cancelled) return job;
+          missing++;
+          fetchError = (e as Error).message;
         }
       }
-    } catch (e) {
-      setState(run, { phase: 'error', message: `Gagal menampilkan hasil: ${(e as Error).message}` });
-      await sleep(4000);
+    }
+    if (finished && missing && lateTries < 3) {
+      lateTries++;
+      setState(run, {
+        phase: 'translating',
+        done: job.done_pages + job.failed_pages,
+        total: job.total_pages,
+        jobId: job.id,
+        message: `mengambil ulang ${missing} hasil…`,
+      });
+      await sleep(3000);
+      continue;
     }
     if (finished) {
+      if (job.status === 'failed' && shown.size === 0) {
+        setState(run, { phase: 'error', jobId: job.id, message: job.error || 'Terjemahan gagal di server.' });
+        return job;
+      }
+      const notes = [
+        job.failed_pages ? `${job.failed_pages} halaman gagal` : '',
+        missing ? `${missing} hasil tidak bisa diambil (${fetchError})` : '',
+      ].filter(Boolean);
       setState(run, {
         phase: 'done',
         jobId: job.id,
@@ -338,7 +367,7 @@ async function monitor(run: Run, s: ExtSettings, initial: Job, slots: number[], 
         done: job.done_pages,
         total: job.total_pages,
         nextUrl,
-        message: job.failed_pages ? `${job.failed_pages} halaman gagal` : undefined,
+        message: notes.join(', ') || undefined,
       });
       return job;
     }
@@ -387,7 +416,10 @@ async function translate(run: Run, scan: Scanned): Promise<void> {
     // Same chapter already uploading (e.g. prefetch)
     const pending = uploading.get(sourceUrl);
     const pendingJob = pending ? await keepAlive(pending) : null;
-    const existing = pendingJob ?? (await api.jobsBySourceUrl(s, sourceUrl)).find((j) => j.status !== 'failed');
+    // "Terjemahkan ulang" asks for a new job; the library lists the newest first, so later visits get it
+    const existing = scan.force
+      ? null
+      : (pendingJob ?? (await api.jobsBySourceUrl(s, sourceUrl)).find((j) => j.status !== 'failed'));
     if (existing) {
       created = true;
       if (prefetch) return;

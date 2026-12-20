@@ -16,7 +16,35 @@ async function loadTs(rel) {
   return import(`data:text/javascript;base64,${Buffer.from(out.outputFiles[0].text).toString('base64')}`);
 }
 
-const { parsePageMessage, originPattern, hostPermissionOrigins } = await loadTs('../src/protocol.ts');
+const { parsePageMessage, originPattern, hostPermissionOrigins, looksLikeChapter } = await loadTs('../src/protocol.ts');
+
+test('auto mode starts on chapter pages only', () => {
+  for (const [url, title] of [
+    ['https://s.test/manga/x/chapter-12/', ''],
+    ['https://s.test/read/48213', ''],
+    ['https://s.test/x/ep_3', ''],
+    ['https://s.test/viewer?cid=991', ''],
+    ['https://s.test/w/8841', 'X 第3話 | Site'],
+    ['https://s.test/w/8841', 'X Ch. 5 - Site'],
+  ]) {
+    assert.equal(looksLikeChapter(url, title), true, `${url} ${title}`);
+  }
+  for (const [url, title] of [
+    ['https://s.test/', 'Site - Read manga online'],
+    ['https://s.test/manga/one-piece', 'One Piece'],
+    ['https://s.test/latest/page/2', 'Latest updates'],
+    ['https://s.test/search?q=champion', 'Search'],
+  ]) {
+    assert.equal(looksLikeChapter(url, title), false, `${url} ${title}`);
+  }
+});
+
+test('forced start is kept, never for a prefetch', () => {
+  const base = { type: 'scanned', pageUrl: 'https://s.test/ch/1', images: [] };
+  assert.equal(parsePageMessage({ ...base, force: true }).force, true);
+  assert.equal(parsePageMessage({ ...base }).force, false);
+  assert.equal(parsePageMessage({ ...base, force: true, prefetch: true }).force, false);
+});
 
 test('rejects junk messages', () => {
   assert.equal(parsePageMessage(null), null);

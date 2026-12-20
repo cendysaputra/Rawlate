@@ -40,6 +40,8 @@ export type PageToBg =
       nextUrl?: string;
       /** Static next chapter scan */
       prefetch?: boolean;
+      /** New job even when this URL already has one */
+      force?: boolean;
     }
   | { type: 'page-bytes'; i: number; prefetch?: boolean; dataUrl?: string; error?: string }
   | { type: 'cancel' };
@@ -53,7 +55,7 @@ export type BgToPage =
 /** Popup/background to content (tabs.sendMessage). */
 export type TabCommand =
   | { type: 'get-state' }
-  | { type: 'start' }
+  | { type: 'start'; force?: boolean }
   | { type: 'toggle' }
   | { type: 'cancel' };
 
@@ -86,6 +88,7 @@ export function parsePageMessage(raw: unknown): PageToBg | null {
         images,
         nextUrl: isHttpUrl(m.nextUrl) ? m.nextUrl : undefined,
         prefetch: m.prefetch === true,
+        force: m.force === true && m.prefetch !== true,
       };
     }
     case 'page-bytes':
@@ -105,6 +108,26 @@ export function parsePageMessage(raw: unknown): PageToBg | null {
     default:
       return null;
   }
+}
+
+const CHAPTER_WORD_RE =
+  /(?:^|[^a-z])(?:chapter|chap|ch|episode|epi?|capitulo|cap|kapitel|chuong|bab|issue|read)[^a-z0-9]{0,3}\d/i;
+const CHAPTER_MARK_RE = /(?:^|[^a-z])(?:viewer|reader)(?:[^a-z]|$)|第\s*\d|\d\s*[話话화章回]|#\s*\d/i;
+
+/**
+ * The address or the title names a chapter ("/chapter-12", "Ch. 5", "第3話").
+ * Auto mode starts only on such pages: a series list has cover images too, and
+ * translating those would spend LLM quota. A manual start never asks.
+ */
+export function looksLikeChapter(url: string, title: string): boolean {
+  let where = url;
+  try {
+    const u = new URL(url);
+    where = decodeURIComponent(`${u.pathname}${u.search}${u.hash}`);
+  } catch {
+    // keep the raw text
+  }
+  return [where, title].some((t) => CHAPTER_WORD_RE.test(t) || CHAPTER_MARK_RE.test(t));
 }
 
 /** Origin pattern for permissions. */

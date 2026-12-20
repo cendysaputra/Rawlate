@@ -66,7 +66,8 @@ function render(r: { state: TabState; canToggle: boolean } | null): void {
   toggleBtn.textContent = s.showing === false ? 'Tampilkan terjemahan' : 'Lihat asli';
   blocked = s.blockedHosts ?? [];
   grantBtn.hidden = blocked.length === 0;
-  grantBtn.textContent = `Izinkan gambar dari ${blocked.slice(0, 2).join(', ')}${blocked.length > 2 ? '…' : ''}`;
+  // Name how many hosts the prompt will cover, not only the first two
+  grantBtn.textContent = `Izinkan gambar dari ${blocked.slice(0, 2).join(', ')}${blocked.length > 2 ? ` dan ${blocked.length - 2} host lain` : ''}`;
 }
 
 async function inject(): Promise<boolean> {
@@ -80,13 +81,14 @@ async function inject(): Promise<boolean> {
   }
 }
 
-async function start(): Promise<void> {
+async function start(force = false): Promise<void> {
   if (tab?.id === undefined || !(await inject())) return;
-  await chrome.tabs.sendMessage(tab.id, { type: 'start' });
+  await chrome.tabs.sendMessage(tab.id, { type: 'start', force });
   render(await tabState());
 }
 
-startBtn.onclick = () => void start();
+// "Terjemahkan ulang" on a finished chapter makes a new job
+startBtn.onclick = () => void start(mainEl.dataset.phase === 'done');
 toggleBtn.onclick = async () => {
   if (tab?.id !== undefined) await chrome.tabs.sendMessage(tab.id, { type: 'toggle' });
   render(await tabState());
