@@ -180,3 +180,24 @@ def test_retry_resets_deferrals(tmp_path: Path) -> None:
         drain(client)
         page = client.get(f"/jobs/{job['id']}", headers=KEY).json()["pages"][0]
         assert page["status"] == "queued" and page["error"].startswith("Tertunda")
+
+
+class GivesUpProcessor(FakeProcessor):
+    """The LLM answers, but never with a usable translation."""
+
+    async def process(self, image: Image.Image, options: TranslationOptions, **kwargs: object) -> ProcessedPage:
+        from app.pipeline.llm_translator import TranslationError
+
+        raise TranslationError("output stayed invalid")
+
+
+def test_pages_the_llm_gave_up_on_count(tmp_path: Path) -> None:
+    with make_env(tmp_path, GivesUpProcessor(), daily_page_limit=2, fast_overlay=False) as client:
+        job = upload(client, pages(1))
+        drain(client)
+        assert client.get(f"/jobs/{job['id']}", headers=KEY).json()["pages"][0]["status"] == "failed"
+        assert client.get("/health", headers=KEY).json()["quota"]["used_today"] == 1
+        # A retry is paid for again, so it cannot spend past the limit unnoticed
+        assert client.post(f"/jobs/{job['id']}/pages/1/retry", headers=KEY).status_code == 202
+        drain(client)
+        assert client.get("/health", headers=KEY).json()["quota"]["exhausted"] is True

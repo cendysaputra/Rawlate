@@ -37,6 +37,15 @@ PURGE_INTERVAL = 3600.0
 MAX_DEFERRALS = 24
 
 
+# Error names of a page the LLM answered but could not translate (also as text, through Modal)
+LLM_FAILURES = ("TranslationError", "InvalidOutputError")
+
+
+def llm_gave_up(error: BaseException) -> bool:
+    """The LLM was asked (and paid for) and the page still failed."""
+    return type(error).__name__ in LLM_FAILURES or str(error).startswith(tuple(f"{n}:" for n in LLM_FAILURES))
+
+
 def defer_minutes(deferrals: int) -> int:
     """1, 2, 4 … 60 minutes."""
     return min(60, 2 ** max(deferrals - 1, 0))
@@ -254,6 +263,7 @@ class Worker:
         rate_limited = False
         busy = False
         held = False
+        gave_up = False
         overlay: dict[str, Any] | None = None
         raw: bytes | None = None
         terms: list[GlossaryTerm] = []
@@ -303,6 +313,7 @@ class Worker:
         except Exception as e:  # noqa: BLE001
             logger.exception("Failed to process %s page %d", job_id, index)
             error = f"{type(e).__name__}: {e}"
+            gave_up = llm_gave_up(e)
 
         seconds = round(time.perf_counter() - start, 2)
         with Session(self.db) as s:
@@ -318,7 +329,9 @@ class Worker:
                 refresh_job_status(s, job)
                 s.commit()
                 return
-            if error is None and not from_cache and not rerender and not prefilled and any(r.text.strip() for r in regions):
+            used_llm = error is None and not from_cache and any(r.text.strip() for r in regions)
+            # A page the LLM gave up on counts too, or retries could spend past the daily limit
+            if (used_llm or gave_up) and not rerender and not prefilled:
                 record_llm_page(s, self.settings)
             if error is None and overlay is not None:
                 # Boxes saved; the render pass picks the page up again
