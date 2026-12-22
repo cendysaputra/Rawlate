@@ -21,6 +21,8 @@ export interface Settings {
   cacheLimitMb: number;
   /** Translate the next chapter in the background while reading */
   prefetchNext: boolean;
+  /** Notify when a chapter ends while the app is closed */
+  notifyDone: boolean;
 }
 
 /** Rawlate backend on Railway. Used when no address has been saved. */
@@ -39,6 +41,7 @@ export const DEFAULT_SETTINGS: Settings = {
   cacheTranslations: true,
   cacheLimitMb: 300,
   prefetchNext: true,
+  notifyDone: true,
 };
 
 const STORAGE_KEY = 'rawlate.settings';
@@ -59,20 +62,25 @@ export function normalizeServerUrl(url: string): string {
   return u;
 }
 
+/** Saved settings, also for code that runs without a screen. */
+export async function loadSettings(): Promise<Settings> {
+  const raw = (await readValue(STORAGE_KEY)) ?? (await readValue(LEGACY_STORAGE_KEY));
+  if (!raw) return DEFAULT_SETTINGS;
+  const saved = { ...DEFAULT_SETTINGS, ...(JSON.parse(raw) as Partial<Settings>) };
+  if (!saved.serverUrl) saved.serverUrl = DEFAULT_SERVER_URL;
+  return saved;
+}
+
 export function SettingsProvider({ children }: { children: ReactNode }) {
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [loaded, setLoaded] = useState(false);
   const current = useRef<Settings>(DEFAULT_SETTINGS);
 
   useEffect(() => {
-    readValue(STORAGE_KEY)
-      .then(async (raw) => raw ?? (await readValue(LEGACY_STORAGE_KEY)))
-      .then((raw) => {
-        if (!raw) return;
-        const saved = { ...DEFAULT_SETTINGS, ...(JSON.parse(raw) as Partial<Settings>) };
-        if (!saved.serverUrl) saved.serverUrl = DEFAULT_SERVER_URL;
+    loadSettings()
+      .then((saved) => {
         current.current = saved;
-        setSettings(current.current);
+        setSettings(saved);
       })
       .catch(() => undefined)
       .finally(() => setLoaded(true));

@@ -7,6 +7,7 @@ import { router, useFocusEffect } from 'expo-router';
 
 import { Body, Button, Card, Chips, ErrorText, Field, Label, ProgressBar, Screen, Section, Select, Toggle, useColors } from '@/components/ui';
 import { api, createJob, guessMime, LANG_LABELS } from '@/lib/api';
+import { notifyWhenDone } from '@/lib/notify';
 import { onPendingUpload, takePendingUpload, type PendingUpload } from '@/lib/pending';
 import { isConfigured, useSettings } from '@/lib/settings';
 import type { Honorifics, SourceLang, TitleInfo, UploadFile } from '@/lib/types';
@@ -116,6 +117,7 @@ export default function UploadScreen() {
         },
         setProgress,
       );
+      void notifyWhenDone(job, settings.serverUrl);
       setFiles([]);
       setOrigin(null);
       setName('');

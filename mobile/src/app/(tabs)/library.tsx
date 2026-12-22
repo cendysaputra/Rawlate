@@ -20,6 +20,7 @@ import {
   type FolderState,
   type JobGroup,
 } from '@/lib/library';
+import { seenInApp } from '@/lib/notify';
 import { listOffline, type OfflineMeta } from '@/lib/offline';
 import { isConfigured, useSettings } from '@/lib/settings';
 import type { Job } from '@/lib/types';
@@ -48,6 +49,10 @@ export default function LibraryScreen() {
     intervalMs: 3000,
     shouldPoll: (jobs) => !jobs || jobs.some((j) => ACTIVE.has(j.status)),
   });
+
+  useEffect(() => {
+    if (data) seenInApp(data);
+  }, [data]);
 
   const loadOffline = useCallback(() => {
     listOffline().then(setOffline).catch(() => setOffline([]));

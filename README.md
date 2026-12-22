@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/cendysaputra/Rawlate/releases/latest"><img src="https://img.shields.io/badge/version-1.2.0-c6ff3d?style=flat-square" alt="Version 1.2.0"></a>
+  <a href="https://github.com/cendysaputra/Rawlate/releases/latest"><img src="https://img.shields.io/badge/version-1.3.0-c6ff3d?style=flat-square" alt="Version 1.3.0"></a>
   <img src="https://img.shields.io/badge/license-GPL--3.0-0b0b0f?style=flat-square" alt="License: GPL-3.0">
   <img src="https://img.shields.io/badge/platform-Android-0b0b0f?style=flat-square&logo=android&logoColor=c6ff3d" alt="Platform: Android">
   <img src="https://img.shields.io/badge/Expo-SDK%2058-0b0b0f?style=flat-square&logo=expo&logoColor=c6ff3d" alt="Expo SDK 58">
@@ -52,6 +52,8 @@ Rawlate is a self-hosted comic translator. You open a chapter in its built-in br
 - **Friendly to free quotas.** Optional daily page limit, automatic retry after rate limits, and identical images are never translated twice. A cached page is only redone when the glossary changes a term that appears on it.
 - **Instant re-reads.** Chapters you read before open straight from the phone, without waiting for the server to wake up. You choose how much space they may use (100 MB, 300 MB, or 1 GB).
 - **Next chapter ready.** While you read, the next chapter is translated in the background, after the pages you are reading, and part of the daily quota stays free for what you open yourself. It can be switched off in Settings.
+- **Told when it is done.** Close the app while a chapter is translated and the phone notifies you once it is done or failed (checked about every 15 minutes).
+- **Update notice.** The app tells you when a newer APK is in the releases.
 - **Cleaner browsing.** The in-app browser blocks ads, pop-ups, and redirects to other sites. It can be switched off in Settings.
 - **Library and reader.** Chapters are grouped by series, with folders you can arrange yourself. A folder and its series share one glossary. Webtoon, manga (right to left), and book modes. Save chapters offline. Translated pages stay in the app: screenshots and screen recording are blocked, and there is no export.
 - **Uploads too.** Translate images, ZIP, or CBZ files from your phone. Sliced webtoon strips are stitched back together first.
