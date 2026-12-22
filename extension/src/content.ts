@@ -54,14 +54,18 @@ function main(): void {
   const root = host.attachShadow({ mode: 'closed' });
   root.innerHTML = `<style>
     :host{all:initial}
-    .box{display:flex;align-items:center;gap:6px;font:600 13px/1.2 system-ui,-apple-system,Segoe UI,sans-serif;
-      background:#0d0c11;color:#f4f2ff;border-radius:999px;padding:6px 6px 6px 12px;box-shadow:0 6px 24px rgba(0,0,0,.35)}
+    .box{display:flex;align-items:center;gap:8px;font:500 13px/1.2 system-ui,-apple-system,Segoe UI,sans-serif;
+      background:#fff;color:#0b0b0f;border:1px solid #e8e8eb;border-radius:999px;padding:5px 5px 5px 14px;
+      box-shadow:0 4px 16px rgba(0,0,0,.12)}
+    .box.error .label{color:#d92d20}
     .label{max-width:260px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-    button{all:unset;cursor:pointer;border-radius:999px;padding:7px 12px;background:#c6f432;color:#0d0c11;font-weight:800}
-    button.ghost{background:transparent;color:#bdb8d6;padding:7px 9px}
-    button:focus-visible{outline:2px solid #fff;outline-offset:2px}
-    .bar{height:3px;background:#2a2735;border-radius:2px;overflow:hidden;width:70px}
-    .bar i{display:block;height:100%;background:#c6f432}
+    button{all:unset;cursor:pointer;border-radius:999px;padding:7px 12px;background:#0b0b0f;color:#fff;font-weight:600}
+    button:hover{background:#26262c}
+    button.ghost{background:transparent;color:#86868f;padding:7px 8px}
+    button.ghost:hover{background:#f4f4f5;color:#0b0b0f}
+    button:focus-visible{outline:2px solid #0b0b0f;outline-offset:2px}
+    .bar{height:3px;background:#f4f4f5;border-radius:999px;overflow:hidden;width:60px}
+    .bar i{display:block;height:100%;background:#0b0b0f;transition:width .3s}
     [hidden]{display:none!important}
   </style>
   <div class="box" role="status" aria-live="polite">
@@ -70,6 +74,7 @@ function main(): void {
     <button class="next" type="button" hidden>Chapter berikutnya →</button>
     <button class="ghost close" type="button" aria-label="Sembunyikan">✕</button>
   </div>`;
+  const box = root.querySelector('.box') as HTMLElement;
   const label = root.querySelector('.label') as HTMLElement;
   const bar = root.querySelector('.bar') as HTMLElement;
   const fill = root.querySelector('.bar i') as HTMLElement;
@@ -131,6 +136,7 @@ function main(): void {
         break;
     }
     label.textContent = text;
+    box.classList.toggle('error', s.phase === 'error');
     label.title = text;
     mainBtn.textContent = btn;
     bar.hidden = !(s.phase === 'downloading' || s.phase === 'translating');

@@ -21,6 +21,9 @@ const hostEl = $<HTMLElement>('#host');
 let tab: chrome.tabs.Tab | undefined;
 let origin: string | null = null;
 let blocked: string[] = [];
+/** Error the popup hit itself (inject, permission); kept until the next action or run */
+let note: string | null = null;
+let last: { state: TabState; canToggle: boolean } | null = null;
 
 const PHASE_TEXT: Record<TabState['phase'], string> = {
   idle: 'Siap.',
@@ -43,20 +46,23 @@ async function tabState(): Promise<{ state: TabState; canToggle: boolean } | nul
 }
 
 function showError(text: string): void {
-  statusEl.textContent = text;
-  statusEl.className = 'error';
-  mainEl.dataset.phase = 'error';
+  note = text;
+  render(last);
 }
 
 function render(r: { state: TabState; canToggle: boolean } | null): void {
+  last = r;
   const s = r?.state ?? { phase: 'idle' as const };
+  const busy = ['waking', 'scanning', 'downloading', 'uploading', 'translating'].includes(s.phase);
+  // A run started since: its own state wins
+  if (busy) note = null;
   let text = PHASE_TEXT[s.phase];
   if (s.total && (s.phase === 'downloading' || s.phase === 'translating')) text = `${text} ${s.done ?? 0}/${s.total}`;
   if (s.message) text = s.phase === 'error' ? s.message : `${text} ${s.message}`;
-  statusEl.textContent = text;
-  statusEl.className = s.phase === 'error' ? 'error' : '';
-  mainEl.dataset.phase = s.phase;
-  const busy = ['waking', 'scanning', 'downloading', 'uploading', 'translating'].includes(s.phase);
+  const failed = !!note || s.phase === 'error';
+  statusEl.textContent = note ?? text;
+  statusEl.className = failed ? 'error' : '';
+  mainEl.dataset.phase = note ? 'error' : s.phase;
   bar.hidden = !(s.total && busy);
   fill.style.width = `${s.total ? Math.round(((s.done ?? 0) / s.total) * 100) : 0}%`;
   startBtn.hidden = busy;
@@ -82,6 +88,7 @@ async function inject(): Promise<boolean> {
 }
 
 async function start(force = false): Promise<void> {
+  note = null;
   if (tab?.id === undefined || !(await inject())) return;
   await chrome.tabs.sendMessage(tab.id, { type: 'start', force });
   render(await tabState());
@@ -90,10 +97,12 @@ async function start(force = false): Promise<void> {
 // "Terjemahkan ulang" on a finished chapter makes a new job
 startBtn.onclick = () => void start(mainEl.dataset.phase === 'done');
 toggleBtn.onclick = async () => {
+  note = null;
   if (tab?.id !== undefined) await chrome.tabs.sendMessage(tab.id, { type: 'toggle' });
   render(await tabState());
 };
 cancelBtn.onclick = async () => {
+  note = null;
   if (tab?.id !== undefined) await chrome.tabs.sendMessage(tab.id, { type: 'cancel' });
   render(await tabState());
 };
@@ -115,11 +124,18 @@ grantBtn.onclick = async () => {
 autoBox.onchange = async () => {
   if (!origin) return;
   const on = autoBox.checked;
-  if (on && !(await chrome.permissions.request({ origins: [origin] }))) {
-    autoBox.checked = false;
-    return;
+  try {
+    if (on && !(await chrome.permissions.request({ origins: [origin] }))) {
+      autoBox.checked = false;
+      return;
+    }
+    const r = (await chrome.runtime.sendMessage({ type: 'set-auto', origin, on })) as { ok?: boolean } | null;
+    if (!r?.ok) throw new Error('pengaturan tidak tersimpan');
+  } catch (e) {
+    // Switch shows what is saved
+    autoBox.checked = !on;
+    showError(`Terjemah otomatis gagal diubah: ${(e as Error).message}`);
   }
-  await chrome.runtime.sendMessage({ type: 'set-auto', origin, on });
 };
 titleInput.onchange = async () => {
   if (!tab?.url) return;
