@@ -33,6 +33,7 @@ Code: `app/pipeline/llm_translator.py`, `app/pipeline/prompt.py`, provider selec
 - All text on one page is sent in a single request as JSON `[{id, text}]`, in the reading order from the engine.
 - The prompt sets a casual style, honorifics (`keep`/`adapt`), and SFX. Skipped SFX are returned as empty strings, so the original text stays in the image.
 - Output is validated: valid JSON, with no missing, duplicate, or unknown ids. On failure, the request is repeated with an error note (`LLM_MAX_RETRIES`).
+- The last translated lines of the pages before (up to `LLM_CONTEXT_LINES`, default 12, from at most 3 pages back) go along as context, so speakers, pronouns, and tone carry over from page to page. They are never translated again. Pages of a chapter are processed in order, so the lines are there; a page that failed is skipped. The context is not part of the cache key. `0` turns it off.
 - The series glossary (SQLite) is inserted into the prompt: only the terms whose source text is on the page, user terms first, at most `GLOSSARY_PROMPT_LIMIT` (default 60).
 
 ### Glossary per series

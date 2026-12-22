@@ -544,3 +544,18 @@ async def test_rate_limit_still_reports_429() -> None:
     with pytest.raises(RateLimitedError, match="429") as info:
         await tr.translate_page(["안녕"], TranslationOptions())
     assert not isinstance(info.value, ProviderBusyError)
+
+
+def test_context_lines_are_marked_as_reference_only() -> None:
+    from app.pipeline.schemas import ContextLine
+
+    items = [TextItem(id=0, text="行くぞ")]
+    plain = build_user_prompt(items, TranslationOptions())
+    assert "halaman sebelumnya" not in plain
+    prompt = build_user_prompt(
+        items, TranslationOptions(context=[ContextLine(source="待って", translation="Tunggu")])
+    )
+    assert '"translation": "Tunggu"' in prompt
+    assert "jangan dimasukkan ke output" in prompt
+    # The page itself stays last
+    assert prompt.index("Tunggu") < prompt.index("行くぞ")

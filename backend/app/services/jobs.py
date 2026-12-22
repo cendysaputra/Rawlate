@@ -12,12 +12,12 @@ from sqlmodel import Session, col, func, select
 
 from app.models import GlossaryEntry, Job, Page, PageCache, Title
 from app.pipeline.prompt import relevant_terms
-from app.pipeline.schemas import GlossaryTerm, HonorificMode, SourceLang, TranslationOptions
+from app.pipeline.schemas import ContextLine, GlossaryTerm, HonorificMode, SourceLang, TranslationOptions
 from app.services.glossary import get_or_create_title, terms_for_title
 from app.services.series import series_from_title
 from app.services.storage import PageFile, Storage, sha256
 
-CACHE_VERSION = "7"  # bump to invalidate
+CACHE_VERSION = "8"  # bump to invalidate
 
 
 class JobOptions(BaseModel):
@@ -181,16 +181,41 @@ def translation_options(session: Session, job: Job) -> TranslationOptions:
     )
 
 
+# Pages looked back for context: further away the scene has usually changed
+CONTEXT_PAGES = 3
+# Longest text kept per line, so one bad OCR block cannot fill the prompt
+CONTEXT_LINE_CHARS = 200
+
+
+def page_context(session: Session, job_id: str, index: int, limit: int) -> list[ContextLine]:
+    """The last translated lines on the pages just before this one, oldest first."""
+    if limit <= 0:
+        return []
+    pages = session.exec(
+        select(Page)
+        .where(Page.job_id == job_id, Page.index < index, Page.index >= index - CONTEXT_PAGES)
+        .order_by(col(Page.index))
+    )
+    lines = [
+        ContextLine(source=text[:CONTEXT_LINE_CHARS], translation=translation[:CONTEXT_LINE_CHARS])
+        for page in pages
+        for region in page_regions(page)
+        if (text := region["text"].strip()) and (translation := region["translation"].strip())
+    ]
+    return lines[-limit:]
+
+
 def cache_key(image_hash: str, options: TranslationOptions, *, font: str | None, provider: str, model: str) -> str:
     """Page cache key.
 
-    The glossary is left out: it grows with every chapter of a series, so a hit is
+    The context is left out: it only steers tone, and a page keeps its result when the
+    page before it is worded differently. The glossary is left out: it grows with every chapter of a series, so a hit is
     checked against the terms on that page instead (see page_terms).
     """
     fingerprint = {
         "v": CACHE_VERSION,
         "image": image_hash,
-        "options": options.model_dump(mode="json", exclude={"glossary"}),
+        "options": options.model_dump(mode="json", exclude={"glossary", "context"}),
         "font": font,
         "provider": provider,
         "model": model,

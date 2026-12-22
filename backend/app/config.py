@@ -51,6 +51,9 @@ class Settings(BaseSettings):
     llm_effort: Effort = Field(default="medium", description="Claude thinking effort")
     llm_max_retries: int = Field(default=2, ge=0, description="Retries on invalid JSON")
     llm_timeout_seconds: float = 120.0
+    llm_context_lines: int = Field(
+        default=12, ge=0, le=60, description="Lines from the pages before sent along as context; 0: none"
+    )
 
     # Glossary per series
     glossary_auto_learn: bool = Field(default=True, description="Keep the names the LLM uses as learned terms")

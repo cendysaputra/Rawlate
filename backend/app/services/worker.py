@@ -25,6 +25,7 @@ from app.services.jobs import (
     delete_job_data,
     job_options,
     now,
+    page_context,
     page_terms,
     refresh_job_status,
     translation_options,
@@ -244,6 +245,7 @@ class Worker:
                 return
             opts = job_options(job)
             options = translation_options(s, job)
+            options.context = page_context(s, job_id, index, self.settings.llm_context_lines)
             rerender = page.rerender and page.regions_json is not None
             # Second pass: translations already saved
             prefilled = not rerender and page.overlay_json is not None and page.regions_json is not None

@@ -24,6 +24,13 @@ class GlossaryTerm(BaseModel):
     note: str | None = None
 
 
+class ContextLine(BaseModel):
+    """A line from an earlier page of the chapter, already translated."""
+
+    source: str
+    translation: str
+
+
 class TranslationOptions(BaseModel):
     source_lang: SourceLang = "auto"
     honorifics: HonorificMode = Field(
@@ -33,6 +40,7 @@ class TranslationOptions(BaseModel):
     translate_sfx: bool = Field(default=False, description="Translate sound effects")
     title: str | None = Field(default=None, description="Title for glossary")
     glossary: list[GlossaryTerm] = Field(default_factory=list)
+    context: list[ContextLine] = Field(default_factory=list, description="Last lines before this page, oldest first")
     extra_instructions: str | None = None
 
 

@@ -114,6 +114,13 @@ def build_user_prompt(items: list[TextItem], options: TranslationOptions) -> str
             "Glosarium (WAJIB dipakai setiap kali istilah ini muncul, termasuk di dalam kalimat):\n"
             + "\n".join(lines)
         )
+    if options.context:
+        previous = [{"text": c.source, "translation": c.translation} for c in options.context]
+        parts.append(
+            "Dialog terakhir dari halaman sebelumnya (HANYA konteks supaya pembicara, kata ganti, dan nada "
+            "tetap konsisten; jangan diterjemahkan ulang dan jangan dimasukkan ke output):\n"
+            + json.dumps(previous, ensure_ascii=False)
+        )
     payload = [{"id": it.id, "text": it.text, **({"balon": True} if it.in_bubble else {})} for it in items]
     parts.append("Teks halaman (urutan baca):\n" + json.dumps(payload, ensure_ascii=False, indent=1))
     return "\n\n".join(parts)

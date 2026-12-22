@@ -832,3 +832,47 @@ def test_oversized_page_is_rejected(tmp_path: Path) -> None:
         assert r.status_code == 422 and "Image too large: big.png" in r.json()["detail"]
         ok = [("files", ("ok.png", png_bytes(size=(20, 30))))]
         assert client.post("/jobs", headers=KEY, files=ok).status_code == 201
+
+
+class ContextProcessor(FakeProcessor):
+    """Remembers the context each page was sent with."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.contexts: list[list[tuple[str, str]]] = []
+
+    async def process(self, image: Image.Image, options: TranslationOptions, **kwargs: object) -> ProcessedPage:
+        self.contexts.append([(c.source, c.translation) for c in options.context])
+        n = len(self.contexts)
+        out = await super().process(image, options, **kwargs)  # type: ignore[arg-type]
+        regions = [Region(text=f"s{n}", translation=f"t{n}"), Region(text=f"sfx{n}", translation="")]
+        return ProcessedPage(png=out.png, regions=regions)
+
+
+@pytest.mark.parametrize(
+    ("limit", "expected"),
+    [
+        (2, [[], [("s1", "t1")], [("s1", "t1"), ("s2", "t2")], [("s2", "t2"), ("s3", "t3")]]),
+        (0, [[], [], [], []]),
+    ],
+)
+def test_pages_get_the_lines_before_them(
+    tmp_path: Path, limit: int, expected: list[list[tuple[str, str]]]
+) -> None:
+    settings = Settings(
+        _env_file=None,
+        api_key="rahasia",
+        storage_dir=tmp_path,
+        database_url=f"sqlite:///{tmp_path}/t.db",
+        llm_context_lines=limit,
+    )
+    processor = ContextProcessor()
+    app = create_app(settings, processor=processor, db=get_engine(settings.database_url), start_worker=False)
+    with TestClient(app) as client:
+        client.app_state = app.state  # type: ignore[attr-defined]
+        upload(client, [(f"{i}.png", png_bytes(color=c)) for i, c in enumerate(["red", "green", "blue", "white"])])
+        drain(client)
+        # A new chapter starts without lines from another one
+        upload(client, [("other.png", png_bytes(color="black"))])
+        drain(client)
+    assert processor.contexts == [*expected, []]
