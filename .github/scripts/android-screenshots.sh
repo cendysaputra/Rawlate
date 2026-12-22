@@ -77,6 +77,7 @@ crashlog() {
 # After a step: if the app is gone, print why and start it again
 check() {
   running && return 0
+  CRASHED="${CRASHED:-}$1; "
   crashlog "$1"
   adb logcat -c
   adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 > /dev/null
@@ -195,7 +196,9 @@ adb shell dumpsys jobscheduler | grep -A 14 "JOB #.*$PKG" | head -30
 [ -n "$JOB" ] && adb shell cmd jobscheduler run -f "$PKG" "$JOB"
 sleep 25
 echo '----- notifications -----'
-adb shell dumpsys notification --noredact | grep -A 40 "pkg=$PKG" | grep -E 'pkg=|android.title|android.text|channel' | head -12
+adb shell dumpsys notification --noredact > /tmp/notif.txt
+grep -A 40 "pkg=$PKG" /tmp/notif.txt | grep -E 'pkg=|android.title|android.text|channel' | head -12
+grep -q 'android.title=.*Terjemahan selesai' /tmp/notif.txt && NOTIFIED=1
 echo '----- jobs left -----'
 adb shell dumpsys jobscheduler | grep -E "JOB #.*$PKG" | head -3
 adb shell cmd statusbar expand-notifications
@@ -222,4 +225,12 @@ done
 
 running || crashlog 'end'
 kill $MOCK 2>/dev/null
+if [ -n "${CRASHED:-}" ]; then
+  echo "::error::The app was gone after: $CRASHED"
+  exit 1
+fi
+if [ -z "${NOTIFIED:-}" ]; then
+  echo '::error::No notification for the finished chapter'
+  exit 1
+fi
 echo done
