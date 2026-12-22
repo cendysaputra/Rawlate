@@ -192,17 +192,26 @@ adb shell am kill "$PKG"
 sleep 2
 running && echo 'app still running' || echo 'app process gone'
 curl -s http://127.0.0.1:8099/test/finish > /dev/null
-JOB=$(adb shell dumpsys jobscheduler | grep -oE "JOB #[^ ]*/[0-9]+: [^ ]+ .*$PKG" | grep -oE '/[0-9]+:' | head -1 | tr -d '/:')
-echo "background job: ${JOB:-none}"
-adb shell dumpsys jobscheduler | grep -A 14 "JOB #.*$PKG" | head -30
-[ -n "$JOB" ] && adb shell cmd jobscheduler run -f "$PKG" "$JOB"
+# Android 14 lists WorkManager's jobs under a namespace: "JOB <namespace>:u0a1/2: ... <package>/..."
+adb shell dumpsys jobscheduler > /tmp/jobs.txt
+grep -E "JOB .*$PKG/" /tmp/jobs.txt | head -5
+JOB_LINE=$(grep -E "JOB .*$PKG/.*SystemJobService" /tmp/jobs.txt | head -1)
+JOB=$(echo "$JOB_LINE" | grep -oE '/[0-9]+: ' | head -1 | tr -d '/: ')
+NS=$(echo "$JOB_LINE" | grep -oE 'androidx\.work\.systemjobscheduler' | head -1)
+echo "background job: ${JOB:-none} ${NS:-no namespace}"
+if [ -n "$JOB" ]; then
+  adb shell cmd jobscheduler run -f ${NS:+-n "$NS"} "$PKG" "$JOB"
+else
+  grep -n "$PKG" /tmp/jobs.txt | head -20
+fi
 sleep 25
 echo '----- notifications -----'
 adb shell dumpsys notification --noredact > /tmp/notif.txt
 grep -A 40 "pkg=$PKG" /tmp/notif.txt | grep -E 'pkg=|android.title|android.text|channel' | head -12
 grep -q 'android.title=.*Terjemahan selesai' /tmp/notif.txt && NOTIFIED=1
 echo '----- jobs left -----'
-adb shell dumpsys jobscheduler | grep -E "JOB #.*$PKG" | head -3
+adb shell dumpsys jobscheduler | grep -E "JOB .*$PKG/" | head -3
+[ -n "${NOTIFIED:-}" ] || adb logcat -d -v brief | grep -iE "BackgroundTask|WM-|TaskManager|TaskService|ReactNativeJS|expo.modules.notif" | cut -c1-300 | tail -40
 adb shell cmd statusbar expand-notifications
 shot 12-notifikasi 3
 tap_on 'Terjemahan selesai' || true
