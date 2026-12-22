@@ -71,7 +71,9 @@ PY
 running() { adb shell pidof "$PKG" > /dev/null 2>&1; }
 crashlog() {
   echo "----- crash log ($1) -----"
-  adb logcat -d -v brief AndroidRuntime:E ReactNativeJS:V ReactNative:V '*:F' | tail -80
+  adb logcat -d -v brief AndroidRuntime:E ReactNativeJS:V ReactNative:V '*:F' > /tmp/crash.txt
+  grep -A 12 'FATAL EXCEPTION' /tmp/crash.txt | cut -c1-400 | tail -60
+  grep 'ReactNativeJS' /tmp/crash.txt | cut -c1-400 | tail -20
   echo "----- end -----"
 }
 # After a step: if the app is gone, print why and start it again

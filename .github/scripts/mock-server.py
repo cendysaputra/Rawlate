@@ -61,6 +61,10 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split('?')[0]
         if path == '/health':
             return self.send(200, json.dumps(HEALTH).encode(), 'application/json')
+        if path == '/titles':
+            return self.send(200, json.dumps({'items': []}).encode(), 'application/json')
+        if path == '/fonts':
+            return self.send(200, json.dumps({'fonts': []}).encode(), 'application/json')
         if path == '/library':
             return self.send(200, json.dumps({'items': JOBS}).encode(), 'application/json')
         if path == f'/jobs/{WAITING_ID}':
