@@ -7,6 +7,7 @@ import { api, LANG_LABELS, STATUS_LABELS } from '@/lib/api';
 import { clockTime } from '@/lib/format';
 import { usePolling } from '@/lib/hooks';
 import { forgetChapter, loadChapterCache } from '@/lib/chapterCache';
+import { notifyWhenDone, seenInApp } from '@/lib/notify';
 import { deleteOffline, readOffline, saveOffline, type OfflineMeta } from '@/lib/offline';
 import { useSettings } from '@/lib/settings';
 import type { Job, PageInfo } from '@/lib/types';
@@ -41,6 +42,10 @@ export default function JobScreen() {
     api.fonts(settings).then(setFonts).catch(() => undefined);
   }, [id, settings]);
 
+  useEffect(() => {
+    if (job) seenInApp([job]);
+  }, [job]);
+
   const run = useCallback(
     async (fn: () => Promise<unknown>) => {
       setActionError(null);
@@ -54,7 +59,10 @@ export default function JobScreen() {
     [refresh],
   );
 
-  const retry = (page: PageInfo) => run(() => api.retryPage(settings, id, page.index));
+  const retry = (page: PageInfo) => run(async () => {
+    await api.retryPage(settings, id, page.index);
+    void notifyWhenDone(await api.job(settings, id), settings.serverUrl);
+  });
 
   const remove = async () => {
     if (!(await confirm('Hapus chapter?', 'Hasil dan salinan offline ikut terhapus.'))) return;

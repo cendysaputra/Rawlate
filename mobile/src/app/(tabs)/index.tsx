@@ -6,6 +6,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
 
 import { BrowserHome } from '@/components/BrowserHome';
+import { UpdateNotice } from '@/components/UpdateNotice';
+import { notifyWhenDone, seenInApp } from '@/lib/notify';
 import { tabBarStyle } from '@/components/tabBar';
 import { Body, Button, ErrorText, Toggle, useColors } from '@/components/ui';
 import {
@@ -447,6 +449,7 @@ function NativeBrowser() {
       }
       if (token !== run.current) return;
     }
+    void notifyWhenDone(job, settings.serverUrl);
     if (!slots.current.size) follow.current = null; // results replace the chapter: nothing to follow
     await monitor(job, scan.images.length, token);
   };
@@ -530,6 +533,7 @@ function NativeBrowser() {
       }
       if (token !== run.current) return;
       if (finished) {
+        seenInApp([job]);
         // Final page count, for chapters that grew while being read
         remember(job, job.source_url ?? follow.current?.pageUrl ?? '');
         if (settings.cacheTranslations) trimChapterCache(settings.cacheLimitMb, job.id);
@@ -899,6 +903,7 @@ function NativeBrowser() {
           onOpen={open}
           onClearHistory={data.clearHistory}
           topInset={insets.top}
+          notice={<UpdateNotice />}
         />
       ) : (
         <>

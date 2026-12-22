@@ -29,6 +29,19 @@ for s, (title, count) in enumerate(SERIES):
                         'instructions': None, 'font': None, 'model': None},
         })
 
+# A chapter with a failed page: retrying it makes the app wait for the chapter (notification check)
+WAITING_ID = 'c0ffee00' * 4
+WAITING = {**JOBS[0], 'id': WAITING_ID, 'name': 'Contoh Notifikasi 1', 'title': None, 'failed_pages': 1, 'done_pages': 11}
+
+
+def waiting_job():
+    page = {'index': 1, 'name': '1.png', 'status': WAITING['page'], 'error': None, 'seconds': 1, 'from_cache': False,
+            'edited': False, 'version': None, 'rerender_pending': False}
+    return {**{k: v for k, v in WAITING.items() if k != 'page'}, 'pages': [page]}
+
+
+WAITING['page'] = 'failed'
+
 HEALTH = {
     'status': 'ok', 'version': 'demo', 'auth_configured': True,
     'llm': {'provider': 'demo', 'model': 'demo'}, 'gpu': {'enabled': False},
@@ -48,12 +61,28 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split('?')[0]
         if path == '/health':
             return self.send(200, json.dumps(HEALTH).encode(), 'application/json')
+        if path == '/titles':
+            return self.send(200, json.dumps({'items': []}).encode(), 'application/json')
+        if path == '/fonts':
+            return self.send(200, json.dumps({'fonts': []}).encode(), 'application/json')
         if path == '/library':
             return self.send(200, json.dumps({'items': JOBS}).encode(), 'application/json')
+        if path == f'/jobs/{WAITING_ID}':
+            print('waiting job asked:', WAITING['status'], flush=True)
+            return self.send(200, json.dumps(waiting_job()).encode(), 'application/json')
+        if path == '/test/finish':
+            WAITING.update(status='done', page='done', failed_pages=0, done_pages=12)
+            return self.send(200, b'{}', 'application/json')
         if path.startswith('/jobs/') and '/pages/' in path:
             seed = sum(path.encode()) % len(COLORS)
             return self.send(200, png(COLORS[seed]), 'image/png')
         return self.send(200, b'{}', 'application/json')
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get('Content-Length') or 0))
+        if self.path == f'/jobs/{WAITING_ID}/pages/1/retry':
+            WAITING.update(status='processing', page='processing', failed_pages=0)
+        return self.send(200, b'{"index": 1}', 'application/json')
 
     def log_message(self, *args):
         pass

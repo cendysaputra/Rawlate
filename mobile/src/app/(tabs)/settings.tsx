@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import Constants from 'expo-constants';
 import { router, useFocusEffect } from 'expo-router';
 
 import { Body, Button, Chips, ErrorText, Field, Label, Screen, Section, Select, Toggle, useColors } from '@/components/ui';
@@ -9,15 +8,14 @@ import { api, LANG_LABELS } from '@/lib/api';
 import { clockTime, megabytes } from '@/lib/format';
 import { chapterCacheStats, clearChapterCache, loadChapterCache, trimChapterCache } from '@/lib/chapterCache';
 import { clearImageCache } from '@/lib/cleanup';
+import { allowNotifications } from '@/lib/notify';
 import { isInsecureRemoteUrl } from '@/lib/serverUrl';
 import { normalizeServerUrl, useSettings } from '@/lib/settings';
+import { APP_VERSION, checkForUpdate, downloadUpdate, useUpdate } from '@/lib/useUpdate';
 import type { Health, Honorifics, ReaderMode, SourceLang, TitleInfo } from '@/lib/types';
 
 const INSECURE_TITLE = 'Koneksi tidak terenkripsi';
 const INSECURE_MESSAGE = 'API key dan gambar dikirim lewat http:// tanpa enkripsi. Pakai https:// jika bisa. Tetap simpan?';
-
-/** App version from app.json (expo.version). */
-const APP_VERSION = Constants.expoConfig?.version ?? '-';
 
 /** Ask before saving an http:// address outside the local network. */
 function confirmInsecure(): Promise<boolean> {
@@ -47,6 +45,7 @@ export default function SettingsScreen() {
   const [titles, setTitles] = useState<TitleInfo[]>([]);
   const [newTitle, setNewTitle] = useState('');
   const [cacheNote, setCacheNote] = useState<string | null>(null);
+  const [notifyBlocked, setNotifyBlocked] = useState(false);
   const [phoneCache, setPhoneCache] = useState<{ chapters: number; mb: number } | null>(null);
 
   const loadPhoneCache = useCallback(() => {
@@ -87,6 +86,11 @@ export default function SettingsScreen() {
     } finally {
       setTesting(false);
     }
+  };
+
+  const setNotify = async (on: boolean) => {
+    setNotifyBlocked(on && !(await allowNotifications().catch(() => true)));
+    await update({ notifyDone: on });
   };
 
   const addTitle = async () => {
@@ -231,6 +235,21 @@ export default function SettingsScreen() {
           ) : null}
         </Section>
 
+        <Section title="Notifikasi">
+          <Toggle
+            label="Beri tahu saat chapter selesai"
+            hint="Saat app ditutup, dicek sekitar tiap 15 menit."
+            value={settings.notifyDone}
+            onChange={setNotify}
+          />
+          {notifyBlocked ? (
+            <>
+              <Body muted>Notifikasi Rawlate diblokir di HP ini.</Body>
+              <Button title="Buka pengaturan HP" kind="secondary" onPress={() => void Linking.openSettings()} />
+            </>
+          ) : null}
+        </Section>
+
         <Section title="Glosarium">
           {titles.length === 0 ? <Body muted>Belum ada judul.</Body> : null}
           {titles.map((t) => (
@@ -296,9 +315,44 @@ export default function SettingsScreen() {
           />
         </Section>
 
-        <Text style={[styles.version, { color: c.muted }]}>Versi {APP_VERSION}</Text>
+        <AppVersion />
       </ScrollView>
     </Screen>
+  );
+}
+
+/** The version in use, and a newer one when GitHub has it. */
+function AppVersion() {
+  const c = useColors();
+  const { update } = useUpdate();
+  const [note, setNote] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
+
+  const check = async () => {
+    setChecking(true);
+    setNote(null);
+    try {
+      if (!(await checkForUpdate())) setNote('Sudah versi terbaru.');
+    } catch {
+      setNote('Gagal mengecek versi baru.');
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  return (
+    <View style={{ gap: 10 }}>
+      <Text style={[styles.version, { color: c.muted }]}>
+        Versi {APP_VERSION}
+        {update ? ` · ${update.version} tersedia` : ''}
+      </Text>
+      {Platform.OS !== 'android' ? null : update ? (
+        <Button title={`Unduh versi ${update.version}`} onPress={() => downloadUpdate(update)} />
+      ) : (
+        <Button title="Cek versi baru" kind="secondary" onPress={check} loading={checking} />
+      )}
+      {note && !update ? <Text style={[styles.version, { color: c.muted }]}>{note}</Text> : null}
+    </View>
   );
 }
 

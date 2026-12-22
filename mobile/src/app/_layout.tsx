@@ -7,6 +7,7 @@ import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
+import { NotificationHandler } from '@/components/NotificationHandler';
 import { ShareHandler } from '@/components/ShareHandler';
 import { useColors } from '@/components/ui';
 import { loadChapterCache } from '@/lib/chapterCache';
@@ -19,6 +20,7 @@ function RootStack() {
     <>
       <StatusBar style="auto" />
       <ShareHandler />
+      <NotificationHandler />
       <Stack
         screenOptions={{
           headerStyle: { backgroundColor: c.card },
