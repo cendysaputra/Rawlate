@@ -222,6 +222,8 @@ npx eas-cli@latest build -p android --profile preview    # APK, download it from
 # or locally (needs Android SDK + JDK 17): npx expo run:android --variant release
 ```
 
+To publish a version: raise the version in `mobile/app.json` (`version`, `versionCode`) and `mobile/package.json`, run **Android APK** in GitHub Actions, then run **Release** with that run's ID and the notes. It checks the version and that the APK has the same signing key as the last release, builds the extension zips, and publishes the tag `v<version>`. Do not create the release by hand as well: a tag can only have one release.
+
 Install the APK on the phone (allow "install from unknown sources"), open Settings, fill in the server address and API key.
 
 The scan logic is shared by the app and the extension: `shared/scan.ts`. After changing it, run `npm run build:scan` in `mobile/` (regenerates `src/lib/scanRuntime.generated.ts`); `npm test` fails if that file is stale. Site pattern fixtures are in `shared/fixtures/`.
