@@ -19,3 +19,6 @@ node_modules/
 # Plans (local only)
 PLAN.md
 docs/PLAN-v1.md
+
+# IDE (Android Studio / IntelliJ)
+.idea/

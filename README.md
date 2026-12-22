@@ -182,7 +182,6 @@ Found a vulnerability? Please report it privately, as described in [`SECURITY.md
 | Document | Contents |
 |---|---|
 | [`docs/DOCS.md`](docs/DOCS.md) | Setup, LLM providers, API reference, security, app, roadmap |
-| [`docs/PLAN-v1.md`](docs/PLAN-v1.md) | Plan v1 (done) |
 
 <br>
 
