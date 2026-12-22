@@ -1,0 +1,81 @@
+name: Release
+
+# Publishes a GitHub Release with the APK of an earlier "Android APK" run and
+# the extension zips. The app's update notice reads these releases, so the APK
+# keeps the name rawlate-<version>.apk. Run by hand from the Actions tab.
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'ID of the "Android APK" run whose APK is released'
+        required: true
+      notes:
+        description: 'Release notes (Markdown)'
+        required: true
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN_ID: ${{ inputs.run_id }}
+      NOTES: ${{ inputs.notes }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Get the APK
+        id: apk
+        run: |
+          VERSION=$(node -p "require('./mobile/app.json').expo.version")
+          CODE=$(node -p "require('./mobile/app.json').expo.android.versionCode")
+          mkdir -p out previous
+          gh run download "$RUN_ID" --name "rawlate-$VERSION-vc$CODE-apk" --dir out
+          # The app must be built from the same sources as this commit
+          SHA=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" --jq .head_sha)
+          git fetch -q --depth 1 origin "$SHA"
+          git diff --quiet "$SHA" HEAD -- mobile shared || { echo "::error::mobile/ or shared/ changed since $SHA"; exit 1; }
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Check version and signature
+        env:
+          VERSION: ${{ steps.apk.outputs.version }}
+        run: |
+          TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          cert() { "$TOOLS/apksigner" verify --print-certs "$1" | grep 'certificate SHA-256' | head -1; }
+          "$TOOLS/aapt" dump badging "out/rawlate-$VERSION.apk" | head -1 | tee badging.txt
+          grep -q "versionName='$VERSION'" badging.txt
+          # Same key as the last released APK, or phones refuse the update
+          gh release download --pattern '*.apk' --dir previous
+          NEW=$(cert "out/rawlate-$VERSION.apk")
+          OLD=$(cert previous/*.apk)
+          [ -n "$NEW" ] && [ "$NEW" = "$OLD" ] || { echo '::error::Signed with another key than the last release'; exit 1; }
+          echo 'Signed with the same key as the last release'
+
+      - name: Build the extension
+        working-directory: extension
+        run: |
+          npm ci
+          npm run build
+          V=$(node -p "require('./package.json').version")
+          (cd dist/chrome && zip -qr "$GITHUB_WORKSPACE/out/rawlate-extension-chrome-$V.zip" .)
+          (cd dist/firefox && zip -qr "$GITHUB_WORKSPACE/out/rawlate-extension-firefox-$V.zip" .)
+
+      - name: Publish
+        env:
+          VERSION: ${{ steps.apk.outputs.version }}
+        run: |
+          ls -l out
+          printf '%s\n' "$NOTES" > notes.md
+          gh release create "v$VERSION" out/* --target "$GITHUB_SHA" --title "v$VERSION" --notes-file notes.md --latest
