@@ -175,6 +175,35 @@ shot 04-scroll-naik-bar-muncul 3
 tap_on 'Terjemahkan' || true
 shot 05-terjemahkan-ditekan 8
 
+# 10. Notification: wait for a chapter, close the app, finish it, run the background task
+adb shell am start -a android.intent.action.VIEW -d "rawlate:///job/$(printf 'c0ffee00%.0s' 1 2 3 4)" "$PKG" > /dev/null
+shot 10-chapter-gagal 8
+tap_on 'Ulangi' || true
+sleep 4
+shot 11-izin-notifikasi 1
+tap_on 'Allow' || true
+sleep 4
+adb shell input keyevent KEYCODE_HOME
+sleep 2
+adb shell am kill "$PKG"
+sleep 2
+running && echo 'app still running' || echo 'app process gone'
+curl -s http://127.0.0.1:8099/test/finish > /dev/null
+JOB=$(adb shell dumpsys jobscheduler | grep -oE "JOB #[^ ]*/[0-9]+: [^ ]+ .*$PKG" | grep -oE '/[0-9]+:' | head -1 | tr -d '/:')
+echo "background job: ${JOB:-none}"
+adb shell dumpsys jobscheduler | grep -A 14 "JOB #.*$PKG" | head -30
+[ -n "$JOB" ] && adb shell cmd jobscheduler run -f "$PKG" "$JOB"
+sleep 25
+echo '----- notifications -----'
+adb shell dumpsys notification --noredact | grep -A 40 "pkg=$PKG" | grep -E 'pkg=|android.title|android.text|channel' | head -12
+echo '----- jobs left -----'
+adb shell dumpsys jobscheduler | grep -E "JOB #.*$PKG" | head -3
+adb shell cmd statusbar expand-notifications
+shot 12-notifikasi 3
+tap_on 'Terjemahan selesai' || true
+shot 13-notifikasi-dibuka 12
+check 'notification'
+
 # Print the pictures into the log as well (base64 JPEG), for readers that cannot download artifacts
 for f in "$OUT"/*.png; do
   n=$(basename "$f" .png)
