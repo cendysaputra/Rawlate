@@ -73,6 +73,8 @@ class Worker:
         self._thread: threading.Thread | None = None
         self.current: tuple[str, int] | None = None  # current page
         self._last_purge = float("-inf")
+        # A claimed page that could not be released after an error
+        self._unreleased = False
 
     # --- lifecycle ---
 
@@ -206,6 +208,11 @@ class Worker:
 
     async def run_once(self) -> bool:
         """Process one page."""
+        if self._unreleased:
+            # A page could not be released (database busy): this worker is the only one that
+            # claims pages, so any page still "processing" now is that one
+            self.recover()
+            self._unreleased = False
         claimed = self._claim_next()
         if claimed is None:
             return False
@@ -214,7 +221,11 @@ class Worker:
             await self._process(*claimed)
         except Exception as e:  # noqa: BLE001
             logger.exception("Failed to process %s page %d", *claimed)
-            self._mark_failed(*claimed, f"{type(e).__name__}: {e}")
+            try:
+                self._mark_failed(*claimed, f"{type(e).__name__}: {e}")
+            except Exception:  # noqa: BLE001
+                logger.exception("Could not release %s page %d; requeued on the next step", *claimed)
+                self._unreleased = True
         finally:
             self.current = None
         return True

@@ -228,6 +228,26 @@ def test_font_change_during_render_renders_the_page_again(env: tuple[TestClient,
     assert page["status"] == "done" and not page["rerender_pending"]
 
 
+def test_page_is_not_stuck_when_it_cannot_be_released(env: tuple[TestClient, FakeProcessor]) -> None:
+    client, _ = env
+    jid = upload(client, [("1.png", png_bytes())])["id"]
+    worker = client.app_state.worker  # type: ignore[attr-defined]
+    real_process, real_mark = worker._process, worker._mark_failed
+
+    async def broken_process(job_id: str, index: int) -> None:
+        raise RuntimeError("database is locked")
+
+    def broken_mark(job_id: str, index: int, error: str) -> None:
+        raise RuntimeError("database is locked")
+
+    worker._process, worker._mark_failed = broken_process, broken_mark
+    assert asyncio.run(worker.run_once())
+    assert client.get(f"/jobs/{jid}", headers=KEY).json()["pages"][0]["status"] == "processing"
+    worker._process, worker._mark_failed = real_process, real_mark
+    drain(client)
+    assert client.get(f"/jobs/{jid}", headers=KEY).json()["pages"][0]["status"] == "done"
+
+
 def test_failed_page_and_retry(env: tuple[TestClient, FakeProcessor]) -> None:
     client, proc = env
     proc.fail_next = True
