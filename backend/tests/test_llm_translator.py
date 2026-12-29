@@ -559,3 +559,25 @@ def test_context_lines_are_marked_as_reference_only() -> None:
     assert "jangan dimasukkan ke output" in prompt
     # The page itself stays last
     assert prompt.index("Tunggu") < prompt.index("行くぞ")
+
+
+def test_openai_key_is_not_sent_to_another_provider() -> None:
+    from app.pipeline.llm_translator import make_translator
+
+    settings = Settings(
+        _env_file=None, llm_provider="gemini", llm_model="gemini-x", llm_api_key="", openai_api_key="sk-openai"
+    )
+    tr = make_translator(settings)
+    assert isinstance(tr, OpenAICompatTranslator)
+    assert tr.client.api_key != "sk-openai"
+    assert "generativelanguage" in str(tr.client.base_url)
+
+
+def test_openai_provider_still_uses_openai_key() -> None:
+    from app.pipeline.llm_translator import make_translator
+
+    settings = Settings(_env_file=None, llm_provider="openai", llm_model="gpt-x", llm_api_key="", openai_api_key="sk-openai")
+    tr = make_translator(settings)
+    assert tr.client.api_key == "sk-openai"
+    direct = OpenAICompatTranslator(Settings(_env_file=None, llm_provider="openai", openai_api_key="sk-openai"))
+    assert direct.client.api_key == "sk-openai"

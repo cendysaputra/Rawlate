@@ -373,8 +373,11 @@ class OpenAICompatTranslator(LLMTranslator):
     ) -> None:
         super().__init__(settings)
         self.model = model or self.settings.llm_model
-        base_url = base_url or self.settings.openai_api_base or None
-        api_key = api_key or self.settings.openai_api_key
+        if base_url is None:
+            # Built without a provider (OpenAI itself): its own settings. make_translator passes the
+            # provider's URL, and then OPENAI_API_KEY must not be sent to another provider.
+            base_url = self.settings.openai_api_base or None
+            api_key = api_key or self.settings.openai_api_key
         if not api_key and base_url:
             api_key = "not-needed"  # local server
         self.client = client or openai.AsyncOpenAI(
