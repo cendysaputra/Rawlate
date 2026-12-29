@@ -66,7 +66,14 @@ function render(r: { state: TabState; canToggle: boolean } | null): void {
   bar.hidden = !(s.total && busy);
   fill.style.width = `${s.total ? Math.round(((s.done ?? 0) / s.total) * 100) : 0}%`;
   startBtn.hidden = busy;
-  startBtn.textContent = s.phase === 'done' ? 'Terjemahkan ulang' : s.phase === 'error' ? 'Coba lagi' : 'Terjemahkan halaman ini';
+  startBtn.textContent =
+    s.phase === 'done'
+      ? r?.canToggle
+        ? 'Terjemahkan ulang'
+        : 'Ambil hasil'
+      : s.phase === 'error'
+        ? 'Coba lagi'
+        : 'Terjemahkan halaman ini';
   cancelBtn.hidden = !busy;
   toggleBtn.hidden = !r?.canToggle;
   toggleBtn.textContent = s.showing === false ? 'Tampilkan terjemahan' : 'Lihat asli';
@@ -94,8 +101,9 @@ async function start(force = false): Promise<void> {
   render(await tabState());
 }
 
-// "Terjemahkan ulang" on a finished chapter makes a new job
-startBtn.onclick = () => void start(mainEl.dataset.phase === 'done');
+// "Terjemahkan ulang" on a finished chapter makes a new job; when no result reached the
+// page, the finished job is fetched again rather than paid for twice
+startBtn.onclick = () => void start(mainEl.dataset.phase === 'done' && !!last?.canToggle);
 toggleBtn.onclick = async () => {
   note = null;
   if (tab?.id !== undefined) await chrome.tabs.sendMessage(tab.id, { type: 'toggle' });

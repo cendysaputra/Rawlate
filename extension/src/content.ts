@@ -126,7 +126,7 @@ function main(): void {
         break;
       case 'done':
         text = s.message ? `Selesai · ${s.message}` : 'Selesai';
-        btn = s.showing ? 'Lihat asli' : 'Tampilkan terjemahan';
+        btn = !results.size ? 'Ambil hasil' : s.showing ? 'Lihat asli' : 'Tampilkan terjemahan';
         break;
       case 'error':
         text = s.message ?? 'Gagal';
@@ -312,7 +312,8 @@ function main(): void {
   function onMain(): void {
     if (state.phase === 'translating' && results.size) return toggle();
     if (busy()) return cancel();
-    if (state.phase === 'done') return toggle();
+    // Finished but no result could be fetched: fetch the same job again instead of doing nothing
+    if (state.phase === 'done' && results.size) return toggle();
     void start(false);
   }
 
