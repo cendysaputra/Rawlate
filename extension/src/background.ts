@@ -279,7 +279,7 @@ function setState(run: Run, state: TabState): void {
 function jobForm(
   s: ExtSettings,
   files: Downloaded[],
-  meta: { title: string; sourceUrl: string; stitch: boolean; host: string; prefetch: boolean },
+  meta: { title: string; sourceUrl: string; stitch: boolean; host: string; prefetch: boolean; nextUrl?: string },
 ): FormData {
   const form = new FormData();
   files.forEach((f, k) => {
@@ -297,6 +297,8 @@ function jobForm(
     name: meta.title.slice(0, 120) || undefined,
     source: 'browser',
     source_url: meta.sourceUrl,
+    // The server keeps 2000 characters; a longer link is left out rather than refusing the upload
+    next_url: meta.nextUrl && meta.nextUrl.length <= 2000 ? meta.nextUrl : undefined,
     stitch: meta.stitch ? 'true' : undefined,
     // The next chapter made ahead waits behind chapters being read (older servers ignore it)
     prefetch: meta.prefetch ? 'true' : undefined,
@@ -469,7 +471,7 @@ async function translate(run: Run, scan: Scanned): Promise<void> {
     }
     if (!prefetch) setState(run, { phase: 'uploading', message: `Mengirim ${files.length} gambar…` });
     const stitch = s.autoStitch && looksLikeSlicedWebtoon(scan.images.filter((im) => files.some((f) => f.i === im.i)));
-    const form = jobForm(s, files, { title: scan.title, sourceUrl, stitch, host, prefetch });
+    const form = jobForm(s, files, { title: scan.title, sourceUrl, stitch, host, prefetch, nextUrl: scan.nextUrl });
     // Prefetch upload outlives the page
     const upload = api.createJob(s, form, prefetch ? undefined : run.abort.signal);
     uploading.set(
