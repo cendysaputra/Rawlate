@@ -276,10 +276,12 @@ function main(): void {
     results = new Map();
     mode = 'swap';
     setState({ phase: 'scanning' });
-    const scannedUrl = location.href;
+    // The scan scrolls the page, and some readers write #p12 into the address meanwhile
+    const scannedUrl = normalizeSourceUrl(location.href);
+    const left = () => normalizeSourceUrl(location.href) !== scannedUrl;
     try {
-      const r = await scanDocument(window, document, { skip: inserted, cancelled: () => location.href !== scannedUrl });
-      if (location.href !== scannedUrl) return;
+      const r = await scanDocument(window, document, { skip: inserted, cancelled: left });
+      if (left()) return;
       if (r.images.length < (isAuto ? AUTO_MIN_IMAGES : 1)) {
         if (isAuto) {
           // Not a chapter: stay out of the way
