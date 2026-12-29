@@ -223,6 +223,9 @@ function NativeBrowser() {
     // (rawlate://, tel:, market://) on its own: the WebView would open those itself.
     if (!isWebNavigation(req.url)) return false;
     if (!adBlock) return true;
+    // iOS sends the swipe-back gesture and reloads through here too (Android reports
+    // "other"); they go to pages the user already opened, so the ad blocker lets them pass.
+    if (req.navigationType === 'backforward' || req.navigationType === 'reload') return true;
     const now = Date.now();
     const decision = decideNavigation({
       url: req.url,
