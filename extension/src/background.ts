@@ -435,7 +435,9 @@ async function translate(run: Run, scan: Scanned): Promise<void> {
     if (existing) {
       created = true;
       if (prefetch) return;
-      const job = await api.job(s, existing.id);
+      // A chapter made ahead (by the app or this extension) would otherwise wait behind
+      // every other chapter and pause at the daily reserve while it is being read
+      const job = await api.openJob(s, existing.id, scan.nextUrl).catch(() => api.job(s, existing.id));
       const slots = job.total_pages === scan.images.length ? scan.images.map((im) => im.i) : [];
       await monitor(run, s, job, slots, scan.nextUrl);
       return;
