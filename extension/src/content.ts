@@ -369,6 +369,11 @@ function main(): void {
     return false;
   });
 
+  // A chapter that finished in a background tab gets its next chapter once the tab is viewed
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && state.phase === 'done') void maybePrefetch();
+  });
+
   // SPA navigation
   setInterval(() => {
     if (location.href === pageUrl) return;
