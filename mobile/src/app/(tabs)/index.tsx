@@ -916,7 +916,12 @@ function NativeBrowser() {
   const progress = barProgress(phase);
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: c.bg }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    // Only for the app's own fields: a search box inside the web page gets room from WKWebView
+    // itself, and padding as well would shrink the page twice and make it jump.
+    <KeyboardAvoidingView
+      style={{ flex: 1, backgroundColor: c.bg }}
+      behavior={Platform.OS === 'ios' && (editing || !url) ? 'padding' : undefined}
+    >
       {url === null ? (
         <BrowserHome
           history={data.history}
