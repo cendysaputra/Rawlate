@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { ActivityIndicator, Animated, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { Directory, File, Paths } from 'expo-file-system';
+import { Directory, File, FileMode, Paths } from 'expo-file-system';
 import { router, useLocalSearchParams, useNavigation } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -21,6 +21,7 @@ import {
 } from '@/components/WebViewCompat';
 import { buildAdblockScript, decideNavigation, decidePopup, GRACE_MS, isWebNavigation, type NavIntent } from '@/lib/adblock';
 import { addPages, api, ApiError, authHeaders, createJob, pageImageUrl, resultType, wakeServer } from '@/lib/api';
+import { sniffImageMime, SNIFF_BYTES } from '@/lib/imageType';
 import {
   cachedChapterByJob,
   cachedChapterByUrl,
@@ -123,6 +124,21 @@ const BAR_TRAVEL = 60;
 const BAR_SETTLE_MS = 350;
 /** Near the top of the page the bars always show. */
 const BAR_TOP = 48;
+
+/** Image type from the downloaded file's first bytes, or null when it is no image. */
+function readImageMime(file: File): string | null {
+  try {
+    const handle = file.open(FileMode.ReadOnly);
+    try {
+      return sniffImageMime(handle.readBytesSync(SNIFF_BYTES));
+    } finally {
+      handle.close();
+    }
+  } catch {
+    // Cannot read it here: keep the earlier behaviour
+    return file.type || 'image/jpeg';
+  }
+}
 
 export default function BrowserScreen() {
   return <NativeBrowser />;
@@ -318,8 +334,10 @@ function NativeBrowser() {
           headers: { Referer: scan.pageUrl, 'User-Agent': scan.userAgent, Accept: 'image/avif,image/webp,image/*,*/*;q=0.8' },
           idempotent: true,
         });
-        const type = file.type || 'image/jpeg';
-        if (type.startsWith('image/')) return { uri: file.uri, name: target.name, type };
+        // The name was picked before the download, so the guessed type is always an image:
+        // check the bytes, or an HTML page answered with 200 would be sent as a page.
+        const type = readImageMime(file);
+        if (type) return { uri: file.uri, name: target.name, type };
         file.delete();
       } catch {
         // try page fetch
