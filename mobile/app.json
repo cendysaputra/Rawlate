@@ -36,12 +36,7 @@
         "expo-sharing",
         {
           "ios": {
-            "enabled": true,
-            "activationRule": {
-              "supportsImageWithMaxCount": 50,
-              "supportsFileWithMaxCount": 5,
-              "supportsWebUrlWithMaxCount": 1
-            }
+            "enabled": false
           },
           "android": {
             "enabled": true,

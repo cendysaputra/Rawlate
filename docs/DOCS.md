@@ -78,9 +78,9 @@ All endpoints except `/health` require the `X-API-Key` header.
 | Endpoint | Function |
 |---|---|
 | `GET /health` | Server status. Details (LLM, GPU, queue) only with the correct key. |
-| `POST /jobs` | Upload images or a CBZ/ZIP, create a job. |
+| `POST /jobs` | Upload images or a CBZ/ZIP, create a job. Form fields include `title`, `source_url`, `next_url`, `stitch`, and `prefetch=true` for a next chapter made ahead (same limits as the other routes: 403 when `PREFETCH_ENABLED=false`, 429 past `PREFETCH_MAX_QUEUED`). |
 | `POST /jobs/from-url` | JSON body `{url, source_lang?, honorifics?, translate_sfx?, title?, name?, stitch?, …}`. The server fetches the chapter itself (fallback without the app/extension). Replies 202 with `stage: "fetching"`; a link that was translated before is reused (`reused: true`). |
-| `POST /jobs/from-images` | JSON body `{page_url, image_urls[], source_lang?, honorifics?, translate_sfx?, font?, model?, name?, stitch?}`. The server downloads the images the app already found (Referer = `page_url`), so the phone does not need to upload. Replies 201 like `POST /jobs`; 422 if any image fails to download (the app then uploads them itself). Disabled together with links when `FETCH_MAX_JOBS_PER_HOUR=0`; at most `FETCH_MAX_JOBS_PER_HOUR` such jobs per hour (429 after that, and the app uploads the images itself). `POST /jobs/{id}/pages/from-images` counts once per job per hour. |
+| `POST /jobs/from-images` | JSON body `{page_url, image_urls[], source_lang?, honorifics?, translate_sfx?, instructions?, font?, model?, title?, name?, stitch?, next_url?, prefetch?}`. The server downloads the images the app already found (Referer = `page_url`), so the phone does not need to upload. Replies 201 like `POST /jobs`; 422 if any image fails to download (the app then uploads them itself). Disabled together with links when `FETCH_MAX_JOBS_PER_HOUR=0`; at most `FETCH_MAX_JOBS_PER_HOUR` such jobs per hour (429 after that, and the app uploads the images itself). `POST /jobs/{id}/pages/from-images` counts once per job per hour. |
 | `POST /jobs/{id}/pages` | Add pages to an existing job (image upload). Returns the job + `added[]`: the page number of each image, in file name order. Images already in the job are not added again, so resending is safe. Jobs from webtoon stitching are rejected (409). |
 | `POST /jobs/{id}/pages/from-images` | Same, with JSON body `{page_url, image_urls[]}`; the server downloads the images. |
 | `GET`/`DELETE /jobs/{id}` | Job details or delete the job. |
@@ -91,7 +91,10 @@ All endpoints except `/health` require the `X-API-Key` header.
 | `POST /jobs/{id}/font` | Change the font, re-render. |
 | `GET /jobs/{id}/download` | Download CBZ. Not used by the app. |
 | `GET /library`, `GET /fonts` | Chapter list, font list. |
-| `/titles`, `/titles/{id}/glossary` | Series and their glossary. Entries include `auto` (learned) and `hits`; titles include `learned`. |
+| `GET /titles`, `GET /titles/{id}/glossary` | Series and their glossary. Entries include `auto` (learned) and `hits`; titles include `learned`. |
+| `POST /titles` | JSON `{name, source_lang?}`: create a series, or return the existing one with that name. |
+| `PUT /titles/{id}/glossary` | JSON `{source, target, note?}`: add or change one of the user's own glossary entries. |
+| `DELETE /titles/{id}/glossary/{source}` | Delete one glossary entry. |
 | `DELETE /titles/{id}/glossary` | Forget the learned terms of a series; the user's own stay. |
 | `POST /titles/{id}/merge` | JSON `{into}`: move the chapters and terms of a series into another (created if needed). |
 | `PUT /jobs/{id}/title` | JSON `{title}`: move a chapter to another series, or none with `null`. |
@@ -206,7 +209,7 @@ Ad blocking (`src/lib/adblock.ts`, on by default, **Blokir iklan** in Settings):
 6. **Paged viewers** (manga that you swipe or click to change pages): after translation starts, the script watches the images on screen. Newly shown pages are sent automatically to the same job (`POST /jobs/{id}/pages`) and replaced in place, as long as the page address stays the same (query and hash may change). Pages already opened are not sent again. Viewers that redraw on one shared canvas are not detected yet.
 7. Pages laid out in one row are ordered from the right if the viewer is `direction: rtl`.
 
-Images or CBZ files shared from other apps go to the Upload screen; links open in the Browser.
+Images or CBZ files shared from other apps go to the Upload screen; links open in the Browser. This is Android only: the iOS share extension needs an App Group, which a free Apple ID cannot sign, so it is turned off on iOS.
 
 
 Translation results do not leave the app: screenshots, screen recording, and the recent apps preview are blocked (`expo-screen-capture`; Android and iOS 13+), the app has no download or share button, and translated images in the Browser cannot be saved with a long press. Offline copies are kept in the app's private storage. This does not apply to the extension, because browsers cannot block screenshots.
@@ -225,6 +228,15 @@ npx eas-cli@latest build -p android --profile preview    # APK, download it from
 To publish a version: raise the version in `mobile/app.json` (`version`, `versionCode`) and `mobile/package.json`, run **Android APK** in GitHub Actions, then run **Release** with that run's ID and the notes. It checks the version and that the APK has the same signing key as the last release, builds the extension zips, and publishes the tag `v<version>`. Do not create the release by hand as well: a tag can only have one release.
 
 Install the APK on the phone (allow "install from unknown sources"), open Settings, fill in the server address and API key.
+
+iPhone (`.github/workflows/ios-ipa.yml`): run **iOS IPA** in GitHub Actions. It builds an unsigned `rawlate-<version>.ipa` on a macOS runner (no Mac, Apple Developer account or Expo quota needed) and also opens the app in the iOS Simulator to check that it starts. The IPA is signed when it is installed, for example with [Sideloadly](https://sideloadly.io) and a free Apple ID:
+
+1. On a Windows PC, install iTunes and iCloud from apple.com (not the Microsoft Store versions) and Sideloadly.
+2. Download the `rawlate-<version>-b<build>-ipa` artifact from the workflow run and unzip it.
+3. Connect the iPhone with a cable, trust the computer, drop the `.ipa` into Sideloadly, enter your Apple ID and press Start.
+4. On the iPhone, allow the app under Settings > General > VPN & Device Management, and turn on Developer Mode (Settings > Privacy & Security) on iOS 16 or later.
+
+With a free Apple ID the app stops opening after 7 days and has to be installed again the same way; installing over it keeps the app's data. Sharing images into the app and the new version notice are Android only.
 
 The scan logic is shared by the app and the extension: `shared/scan.ts`. After changing it, run `npm run build:scan` in `mobile/` (regenerates `src/lib/scanRuntime.generated.ts`); `npm test` fails if that file is stale. Site pattern fixtures are in `shared/fixtures/`.
 
@@ -256,7 +268,7 @@ In Firefox, results are applied as `data:` URLs (Firefox pages cannot load `blob
 
 Usage:
 - Open a chapter, click the Rawlate icon → **Terjemahkan halaman ini**. The floating button at the bottom right shows progress, **Lihat asli**/**Tampilkan terjemahan** (Show translation), and **Chapter berikutnya** (Next chapter) if its link is found.
-- **Terjemah otomatis di situs ini** (Auto-translate on this site, in the popup) asks for permission for that site only, then every chapter page on that site is translated right away.
+- **Otomatis di situs ini** (Automatic on this site, in the popup) asks for permission for that site only. After that, a page on that site starts translating about 1.5 seconds after it opens when its address or title looks like a chapter and it has at least 3 chapter images; other pages are left alone.
 - If the images are on another host that refuses the request, the popup shows **Izinkan gambar dari …** (Allow images from …); click it, and the translation is repeated. The **Izinkan semua situs** (Allow all sites) option is in Settings (optional).
 - **Judul seri** (Series title) in the popup is saved per site and used for the glossary.
 - A sleeping Railway server: the extension waits up to 90 seconds with the status "Server sedang bangun…" (Server is waking up…).
@@ -266,7 +278,7 @@ How it works and security:
 - The API key is read only by the background (service worker). The content script never reads it; results are sent to the page as images and applied as `blob:` URLs.
 - The background downloads images with the page's `Referer` (session `declarativeNetRequest` rules, only for extension requests). If that fails, images are taken from inside the page (fetch with the page's cookies, then canvas). Images that still fail are skipped.
 - Messages from the content script are validated (type, size, only `http(s)` and `data:` URLs).
-- Next chapter in the background (option, off by default): after a chapter finishes and the tab is being viewed, the next chapter's HTML is fetched once, images are extracted without rendering (`extractImageUrlsFromHtml`), then sent as a job. When it is opened, the result is reused.
+- Next chapter in the background (option, off by default): after a chapter finishes and the tab is being viewed, the next chapter's HTML is fetched once, images are extracted without rendering (`extractImageUrlsFromHtml`), then sent as a job made ahead (`prefetch=true`), so it waits behind chapters being read. When it is opened, the result is reused and the job gets normal priority.
 
 End-to-end test (backend with a fake processor, test site with hotlink protection, Chromium from Playwright):
 

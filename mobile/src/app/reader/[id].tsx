@@ -44,6 +44,7 @@ export default function ReaderScreen() {
   const [current, setCurrent] = useState(Number(startPage ?? 1));
   const [offline, setOffline] = useState<OfflineMeta | null>(null);
   const listRef = useRef<FlatList<PageInfo>>(null);
+  const jumpTries = useRef(0);
 
   const [phoneCacheReady, setPhoneCacheReady] = useState(false);
 
@@ -146,6 +147,7 @@ export default function ReaderScreen() {
     // Jump to start
     const idx = pages.findIndex((p) => p.index === current);
     if (idx > 0) {
+      jumpTries.current = 0;
       requestAnimationFrame(() => listRef.current?.scrollToIndex({ index: idx, animated: false }));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -200,7 +202,13 @@ export default function ReaderScreen() {
         viewabilityConfig={{ itemVisiblePercentThreshold: horizontal ? 60 : 10 }}
         getItemLayout={horizontal ? (_, index) => ({ length: width, offset: width * index, index }) : undefined}
         onScrollToIndexFailed={(info) => {
-          setTimeout(() => listRef.current?.scrollToIndex({ index: info.index, animated: false }), 100);
+          // The row is not drawn yet: move near it first so it gets drawn, then try once more.
+          // Retrying scrollToIndex alone loops forever, because nothing new is drawn.
+          listRef.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: false });
+          if (++jumpTries.current > 5) return;
+          setTimeout(() => {
+            if (info.index < pages.length) listRef.current?.scrollToIndex({ index: info.index, animated: false });
+          }, 100);
         }}
         windowSize={horizontal ? 3 : 7}
         initialNumToRender={horizontal ? 1 : 3}
@@ -212,7 +220,7 @@ export default function ReaderScreen() {
               </Text>
               {job.next_url && !processing ? (
                 <Pressable
-                  onPress={() => router.navigate({ pathname: '/', params: { url: job.next_url ?? '' } })}
+                  onPress={() => router.navigate({ pathname: '/', params: { url: job.next_url ?? '', t: String(Date.now()) } })}
                   style={styles.backBtn}
                 >
                   <Text style={styles.text}>Chapter berikutnya</Text>
@@ -261,7 +269,7 @@ export default function ReaderScreen() {
             </Pressable>
             {job.next_url ? (
               <Pressable
-                onPress={() => router.navigate({ pathname: '/', params: { url: job.next_url ?? '' } })}
+                onPress={() => router.navigate({ pathname: '/', params: { url: job.next_url ?? '', t: String(Date.now()) } })}
                 accessibilityLabel="Buka chapter berikutnya di browser"
                 style={styles.iconBtn}
               >

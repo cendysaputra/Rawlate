@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 from app.db import get_engine
 from app.services.glossary import find_title, get_or_create_title
@@ -140,3 +140,36 @@ def test_page_terms_only_count_terms_on_the_page() -> None:
     assert page_terms([GlossaryTerm(source="성진우", target="Jinwoo")], ["성진우!"]) != on_page
     assert page_terms([], ["성진우!"]) == "[]"
 
+
+
+def test_same_new_series_added_twice_at_once(tmp_path: Path) -> None:
+    import threading
+
+    from sqlmodel import Session
+
+    from app.db import get_engine
+    from app.models import Title
+    from app.services.glossary import get_or_create_title
+
+    engine = get_engine(f"sqlite:///{tmp_path}/t.db")
+    barrier = threading.Barrier(4)
+    ids: list[int | None] = []
+    errors: list[Exception] = []
+
+    def add() -> None:
+        try:
+            with Session(engine) as s:
+                barrier.wait()
+                ids.append(get_or_create_title(s, "Solo Leveling").id)
+        except Exception as e:  # noqa: BLE001
+            errors.append(e)
+
+    threads = [threading.Thread(target=add) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == []
+    assert len(set(ids)) == 1
+    with Session(engine) as s:
+        assert len(list(s.exec(select(Title)))) == 1

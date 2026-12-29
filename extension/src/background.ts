@@ -276,7 +276,30 @@ function setState(run: Run, state: TabState): void {
 
 // ---------- translate ----------
 
-function jobForm(s: ExtSettings, files: Downloaded[], meta: { title: string; sourceUrl: string; stitch: boolean; host: string }): FormData {
+/** Width and height of downloaded images (0 for one that cannot be decoded). */
+async function imageSizes(files: Downloaded[]): Promise<{ w: number; h: number }[]> {
+  // One at a time: a long webtoon decoded at once would hold every page in memory
+  const sizes: { w: number; h: number }[] = [];
+  for (const f of files) {
+    try {
+      const bitmap = await createImageBitmap(f.blob);
+      sizes.push({ w: bitmap.width, h: bitmap.height });
+      bitmap.close();
+    } catch {
+      sizes.push({ w: 0, h: 0 });
+    }
+  }
+  return sizes;
+}
+
+/** Longest link the server accepts (MAX_URL_LEN in backend/app/routes/jobs.py). */
+const MAX_URL_LEN = 2000;
+
+function jobForm(
+  s: ExtSettings,
+  files: Downloaded[],
+  meta: { title: string; sourceUrl: string; stitch: boolean; host: string; prefetch: boolean; nextUrl?: string },
+): FormData {
   const form = new FormData();
   files.forEach((f, k) => {
     const name = `${String(k + 1).padStart(4, '0')}.${extFromMime(f.mime, '')}`;
@@ -292,16 +315,31 @@ function jobForm(s: ExtSettings, files: Downloaded[], meta: { title: string; sou
     title: series || undefined,
     name: meta.title.slice(0, 120) || undefined,
     source: 'browser',
-    source_url: meta.sourceUrl,
+    // The server keeps 2000 characters and refuses a longer source_url, so a longer
+    // link is left out rather than failing every upload from that reader
+    source_url: meta.sourceUrl.length <= MAX_URL_LEN ? meta.sourceUrl : undefined,
+    next_url: meta.nextUrl && meta.nextUrl.length <= MAX_URL_LEN ? meta.nextUrl : undefined,
     stitch: meta.stitch ? 'true' : undefined,
+    // The next chapter made ahead waits behind chapters being read (older servers ignore it)
+    prefetch: meta.prefetch ? 'true' : undefined,
   };
   for (const [k, v] of Object.entries(fields)) if (v) form.append(k, v);
   return form;
 }
 
 /** Show finished pages in the tab. */
-async function monitor(run: Run, s: ExtSettings, initial: Job, slots: number[], nextUrl?: string): Promise<Job> {
+async function monitor(
+  run: Run,
+  s: ExtSettings,
+  initial: Job,
+  slots: number[],
+  nextUrl?: string,
+  skipped?: { count: number; hosts: string[] },
+): Promise<Job> {
   let job = initial;
+  // Images left out of the upload stay on every status, so the popup can offer "Izinkan gambar"
+  const blockedHosts = skipped?.count ? skipped.hosts : undefined;
+  const skippedNote = skipped?.count ? `${skipped.count} gambar dilewati` : '';
   // Page and version shown
   const shown = new Set<string>();
   const key = (p: { index: number; version: string | null }) => `${p.index}:${p.version ?? ''}`;
@@ -347,6 +385,7 @@ async function monitor(run: Run, s: ExtSettings, initial: Job, slots: number[], 
         total: job.total_pages,
         jobId: job.id,
         message: `mengambil ulang ${missing} hasil…`,
+        blockedHosts,
       });
       await sleep(3000);
       continue;
@@ -357,6 +396,7 @@ async function monitor(run: Run, s: ExtSettings, initial: Job, slots: number[], 
         return job;
       }
       const notes = [
+        skippedNote,
         job.failed_pages ? `${job.failed_pages} halaman gagal` : '',
         missing ? `${missing} hasil tidak bisa diambil (${fetchError})` : '',
       ].filter(Boolean);
@@ -368,6 +408,7 @@ async function monitor(run: Run, s: ExtSettings, initial: Job, slots: number[], 
         total: job.total_pages,
         nextUrl,
         message: notes.join(', ') || undefined,
+        blockedHosts,
       });
       return job;
     }
@@ -378,9 +419,8 @@ async function monitor(run: Run, s: ExtSettings, initial: Job, slots: number[], 
       jobId: job.id,
       message: job.quota_wait_until
         ? `kuota LLM habis, lanjut ${clock(job.quota_wait_until)}`
-        : shown.size
-          ? `${shown.size} sudah tampil`
-          : undefined,
+        : [skippedNote, shown.size ? `${shown.size} sudah tampil` : ''].filter(Boolean).join(', ') || undefined,
+      blockedHosts,
     });
     // Quota wait: poll slowly
     await sleep(job.quota_wait_until ? QUOTA_POLL_MS : POLL_MS);
@@ -423,7 +463,9 @@ async function translate(run: Run, scan: Scanned): Promise<void> {
     if (existing) {
       created = true;
       if (prefetch) return;
-      const job = await api.job(s, existing.id);
+      // A chapter made ahead (by the app or this extension) would otherwise wait behind
+      // every other chapter and pause at the daily reserve while it is being read
+      const job = await api.openJob(s, existing.id, scan.nextUrl).catch(() => api.job(s, existing.id));
       const slots = job.total_pages === scan.images.length ? scan.images.map((im) => im.i) : [];
       await monitor(run, s, job, slots, scan.nextUrl);
       return;
@@ -433,7 +475,8 @@ async function translate(run: Run, scan: Scanned): Promise<void> {
       return;
     }
     if (!prefetch) setState(run, { phase: 'downloading', done: 0, total: scan.images.length });
-    const { files, failedHosts } = await downloadAll(run, scan.images, scan.pageUrl, prefetch);
+    // A next chapter download posts nothing to the page, so Chrome could stop the idle worker mid-way
+    const { files, failedHosts } = await keepAlive(downloadAll(run, scan.images, scan.pageUrl, prefetch));
     if (run.cancelled) return;
     if (!files.length) {
       if (!prefetch) {
@@ -448,8 +491,12 @@ async function translate(run: Run, scan: Scanned): Promise<void> {
       return;
     }
     if (!prefetch) setState(run, { phase: 'uploading', message: `Mengirim ${files.length} gambar…` });
-    const stitch = s.autoStitch && looksLikeSlicedWebtoon(scan.images.filter((im) => files.some((f) => f.i === im.i)));
-    const form = jobForm(s, files, { title: scan.title, sourceUrl, stitch, host });
+    // A next chapter is read from its HTML, so its scan has no sizes: take them from the images
+    const sized = prefetch
+      ? await imageSizes(files)
+      : scan.images.filter((im) => files.some((f) => f.i === im.i));
+    const stitch = s.autoStitch && looksLikeSlicedWebtoon(sized);
+    const form = jobForm(s, files, { title: scan.title, sourceUrl, stitch, host, prefetch, nextUrl: scan.nextUrl });
     // Prefetch upload outlives the page
     const upload = api.createJob(s, form, prefetch ? undefined : run.abort.signal);
     uploading.set(
@@ -464,14 +511,13 @@ async function translate(run: Run, scan: Scanned): Promise<void> {
     }
     created = true;
     if (prefetch || run.cancelled) return;
-    const skipped = scan.images.length - files.length;
-    if (skipped) setState(run, { phase: 'translating', message: `${skipped} gambar dilewati`, blockedHosts: failedHosts });
     await monitor(
       run,
       s,
       job,
       files.map((f) => f.i),
       scan.nextUrl,
+      { count: scan.images.length - files.length, hosts: failedHosts },
     );
   } catch (e) {
     if (prefetch || run.cancelled) return;

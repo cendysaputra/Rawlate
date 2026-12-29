@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { loadJson, saveJson } from './jsonStore';
 
@@ -70,9 +70,27 @@ export function useBrowserData() {
   const [history, setHistory] = useState<SiteEntry[]>([]);
   const [bookmarks, setBookmarks] = useState<SiteEntry[]>([]);
 
+  // Lists change only in memory until the saved ones are read, so an early change
+  // (a link opened at a cold start) cannot write a short list over the saved one.
+  const ready = useRef({ history: false, bookmarks: false });
+  const save = (key: 'history' | 'bookmarks', list: SiteEntry[]) => {
+    if (ready.current[key]) void saveJson(key, list);
+  };
+
   useEffect(() => {
-    void loadJson<SiteEntry[]>('history', []).then(setHistory);
-    void loadJson<SiteEntry[]>('bookmarks', []).then(setBookmarks);
+    void loadJson<SiteEntry[]>('history', []).then((saved) => {
+      ready.current.history = true;
+      setHistory((early) => {
+        if (!early.length) return saved;
+        const next = [...early, ...saved.filter((h) => !early.some((e) => e.url === h.url))].slice(0, HISTORY_MAX);
+        void saveJson('history', next);
+        return next;
+      });
+    });
+    void loadJson<SiteEntry[]>('bookmarks', []).then((saved) => {
+      ready.current.bookmarks = true;
+      setBookmarks(saved);
+    });
   }, []);
 
   const addHistory = useCallback((url: string, title: string) => {
@@ -81,7 +99,7 @@ export function useBrowserData() {
       const old = prev.find((h) => h.url === url);
       const entry: SiteEntry = { url, title: title || old?.title || hostOf(url), image: old?.image, at: Date.now() };
       const next = [entry, ...prev.filter((h) => h.url !== url)].slice(0, HISTORY_MAX);
-      void saveJson('history', next);
+      save('history', next);
       return next;
     });
   }, []);
@@ -92,12 +110,12 @@ export function useBrowserData() {
       list.map((e) => (e.url === url ? { ...e, title: title || e.title, image: image ?? e.image } : e));
     setHistory((prev) => {
       const next = patch(prev);
-      void saveJson('history', next);
+      save('history', next);
       return next;
     });
     setBookmarks((prev) => {
       const next = patch(prev);
-      void saveJson('bookmarks', next);
+      save('bookmarks', next);
       return next;
     });
   }, []);
@@ -114,7 +132,7 @@ export function useBrowserData() {
       const next = exists
         ? prev.filter((b) => b.url !== url)
         : [{ url, title: title || hostOf(url), image, at: Date.now() }, ...prev];
-      void saveJson('bookmarks', next);
+      save('bookmarks', next);
       return next;
     });
   }, [history]);

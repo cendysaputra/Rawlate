@@ -160,6 +160,8 @@ With an NVIDIA GPU, add `-f docker-compose.yml -f docker-compose.gpu.yml`. Witho
 cd mobile && npm install && npx expo run:android
 ```
 
+On an iPhone, build the IPA with the **iOS IPA** workflow and install it with Sideloadly; the steps are in [`docs/DOCS.md`](docs/DOCS.md).
+
 **5. Connect.** Open **Pengaturan** (Settings) in the app, then enter your server URL and `API_KEY`.
 
 **6. Browser extension (optional).** Download the Chrome or Firefox zip from the [latest release](https://github.com/cendysaputra/Rawlate/releases/latest). For Chrome or Edge, unzip it, open `chrome://extensions`, turn on Developer mode, and choose **Load unpacked**. Firefox and the details are in [`docs/DOCS.md`](docs/DOCS.md).
@@ -199,6 +201,7 @@ Everything listed above is implemented. Not yet fully tested:
 - the typesetter on a wide range of real pages;
 - the series glossary, kept chapters, and the next chapter prepared ahead on a real phone and real comic sites;
 - the chapter notification on a real phone (it was checked on an Android 14 emulator).
+- the iPhone build on a real iPhone (it was checked in the iOS Simulator).
 
 Issues and pull requests are welcome.
 

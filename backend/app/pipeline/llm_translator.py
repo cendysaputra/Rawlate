@@ -373,8 +373,11 @@ class OpenAICompatTranslator(LLMTranslator):
     ) -> None:
         super().__init__(settings)
         self.model = model or self.settings.llm_model
-        base_url = base_url or self.settings.openai_api_base or None
-        api_key = api_key or self.settings.openai_api_key
+        if base_url is None:
+            # Built without a provider (OpenAI itself): its own settings. make_translator passes the
+            # provider's URL, and then OPENAI_API_KEY must not be sent to another provider.
+            base_url = self.settings.openai_api_base or None
+            api_key = api_key or self.settings.openai_api_key
         if not api_key and base_url:
             api_key = "not-needed"  # local server
         self.client = client or openai.AsyncOpenAI(
@@ -405,18 +408,20 @@ class OpenAICompatTranslator(LLMTranslator):
         return await self.client.chat.completions.create(**kwargs)
 
     async def _complete(self, system: str, user: str) -> str:
+        # A 400 can have other causes (a bad key, a refused page), so a lower format is kept
+        # for later pages only once it worked, as the Claude translator does
+        formats = list(self._formats)
         while True:
-            kind = self._formats[0]
+            kind = formats[0]
             try:
                 response = await self._create(system, user, kind=kind)
                 break
             except (openai.BadRequestError, openai.UnprocessableEntityError) as e:
-                if len(self._formats) == 1:
+                if len(formats) == 1:
                     raise
-                self._formats.pop(0)
-                logger.warning(
-                    "%s rejected %s output (%s); retrying with %s", self.model, kind, e.message, self._formats[0]
-                )
+                formats.pop(0)
+                logger.warning("%s rejected %s output (%s); retrying with %s", self.model, kind, e.message, formats[0])
+        self._formats = formats
         self.usage.requests += 1
         if response.usage:
             self.usage.input_tokens += response.usage.prompt_tokens or 0

@@ -89,6 +89,15 @@ export const api = {
   jobsBySourceUrl: async (c: Conn, sourceUrl: string) =>
     ((await (await call(c, `/library?limit=5&source_url=${encodeURIComponent(sourceUrl)}`)).json()) as { items: Job[] })
       .items,
+  /** The user opened this chapter: a chapter made ahead gets normal priority. */
+  openJob: async (c: Conn, id: string, nextUrl?: string) =>
+    (await (
+      await call(c, `/jobs/${id}/open`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ next_url: nextUrl || null }),
+      })
+    ).json()) as Job,
   fonts: async (c: Conn) => ((await (await call(c, '/fonts')).json()) as { fonts: string[] }).fonts,
   /** Result image bytes. */
   pageResult: async (c: Conn, jobId: string, index: number, version: string | null) => {

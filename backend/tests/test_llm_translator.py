@@ -559,3 +559,50 @@ def test_context_lines_are_marked_as_reference_only() -> None:
     assert "jangan dimasukkan ke output" in prompt
     # The page itself stays last
     assert prompt.index("Tunggu") < prompt.index("行くぞ")
+
+
+def test_openai_key_is_not_sent_to_another_provider() -> None:
+    from app.pipeline.llm_translator import make_translator
+
+    settings = Settings(
+        _env_file=None, llm_provider="gemini", llm_model="gemini-x", llm_api_key="", openai_api_key="sk-openai"
+    )
+    tr = make_translator(settings)
+    assert isinstance(tr, OpenAICompatTranslator)
+    assert tr.client.api_key != "sk-openai"
+    assert "generativelanguage" in str(tr.client.base_url)
+
+
+def test_openai_provider_still_uses_openai_key() -> None:
+    from app.pipeline.llm_translator import make_translator
+
+    settings = Settings(_env_file=None, llm_provider="openai", llm_model="gpt-x", llm_api_key="", openai_api_key="sk-openai")
+    tr = make_translator(settings)
+    assert tr.client.api_key == "sk-openai"
+    direct = OpenAICompatTranslator(Settings(_env_file=None, llm_provider="openai", openai_api_key="sk-openai"))
+    assert direct.client.api_key == "sk-openai"
+
+
+async def test_openai_compat_keeps_strict_format_after_an_unrelated_400() -> None:
+    calls: list[str] = []
+    fail = True
+
+    async def create(**kwargs: object) -> SimpleNamespace:
+        calls.append(kwargs.get("response_format", {}).get("type", "text"))  # type: ignore[union-attr]
+        if fail:
+            raise _bad_request(openai.BadRequestError, "API key not valid")
+        return SimpleNamespace(
+            choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content=_resp({0: "Halo"})))],
+            usage=None,
+            model=None,
+        )
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    tr = OpenAICompatTranslator(Settings(_env_file=None, llm_provider="openai"), client=client, model="local")  # type: ignore[arg-type]
+    with pytest.raises(Exception):
+        await tr.translate_page(["你好"], TranslationOptions())
+    fail = False
+    calls.clear()
+    assert await tr.translate_page(["你好"], TranslationOptions()) == ["Halo"]
+    # The failed page did not drop structured output for the pages after it
+    assert calls == ["json_schema"]

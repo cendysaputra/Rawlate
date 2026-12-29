@@ -4,6 +4,7 @@
 import {
   extractImageUrlsFromHtml,
   insertImage,
+  normalizeSourceUrl,
   pickStaticImages,
   readImageInPage,
   restoreImages,
@@ -126,7 +127,7 @@ function main(): void {
         break;
       case 'done':
         text = s.message ? `Selesai · ${s.message}` : 'Selesai';
-        btn = s.showing ? 'Lihat asli' : 'Tampilkan terjemahan';
+        btn = !results.size ? 'Ambil hasil' : s.showing ? 'Lihat asli' : 'Tampilkan terjemahan';
         break;
       case 'error':
         text = s.message ?? 'Gagal';
@@ -275,10 +276,12 @@ function main(): void {
     results = new Map();
     mode = 'swap';
     setState({ phase: 'scanning' });
-    const scannedUrl = location.href;
+    // The scan scrolls the page, and some readers write #p12 into the address meanwhile
+    const scannedUrl = normalizeSourceUrl(location.href);
+    const left = () => normalizeSourceUrl(location.href) !== scannedUrl;
     try {
-      const r = await scanDocument(window, document, { skip: inserted, cancelled: () => location.href !== scannedUrl });
-      if (location.href !== scannedUrl) return;
+      const r = await scanDocument(window, document, { skip: inserted, cancelled: left });
+      if (left()) return;
       if (r.images.length < (isAuto ? AUTO_MIN_IMAGES : 1)) {
         if (isAuto) {
           // Not a chapter: stay out of the way
@@ -312,7 +315,8 @@ function main(): void {
   function onMain(): void {
     if (state.phase === 'translating' && results.size) return toggle();
     if (busy()) return cancel();
-    if (state.phase === 'done') return toggle();
+    // Finished but no result could be fetched: fetch the same job again instead of doing nothing
+    if (state.phase === 'done' && results.size) return toggle();
     void start(false);
   }
 
@@ -368,10 +372,19 @@ function main(): void {
     return false;
   });
 
+  // A chapter that finished in a background tab gets its next chapter once the tab is viewed
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && state.phase === 'done') void maybePrefetch();
+  });
+
   // SPA navigation
   setInterval(() => {
     if (location.href === pageUrl) return;
+    // Readers that write #p12 into the address while scrolling stay on the same chapter;
+    // only a different chapter address (by the same rule as job matching) is a navigation
+    const moved = normalizeSourceUrl(location.href) !== normalizeSourceUrl(pageUrl);
     pageUrl = location.href;
+    if (!moved) return;
     disconnect();
     // Undo previous chapter
     restoreImages(imgs, inserted, new Set(results.values()));

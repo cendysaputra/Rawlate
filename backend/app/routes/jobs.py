@@ -67,6 +67,15 @@ def _next_url(raw: str | None) -> str | None:
     return normalize_source_url(url)
 
 
+def _release(session: Session) -> None:
+    """Give the database connection back before a long wait (upload read, image download).
+
+    The session only read so far; it reconnects when it is used again. Otherwise slow
+    requests hold pool connections the worker also needs, and it times out.
+    """
+    session.commit()
+
+
 def _check_prefetch(session: Session, settings: Settings) -> None:
     """A chapter made ahead waits behind everything else; refuse it when off or when enough wait."""
     if not settings.prefetch_enabled:
@@ -100,7 +109,10 @@ async def create(
     source_url: Annotated[str | None, Form()] = None,
     stitch: Annotated[bool, Form(description="Restitch webtoon strips")] = False,
     next_url: Annotated[str | None, Form(description="Next chapter link")] = None,
+    prefetch: Annotated[bool, Form(description="Next chapter made ahead: lowest priority")] = False,
 ) -> dict[str, Any]:
+    if prefetch:
+        _check_prefetch(session, settings)
     try:
         options = JobOptions(
             source_lang=source_lang,  # type: ignore[arg-type]
@@ -130,6 +142,7 @@ async def create(
             raise HTTPException(422, f"{label} is too long (max {MAX_NAME_LEN} characters)")
     next_link = _next_url(next_url)
 
+    _release(session)
     limit = settings.max_upload_mb * 1024 * 1024
     raw: list[tuple[str, bytes]] = []
     total = 0
@@ -162,6 +175,7 @@ async def create(
         title=title,
         source=source,
         source_url=source_url,
+        prefetch=prefetch,
         next_url=next_link,
     )
     worker.wake()
@@ -185,7 +199,9 @@ class FromUrl(BaseModel):
 
 
 @router.post("/from-url", status_code=202)
-async def create_from_url(body: FromUrl, session: DB, storage: ST, settings: CFG, fetcher: FT) -> dict[str, Any]:
+async def create_from_url(
+    body: FromUrl, session: DB, storage: ST, settings: CFG, fetcher: FT, worker: WK
+) -> dict[str, Any]:
     """Server fetches the chapter (fallback when no app/extension)."""
     if settings.fetch_max_jobs_per_hour <= 0:
         raise HTTPException(403, "Fetching from links is disabled on this server")
@@ -221,6 +237,8 @@ async def create_from_url(body: FromUrl, session: DB, storage: ST, settings: CFG
             promote_job(session, existing)
             session.commit()
             session.refresh(existing)
+            # Pages held back by the daily reserve can start now, as on /open
+            worker.wake()
         return job_to_dict(session, existing, with_pages=True) | {"reused": True}
     if body.prefetch:
         _check_prefetch(session, settings)
@@ -304,6 +322,7 @@ async def create_from_images(
         _check_prefetch(session, settings)
     _take_image_budget(fetcher, settings)
 
+    _release(session)
     limit = settings.max_upload_mb * 1024 * 1024
     try:
         files, failed = await fetcher.download_listed(urls, page_url)
@@ -366,8 +385,15 @@ class MoreImages(BaseModel):
     image_urls: list[str] = Field(min_length=1, max_length=1000)
 
 
-def _append(session: Session, storage: Storage, worker: Worker, settings: Settings, job: Job, pages: list[Any]) -> dict[str, Any]:
+def _append(
+    session: Session, storage: Storage, worker: Worker, settings: Settings, job_id: str, pages: list[Any]
+) -> dict[str, Any]:
     """Add pages to a job; `added` holds the page number of each one sent."""
+    # Read again after the upload or download: the job may have been deleted meanwhile,
+    # and pages written for it would stay on disk and end in a 500
+    job = session.get(Job, job_id, populate_existing=True)
+    if job is None:
+        raise HTTPException(404, "Job not found")
     if job.stage in ("fetching", "downloading"):
         raise HTTPException(409, "Job is still fetching its pages")
     current = list(session.exec(select(Page).where(Page.job_id == job.id)))
@@ -393,6 +419,7 @@ async def add_pages_upload(
 ) -> dict[str, Any]:
     """Pages the reader reached after the job was made (paged viewers)."""
     job = load_job(session, job_id)
+    _release(session)
     limit = settings.max_upload_mb * 1024 * 1024
     raw: list[tuple[str, bytes]] = []
     total = 0
@@ -413,7 +440,7 @@ async def add_pages_upload(
         )
     except UploadError as e:
         raise HTTPException(422, str(e)) from e
-    return _append(session, storage, worker, settings, job, pages)
+    return _append(session, storage, worker, settings, job_id, pages)
 
 
 @router.post("/{job_id}/pages/from-images", status_code=201)
@@ -432,6 +459,7 @@ async def add_pages_from_images(
     except BlockedUrlError as e:
         raise HTTPException(422, str(e)) from e
     _take_image_budget(fetcher, settings, job.id)
+    _release(session)
     limit = settings.max_upload_mb * 1024 * 1024
     try:
         files, failed = await fetcher.download_listed(urls, page_url)
@@ -451,7 +479,7 @@ async def add_pages_from_images(
         )
     except UploadError as e:
         raise HTTPException(422, str(e)) from e
-    return _append(session, storage, worker, settings, job, pages)
+    return _append(session, storage, worker, settings, job_id, pages)
 
 
 @router.get("/{job_id}")
@@ -603,10 +631,11 @@ def change_font(job_id: str, body: FontUpdate, session: DB, worker: WK) -> dict[
     options.font = font
     job.options_json = options.model_dump_json()
     session.add(job)
-    pages = session.exec(select(Page).where(Page.job_id == job_id, Page.status == "done")).all()
+    # A page being rendered right now is marked too: the worker renders it again when it ends
+    pages = session.exec(select(Page).where(Page.job_id == job_id, col(Page.status).in_(("done", "processing")))).all()
     queued = 0
     for page in pages:
-        if page.regions_json is None:
+        if page.status == "done" and page.regions_json is None:
             continue
         page.rerender = True
         session.add(page)

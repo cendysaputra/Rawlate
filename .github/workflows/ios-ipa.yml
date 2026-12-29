@@ -1,0 +1,151 @@
+name: iOS IPA
+
+# Builds an unsigned iPhone app (IPA) on a macOS runner with Xcode, so it
+# needs no Mac, no Apple Developer account and no Expo build quota. The IPA is
+# signed on the user's own computer when it is installed (for example with
+# Sideloadly and a free Apple ID), which is why it is not signed here.
+#
+# The same job also builds the app for the iOS Simulator, starts it there and
+# takes a screenshot, to check that the app opens and keeps running.
+#
+# Runs when this file changes on main or mobile, or by hand from the Actions tab.
+
+on:
+  push:
+    branches: [main, mobile]
+    paths: ['.github/workflows/ios-ipa.yml']
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Branch, tag or commit to build'
+        required: false
+        default: 'main'
+
+concurrency:
+  group: ios-ipa-${{ inputs.ref || github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  ipa:
+    name: Unsigned IPA
+    runs-on: macos-26
+    timeout-minutes: 120
+    env:
+      EXPO_NO_TELEMETRY: 1
+      CI: 1
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+
+      - name: Select the newest Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+
+      - name: Install app dependencies
+        working-directory: mobile
+        run: npm ci
+
+      - name: Read app version
+        id: version
+        working-directory: mobile
+        run: |
+          echo "version=$(node -p "require('./app.json').expo.version")" >> "$GITHUB_OUTPUT"
+          echo "build=$(node -p "require('./app.json').expo.ios.buildNumber")" >> "$GITHUB_OUTPUT"
+          echo "bundle=$(node -p "require('./app.json').expo.ios.bundleIdentifier")" >> "$GITHUB_OUTPUT"
+
+      - name: Generate the Xcode project
+        working-directory: mobile
+        run: |
+          npx expo prebuild --platform ios --clean
+          WORKSPACE=$(ls -d ios/*.xcworkspace | head -1)
+          SCHEME=$(basename "$WORKSPACE" .xcworkspace)
+          echo "WORKSPACE=$WORKSPACE" >> "$GITHUB_ENV"
+          echo "SCHEME=$SCHEME" >> "$GITHUB_ENV"
+          echo "Workspace $WORKSPACE, scheme $SCHEME"
+
+      - name: Build the IPA (unsigned)
+        working-directory: mobile
+        run: |
+          set -o pipefail
+          xcodebuild archive \
+            -workspace "$WORKSPACE" -scheme "$SCHEME" -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/Rawlate.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            | tee "$RUNNER_TEMP/xcodebuild-device.log" | grep -E '^(\*\*|error:|.*: error:)' || true
+          grep -q '\*\* ARCHIVE SUCCEEDED \*\*' "$RUNNER_TEMP/xcodebuild-device.log"
+          APP=$(ls -d "$RUNNER_TEMP/Rawlate.xcarchive/Products/Applications/"*.app | head -1)
+          test -f "$APP/main.jsbundle" || { echo "::error::The JS bundle is missing from the app"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          cp -R "$APP" "$RUNNER_TEMP/ipa/Payload/"
+          (cd "$RUNNER_TEMP/ipa" && zip -qry "$GITHUB_WORKSPACE/rawlate-${{ steps.version.outputs.version }}.ipa" Payload)
+          ls -lh "$GITHUB_WORKSPACE"/*.ipa
+
+      - name: Upload the IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: rawlate-${{ steps.version.outputs.version }}-b${{ steps.version.outputs.build }}-ipa
+          path: rawlate-${{ steps.version.outputs.version }}.ipa
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Build for the Simulator
+        working-directory: mobile
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -workspace "$WORKSPACE" -scheme "$SCHEME" -configuration Release \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/sim" \
+            CODE_SIGNING_ALLOWED=NO \
+            | tee "$RUNNER_TEMP/xcodebuild-sim.log" | grep -E '^(\*\*|error:|.*: error:)' || true
+          grep -q '\*\* BUILD SUCCEEDED \*\*' "$RUNNER_TEMP/xcodebuild-sim.log"
+
+      - name: Open the app in the Simulator
+        env:
+          BUNDLE: ${{ steps.version.outputs.bundle }}
+        run: |
+          mkdir -p screenshots
+          APP=$(ls -d "$RUNNER_TEMP"/sim/Build/Products/Release-iphonesimulator/*.app | head -1)
+          DEVICE=$(xcrun simctl list devices available -j | node -e '
+            const d = JSON.parse(require("fs").readFileSync(0, "utf8")).devices;
+            const ios = Object.keys(d).filter((k) => k.includes("iOS")).sort().reverse();
+            for (const k of ios) { const p = d[k].find((x) => x.name.startsWith("iPhone")); if (p) { console.log(p.udid); break; } }')
+          test -n "$DEVICE" || { echo "::error::No iPhone simulator found"; exit 1; }
+          xcrun simctl boot "$DEVICE"
+          xcrun simctl bootstatus "$DEVICE" -b
+          xcrun simctl install "$DEVICE" "$APP"
+          xcrun simctl launch "$DEVICE" "$BUNDLE"
+          sleep 25
+          xcrun simctl io "$DEVICE" screenshot screenshots/home.png
+          # Still running after 25 seconds, so it did not crash at start
+          xcrun simctl spawn "$DEVICE" launchctl list | grep -q "$BUNDLE" || {
+            echo "::error::The app is not running in the Simulator (crashed at start?)"
+            xcrun simctl spawn "$DEVICE" log show --last 2m --style compact --predicate "process == \"$SCHEME\"" | tail -80 || true
+            exit 1
+          }
+          echo "The app is running."
+
+      - name: Upload screenshots and build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-screenshots-and-logs
+          path: |
+            screenshots/
+            ${{ runner.temp }}/xcodebuild-*.log
+          if-no-files-found: warn
+          retention-days: 14

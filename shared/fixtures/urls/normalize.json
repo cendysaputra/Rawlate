@@ -86,5 +86,33 @@
   {
     "in": "https://s.test/r#!/ch/<5>",
     "out": "https://s.test/r#!/ch/%3C5%3E"
+  },
+  {
+    "in": "https://x.com/a\\b",
+    "out": "https://x.com/a/b"
+  },
+  {
+    "in": "https://x.com/a\\..\\b",
+    "out": "https://x.com/b"
+  },
+  {
+    "in": "https://s.test/a/%2e%2e/b",
+    "out": "https://s.test/b"
+  },
+  {
+    "in": "https://s.test/a/.%2E/b",
+    "out": "https://s.test/b"
+  },
+  {
+    "in": "https://s.test/a/%2e/b",
+    "out": "https://s.test/a/b"
+  },
+  {
+    "in": "https://s.test/x?😀=1&Ａ=2&b=3",
+    "out": "https://s.test/x?b=3&%F0%9F%98%80=1&%EF%BC%A1=2"
+  },
+  {
+    "in": "https://straße.de/a",
+    "out": "https://xn--strae-oqa.de/a"
   }
 ]

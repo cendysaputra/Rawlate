@@ -14,6 +14,15 @@ import type { Honorifics, SourceLang, TitleInfo, UploadFile } from '@/lib/types'
 
 const naturalCompare = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
 
+/** The picked name with the extension of the file it points to (a converted HEIC keeps its old name). */
+function nameLikeFile(name: string, uri: string): string {
+  const ext = uri.split(/[?#]/)[0].split('/').pop()?.match(/\.([a-z0-9]+)$/i)?.[1];
+  if (!ext) return name;
+  const dot = name.lastIndexOf('.');
+  const base = dot > 0 ? name.slice(0, dot) : name;
+  return `${base}.${ext.toLowerCase()}`;
+}
+
 export default function UploadScreen() {
   const c = useColors();
   const { settings } = useSettings();
@@ -74,11 +83,13 @@ export default function UploadScreen() {
       orderedSelection: true,
       selectionLimit: 0,
       quality: 1,
+      // iPhone photos are HEIC, which the server does not take: ask iOS for a JPEG copy
+      preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
     });
     if (res.canceled) return;
     addFiles(
       res.assets.map((a, i) => {
-        const n = a.fileName ?? `halaman-${String(i + 1).padStart(3, '0')}.jpg`;
+        const n = nameLikeFile(a.fileName ?? `halaman-${String(i + 1).padStart(3, '0')}.jpg`, a.uri);
         return { uri: a.uri, name: n, type: a.mimeType ?? guessMime(n, 'image/jpeg') };
       }),
     );

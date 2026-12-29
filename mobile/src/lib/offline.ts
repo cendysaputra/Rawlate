@@ -13,6 +13,9 @@ export interface OfflineMeta {
   files: Record<number, string>;
 }
 
+/** Folder a new copy is downloaded to before it replaces the old one. */
+const SAVING = '.saving';
+
 function rootDir(): Directory {
   const dir = new Directory(Paths.document, 'offline');
   if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
@@ -46,6 +49,7 @@ export async function listOffline(): Promise<OfflineMeta[]> {
   const out: OfflineMeta[] = [];
   for (const entry of rootDir().list()) {
     if (entry instanceof Directory) {
+      if (entry.name.endsWith(SAVING)) continue;
       const meta = await readOffline(entry.name);
       if (meta) out.push(meta);
     }
@@ -53,32 +57,45 @@ export async function listOffline(): Promise<OfflineMeta[]> {
   return out.sort((a, b) => b.job.created_at.localeCompare(a.job.created_at));
 }
 
-/** Save finished pages. */
+/** Save finished pages. The earlier copy stays until the new one is complete. */
 export async function saveOffline(
   conn: Pick<Settings, 'serverUrl' | 'apiKey'>,
   job: Job,
   onProgress?: (done: number, total: number) => void,
 ): Promise<OfflineMeta> {
   const pages = (job.pages ?? []).filter((p) => p.status === 'done');
-  const dir = jobDir(job.id);
-  if (dir.exists) dir.delete();
-  dir.create({ intermediates: true });
+  const tmp = new Directory(rootDir(), `${job.id}${SAVING}`);
+  if (tmp.exists) tmp.delete();
+  tmp.create({ intermediates: true });
 
-  const files: Record<number, string> = {};
-  let done = 0;
-  for (const page of pages) {
-    const name = `${pad(page.index)}.${resultType(page.version).ext}`;
-    await File.downloadFileAsync(pageImageUrl(conn, job.id, page.index, page.version), new File(dir, name), {
-      headers: authHeaders(conn),
-      idempotent: true,
-    });
-    files[page.index] = name;
-    done += 1;
-    onProgress?.(done, pages.length);
+  try {
+    const files: Record<number, string> = {};
+    let done = 0;
+    for (const page of pages) {
+      const name = `${pad(page.index)}.${resultType(page.version).ext}`;
+      await File.downloadFileAsync(pageImageUrl(conn, job.id, page.index, page.version), new File(tmp, name), {
+        headers: authHeaders(conn),
+        idempotent: true,
+      });
+      files[page.index] = name;
+      done += 1;
+      onProgress?.(done, pages.length);
+    }
+    const meta: OfflineMeta = { job, savedAt: new Date().toISOString(), files };
+    new File(tmp, 'meta.json').write(JSON.stringify(meta));
+    const dir = jobDir(job.id);
+    if (dir.exists) dir.delete();
+    tmp.rename(job.id);
+    return meta;
+  } catch (e) {
+    // A failed download (weak signal) leaves the earlier copy as it was
+    try {
+      if (tmp.exists) tmp.delete();
+    } catch {
+      // best effort
+    }
+    throw e;
   }
-  const meta: OfflineMeta = { job, savedAt: new Date().toISOString(), files };
-  new File(dir, 'meta.json').write(JSON.stringify(meta));
-  return meta;
 }
 
 export function deleteOffline(jobId: string): void {

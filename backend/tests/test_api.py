@@ -206,6 +206,48 @@ def test_change_font_rerenders_chapter(env: tuple[TestClient, FakeProcessor]) ->
     assert all(p["edited"] for p in job["pages"])
 
 
+def test_font_change_during_render_renders_the_page_again(env: tuple[TestClient, FakeProcessor]) -> None:
+    client, proc = env
+    font = client.get("/fonts", headers=KEY).json()["fonts"][0]
+    jid = upload(client, [("1.png", png_bytes())])["id"]
+    real = proc.process
+    changed: list[int] = []
+
+    async def process(*args: object, **kwargs: object) -> object:
+        if not changed:
+            # The font changes while page 1 is being rendered with the old one
+            r = client.post(f"/jobs/{jid}/font", headers=KEY, json={"font": font})
+            changed.append(r.json()["rerender_pages"])
+        return await real(*args, **kwargs)  # type: ignore[arg-type]
+
+    proc.process = process  # type: ignore[method-assign]
+    drain(client)
+    assert changed == [1]
+    assert [c["font"] for c in proc.calls] == [None, font]
+    page = client.get(f"/jobs/{jid}", headers=KEY).json()["pages"][0]
+    assert page["status"] == "done" and not page["rerender_pending"]
+
+
+def test_page_is_not_stuck_when_it_cannot_be_released(env: tuple[TestClient, FakeProcessor]) -> None:
+    client, _ = env
+    jid = upload(client, [("1.png", png_bytes())])["id"]
+    worker = client.app_state.worker  # type: ignore[attr-defined]
+    real_process, real_mark = worker._process, worker._mark_failed
+
+    async def broken_process(job_id: str, index: int) -> None:
+        raise RuntimeError("database is locked")
+
+    def broken_mark(job_id: str, index: int, error: str) -> None:
+        raise RuntimeError("database is locked")
+
+    worker._process, worker._mark_failed = broken_process, broken_mark
+    assert asyncio.run(worker.run_once())
+    assert client.get(f"/jobs/{jid}", headers=KEY).json()["pages"][0]["status"] == "processing"
+    worker._process, worker._mark_failed = real_process, real_mark
+    drain(client)
+    assert client.get(f"/jobs/{jid}", headers=KEY).json()["pages"][0]["status"] == "done"
+
+
 def test_failed_page_and_retry(env: tuple[TestClient, FakeProcessor]) -> None:
     client, proc = env
     proc.fail_next = True
@@ -230,6 +272,11 @@ def test_all_failed_marks_job_failed(env: tuple[TestClient, FakeProcessor]) -> N
     drain(client)
     job = client.get(f"/jobs/{jid}", headers=KEY).json()
     assert job["status"] == "failed" and "model refused" in job["error"]
+    # A retry that works leaves no old error behind
+    assert client.post(f"/jobs/{jid}/pages/1/retry", headers=KEY).status_code == 202
+    drain(client)
+    job = client.get(f"/jobs/{jid}", headers=KEY).json()
+    assert job["status"] == "done" and job["error"] is None
 
 
 def test_upload_validation(env: tuple[TestClient, FakeProcessor]) -> None:
@@ -876,3 +923,32 @@ def test_pages_get_the_lines_before_them(
         upload(client, [("other.png", png_bytes(color="black"))])
         drain(client)
     assert processor.contexts == [*expected, []]
+
+
+def test_adding_pages_to_a_job_deleted_meanwhile_gives_404(env: tuple[TestClient, FakeProcessor]) -> None:
+    client, _ = env
+    jid = upload(client, [("1.png", png_bytes())])["id"]
+    import app.routes.jobs as routes
+
+    real = routes.run_in_threadpool
+
+    async def delete_then_collect(*args: object, **kwargs: object) -> object:
+        # The job is deleted while its new pages are being read
+        from sqlmodel import Session
+
+        from app.models import Job
+        from app.services.jobs import delete_job_data
+
+        with Session(client.app_state.db) as s:  # type: ignore[attr-defined]
+            job = s.get(Job, jid)
+            assert job is not None
+            delete_job_data(s, client.app_state.storage, job)  # type: ignore[attr-defined]
+        return await real(*args, **kwargs)  # type: ignore[arg-type]
+
+    routes.run_in_threadpool = delete_then_collect  # type: ignore[assignment]
+    try:
+        r = client.post(f"/jobs/{jid}/pages", headers=KEY, files=[("files", ("2.png", png_bytes("red")))])
+    finally:
+        routes.run_in_threadpool = real
+    assert r.status_code == 404
+    assert not (client.app_state.settings.storage_dir / "jobs" / jid).exists()  # type: ignore[attr-defined]
