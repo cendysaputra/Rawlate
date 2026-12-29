@@ -67,6 +67,15 @@ def _next_url(raw: str | None) -> str | None:
     return normalize_source_url(url)
 
 
+def _release(session: Session) -> None:
+    """Give the database connection back before a long wait (upload read, image download).
+
+    The session only read so far; it reconnects when it is used again. Otherwise slow
+    requests hold pool connections the worker also needs, and it times out.
+    """
+    session.commit()
+
+
 def _check_prefetch(session: Session, settings: Settings) -> None:
     """A chapter made ahead waits behind everything else; refuse it when off or when enough wait."""
     if not settings.prefetch_enabled:
@@ -133,6 +142,7 @@ async def create(
             raise HTTPException(422, f"{label} is too long (max {MAX_NAME_LEN} characters)")
     next_link = _next_url(next_url)
 
+    _release(session)
     limit = settings.max_upload_mb * 1024 * 1024
     raw: list[tuple[str, bytes]] = []
     total = 0
@@ -312,6 +322,7 @@ async def create_from_images(
         _check_prefetch(session, settings)
     _take_image_budget(fetcher, settings)
 
+    _release(session)
     limit = settings.max_upload_mb * 1024 * 1024
     try:
         files, failed = await fetcher.download_listed(urls, page_url)
@@ -401,6 +412,7 @@ async def add_pages_upload(
 ) -> dict[str, Any]:
     """Pages the reader reached after the job was made (paged viewers)."""
     job = load_job(session, job_id)
+    _release(session)
     limit = settings.max_upload_mb * 1024 * 1024
     raw: list[tuple[str, bytes]] = []
     total = 0
@@ -440,6 +452,7 @@ async def add_pages_from_images(
     except BlockedUrlError as e:
         raise HTTPException(422, str(e)) from e
     _take_image_budget(fetcher, settings, job.id)
+    _release(session)
     limit = settings.max_upload_mb * 1024 * 1024
     try:
         files, failed = await fetcher.download_listed(urls, page_url)
