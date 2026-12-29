@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
-import { readValue, writeValue } from './storage';
+import { readValue, resaveValue, writeValue } from './storage';
 import type { Honorifics, ReaderMode, SourceLang } from './types';
 
 export interface Settings {
@@ -78,9 +78,11 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     loadSettings()
-      .then((saved) => {
+      .then(async (saved) => {
         current.current = saved;
         setSettings(saved);
+        // Before anything can be changed, so a newer value is never written over
+        await resaveValue(STORAGE_KEY).catch(() => undefined);
       })
       .catch(() => undefined)
       .finally(() => setLoaded(true));
