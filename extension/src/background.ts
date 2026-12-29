@@ -300,8 +300,18 @@ function jobForm(s: ExtSettings, files: Downloaded[], meta: { title: string; sou
 }
 
 /** Show finished pages in the tab. */
-async function monitor(run: Run, s: ExtSettings, initial: Job, slots: number[], nextUrl?: string): Promise<Job> {
+async function monitor(
+  run: Run,
+  s: ExtSettings,
+  initial: Job,
+  slots: number[],
+  nextUrl?: string,
+  skipped?: { count: number; hosts: string[] },
+): Promise<Job> {
   let job = initial;
+  // Images left out of the upload stay on every status, so the popup can offer "Izinkan gambar"
+  const blockedHosts = skipped?.count ? skipped.hosts : undefined;
+  const skippedNote = skipped?.count ? `${skipped.count} gambar dilewati` : '';
   // Page and version shown
   const shown = new Set<string>();
   const key = (p: { index: number; version: string | null }) => `${p.index}:${p.version ?? ''}`;
@@ -347,6 +357,7 @@ async function monitor(run: Run, s: ExtSettings, initial: Job, slots: number[], 
         total: job.total_pages,
         jobId: job.id,
         message: `mengambil ulang ${missing} hasil…`,
+        blockedHosts,
       });
       await sleep(3000);
       continue;
@@ -357,6 +368,7 @@ async function monitor(run: Run, s: ExtSettings, initial: Job, slots: number[], 
         return job;
       }
       const notes = [
+        skippedNote,
         job.failed_pages ? `${job.failed_pages} halaman gagal` : '',
         missing ? `${missing} hasil tidak bisa diambil (${fetchError})` : '',
       ].filter(Boolean);
@@ -368,6 +380,7 @@ async function monitor(run: Run, s: ExtSettings, initial: Job, slots: number[], 
         total: job.total_pages,
         nextUrl,
         message: notes.join(', ') || undefined,
+        blockedHosts,
       });
       return job;
     }
@@ -378,9 +391,8 @@ async function monitor(run: Run, s: ExtSettings, initial: Job, slots: number[], 
       jobId: job.id,
       message: job.quota_wait_until
         ? `kuota LLM habis, lanjut ${clock(job.quota_wait_until)}`
-        : shown.size
-          ? `${shown.size} sudah tampil`
-          : undefined,
+        : [skippedNote, shown.size ? `${shown.size} sudah tampil` : ''].filter(Boolean).join(', ') || undefined,
+      blockedHosts,
     });
     // Quota wait: poll slowly
     await sleep(job.quota_wait_until ? QUOTA_POLL_MS : POLL_MS);
@@ -464,14 +476,13 @@ async function translate(run: Run, scan: Scanned): Promise<void> {
     }
     created = true;
     if (prefetch || run.cancelled) return;
-    const skipped = scan.images.length - files.length;
-    if (skipped) setState(run, { phase: 'translating', message: `${skipped} gambar dilewati`, blockedHosts: failedHosts });
     await monitor(
       run,
       s,
       job,
       files.map((f) => f.i),
       scan.nextUrl,
+      { count: scan.images.length - files.length, hosts: failedHosts },
     );
   } catch (e) {
     if (prefetch || run.cancelled) return;

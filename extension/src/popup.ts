@@ -119,7 +119,8 @@ grantBtn.onclick = async () => {
     showError('Izin tidak diberikan.');
     return;
   }
-  await start();
+  // A chapter sent without some images gets a new job, or the old one would be reused
+  await start(!!last?.state.jobId);
 };
 autoBox.onchange = async () => {
   if (!origin) return;
