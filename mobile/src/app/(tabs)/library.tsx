@@ -42,6 +42,8 @@ export default function LibraryScreen() {
   const [sheet, setSheet] = useState<{ job: Job } | { group: JobGroup } | null>(null);
   /** Folders the user opened; every folder starts closed */
   const [openKeys, setOpenKeys] = useState<Set<string>>(() => new Set());
+  /** Pull to refresh in progress; the 3-second polls do not show the spinner */
+  const [pulling, setPulling] = useState(false);
 
   const { data, error, loading, refresh } = usePolling(() => api.library(settings), {
     enabled: loaded && configured,
@@ -333,10 +335,11 @@ export default function LibraryScreen() {
         }}
         refreshControl={
           <RefreshControl
-            refreshing={loading && !!data}
+            refreshing={pulling}
             onRefresh={() => {
               loadOffline();
-              void refresh();
+              setPulling(true);
+              void refresh().finally(() => setPulling(false));
             }}
             tintColor={c.accent}
           />
