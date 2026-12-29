@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlmodel import Session, col, select
 
 from app.models import GlossaryEntry, Job, Title
@@ -17,12 +18,19 @@ MAX_TERM_LEN = 80
 
 def get_or_create_title(session: Session, name: str, source_lang: str | None = None) -> Title:
     title = find_title(session, name)
-    if title is None:
-        title = Title(name=name, source_lang=source_lang)
-        session.add(title)
+    if title is not None:
+        return title
+    new = Title(name=name, source_lang=source_lang)
+    if session.get_bind().dialect.name == "sqlite":
+        # Two requests can add the same new series at once (the name is unique): the second
+        # insert is skipped instead of failing with IntegrityError, and both get the same row
+        session.execute(sqlite_insert(Title).values(**new.model_dump(exclude={"id"})).on_conflict_do_nothing())
         session.commit()
-        session.refresh(title)
-    return title
+        return session.exec(select(Title).where(Title.name == name)).one()
+    session.add(new)
+    session.commit()
+    session.refresh(new)
+    return new
 
 
 def find_title(session: Session, name: str) -> Title | None:
