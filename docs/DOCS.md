@@ -80,7 +80,7 @@ All endpoints except `/health` require the `X-API-Key` header.
 | `GET /health` | Server status. Details (LLM, GPU, queue) only with the correct key. |
 | `POST /jobs` | Upload images or a CBZ/ZIP, create a job. Form fields include `title`, `source_url`, `next_url`, `stitch`, and `prefetch=true` for a next chapter made ahead (same limits as the other routes: 403 when `PREFETCH_ENABLED=false`, 429 past `PREFETCH_MAX_QUEUED`). |
 | `POST /jobs/from-url` | JSON body `{url, source_lang?, honorifics?, translate_sfx?, title?, name?, stitch?, …}`. The server fetches the chapter itself (fallback without the app/extension). Replies 202 with `stage: "fetching"`; a link that was translated before is reused (`reused: true`). |
-| `POST /jobs/from-images` | JSON body `{page_url, image_urls[], source_lang?, honorifics?, translate_sfx?, font?, model?, name?, stitch?}`. The server downloads the images the app already found (Referer = `page_url`), so the phone does not need to upload. Replies 201 like `POST /jobs`; 422 if any image fails to download (the app then uploads them itself). Disabled together with links when `FETCH_MAX_JOBS_PER_HOUR=0`; at most `FETCH_MAX_JOBS_PER_HOUR` such jobs per hour (429 after that, and the app uploads the images itself). `POST /jobs/{id}/pages/from-images` counts once per job per hour. |
+| `POST /jobs/from-images` | JSON body `{page_url, image_urls[], source_lang?, honorifics?, translate_sfx?, instructions?, font?, model?, title?, name?, stitch?, next_url?, prefetch?}`. The server downloads the images the app already found (Referer = `page_url`), so the phone does not need to upload. Replies 201 like `POST /jobs`; 422 if any image fails to download (the app then uploads them itself). Disabled together with links when `FETCH_MAX_JOBS_PER_HOUR=0`; at most `FETCH_MAX_JOBS_PER_HOUR` such jobs per hour (429 after that, and the app uploads the images itself). `POST /jobs/{id}/pages/from-images` counts once per job per hour. |
 | `POST /jobs/{id}/pages` | Add pages to an existing job (image upload). Returns the job + `added[]`: the page number of each image, in file name order. Images already in the job are not added again, so resending is safe. Jobs from webtoon stitching are rejected (409). |
 | `POST /jobs/{id}/pages/from-images` | Same, with JSON body `{page_url, image_urls[]}`; the server downloads the images. |
 | `GET`/`DELETE /jobs/{id}` | Job details or delete the job. |
@@ -91,7 +91,10 @@ All endpoints except `/health` require the `X-API-Key` header.
 | `POST /jobs/{id}/font` | Change the font, re-render. |
 | `GET /jobs/{id}/download` | Download CBZ. Not used by the app. |
 | `GET /library`, `GET /fonts` | Chapter list, font list. |
-| `/titles`, `/titles/{id}/glossary` | Series and their glossary. Entries include `auto` (learned) and `hits`; titles include `learned`. |
+| `GET /titles`, `GET /titles/{id}/glossary` | Series and their glossary. Entries include `auto` (learned) and `hits`; titles include `learned`. |
+| `POST /titles` | JSON `{name, source_lang?}`: create a series, or return the existing one with that name. |
+| `PUT /titles/{id}/glossary` | JSON `{source, target, note?}`: add or change one of the user's own glossary entries. |
+| `DELETE /titles/{id}/glossary/{source}` | Delete one glossary entry. |
 | `DELETE /titles/{id}/glossary` | Forget the learned terms of a series; the user's own stay. |
 | `POST /titles/{id}/merge` | JSON `{into}`: move the chapters and terms of a series into another (created if needed). |
 | `PUT /jobs/{id}/title` | JSON `{title}`: move a chapter to another series, or none with `null`. |
