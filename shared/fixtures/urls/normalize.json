@@ -110,5 +110,9 @@
   {
     "in": "https://s.test/x?😀=1&Ａ=2&b=3",
     "out": "https://s.test/x?b=3&%F0%9F%98%80=1&%EF%BC%A1=2"
+  },
+  {
+    "in": "https://straße.de/a",
+    "out": "https://xn--strae-oqa.de/a"
   }
 ]

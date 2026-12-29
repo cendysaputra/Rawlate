@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from urllib.parse import parse_qsl, quote, quote_plus, urlencode, urlsplit, urlunsplit
 
+import idna
+
 TRACKING_PARAMS = re.compile(
     r"^(utm_\w+|fbclid|gclid|dclid|msclkid|yclid|igshid|mc_cid|mc_eid|_ga|ref_src)$", re.IGNORECASE
 )
@@ -22,10 +24,8 @@ def normalize_source_url(raw: str) -> str:
     if scheme not in ("http", "https") or not parts.hostname:
         return text
     host = parts.hostname.lower()
-    try:
-        host = host.encode("idna").decode("ascii")  # like URL(): punycode
-    except UnicodeError:
-        pass
+    if not host.isascii():
+        host = _punycode(host)
     if ":" in host:  # IPv6
         host = f"[{host}]"
     if port and not ((scheme == "https" and port == 443) or (scheme == "http" and port == 80)):
@@ -46,6 +46,20 @@ def normalize_source_url(raw: str) -> str:
     # Hash routers keep the hash
     fragment = quote(parts.fragment, safe=_FRAGMENT_SAFE) if re.match(r"^!?/", parts.fragment) else ""
     return urlunsplit((scheme, host, path, urlencode(query, quote_via=_form_quote), fragment))
+
+
+def _punycode(host: str) -> str:
+    """Like URL(): UTS-46 without transitional mapping, so ß stays ß (xn--strae-oqa).
+
+    Python's own "idna" codec is IDNA 2003, which turns straße.de into strasse.de.
+    """
+    try:
+        return idna.encode(host, uts46=True, transitional=False).decode("ascii")
+    except idna.IDNAError:
+        try:
+            return host.encode("idna").decode("ascii")
+        except UnicodeError:
+            return host
 
 
 # URL() escapes only these in a fragment: space " < > ` and non-ASCII
