@@ -19,7 +19,9 @@ function RootStack() {
   return (
     <>
       <StatusBar style="auto" />
-      <ShareHandler />
+      {/* iOS has no share extension (it needs an App Group, which a free Apple ID
+          cannot sign), and expo-sharing throws there without one. */}
+      {Platform.OS === 'android' ? <ShareHandler /> : null}
       <NotificationHandler />
       <Stack
         screenOptions={{
