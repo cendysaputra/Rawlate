@@ -255,6 +255,9 @@ def refresh_job_status(session: Session, job: Job) -> None:
         job.error = next((p.error for p in pages if p.error), job.error)
     else:
         job.status = "done"
+    if job.status != "failed" and job.total_pages:
+        # Recovered (retry, or pages added to a failed job): the old failure no longer applies
+        job.error = None
     job.updated_at = now()
     session.add(job)
 

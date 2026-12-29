@@ -230,6 +230,11 @@ def test_all_failed_marks_job_failed(env: tuple[TestClient, FakeProcessor]) -> N
     drain(client)
     job = client.get(f"/jobs/{jid}", headers=KEY).json()
     assert job["status"] == "failed" and "model refused" in job["error"]
+    # A retry that works leaves no old error behind
+    assert client.post(f"/jobs/{jid}/pages/1/retry", headers=KEY).status_code == 202
+    drain(client)
+    job = client.get(f"/jobs/{jid}", headers=KEY).json()
+    assert job["status"] == "done" and job["error"] is None
 
 
 def test_upload_validation(env: tuple[TestClient, FakeProcessor]) -> None:
