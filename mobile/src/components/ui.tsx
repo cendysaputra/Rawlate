@@ -275,6 +275,9 @@ export function Toggle({ label, value, onChange, hint }: { label: string; value:
       <Switch
         value={value}
         onValueChange={onChange}
+        // The visible text is a separate element: screen readers need the name on the switch
+        accessibilityLabel={label}
+        accessibilityHint={hint}
         trackColor={{ true: c.brand, false: c.border }}
         thumbColor={value ? c.accent : '#ffffff'}
         {...WEB_THUMB}
