@@ -56,17 +56,25 @@ def _form_quote(v: str, safe: str = "", encoding: str | None = None, errors: str
     return quote_plus(v, safe="*").replace("~", "%7E")
 
 
+# URL() reads %2e as a dot in a path segment, so "%2e%2e" and ".%2E" mean ".."
+_SINGLE_DOT = {".", "%2e"}
+_DOUBLE_DOT = {"..", ".%2e", "%2e.", "%2e%2e"}
+
+
 def _clean_path(path: str) -> str:
     """Resolve ./.. and percent-encode like URL()."""
-    if "/." in path:
+    # In http(s) URLs a backslash is a path separator for URL()
+    path = path.replace("\\", "/")
+    if "/." in path or "%2e" in path.lower():
         out: list[str] = []
         segments = path.split("/")[1:]
         for k, seg in enumerate(segments):
             last = k == len(segments) - 1
-            if seg == "..":
+            low = seg.lower()
+            if low in _DOUBLE_DOT:
                 if out:
                     out.pop()
-            elif seg != ".":
+            elif low not in _SINGLE_DOT:
                 out.append(seg)  # empty segments kept
                 continue
             if last:
