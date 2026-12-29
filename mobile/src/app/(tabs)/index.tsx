@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
-import { ActivityIndicator, Animated, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { ActivityIndicator, Animated, BackHandler, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Directory, File, FileMode, Paths } from 'expo-file-system';
-import { router, useLocalSearchParams, useNavigation } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams, useNavigation } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
 
@@ -307,6 +307,28 @@ function NativeBrowser() {
     setAddress('');
     setNav(null);
   };
+
+  // Android back button: the previous page first, then the start screen, then the system
+  const onBack = useRef<() => boolean>(() => false);
+  onBack.current = () => {
+    if (navRef.current?.canGoBack) {
+      allowNext();
+      webRef.current?.goBack();
+      return true;
+    }
+    if (url !== null) {
+      goHome();
+      return true;
+    }
+    return false;
+  };
+  useFocusEffect(
+    useCallback(() => {
+      if (Platform.OS !== 'android') return;
+      const sub = BackHandler.addEventListener('hardwareBackPress', () => onBack.current());
+      return () => sub.remove();
+    }, []),
+  );
 
   // ---------- fetch images ----------
 
