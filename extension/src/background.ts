@@ -276,6 +276,22 @@ function setState(run: Run, state: TabState): void {
 
 // ---------- translate ----------
 
+/** Width and height of downloaded images (0 for one that cannot be decoded). */
+async function imageSizes(files: Downloaded[]): Promise<{ w: number; h: number }[]> {
+  // One at a time: a long webtoon decoded at once would hold every page in memory
+  const sizes: { w: number; h: number }[] = [];
+  for (const f of files) {
+    try {
+      const bitmap = await createImageBitmap(f.blob);
+      sizes.push({ w: bitmap.width, h: bitmap.height });
+      bitmap.close();
+    } catch {
+      sizes.push({ w: 0, h: 0 });
+    }
+  }
+  return sizes;
+}
+
 /** Longest link the server accepts (MAX_URL_LEN in backend/app/routes/jobs.py). */
 const MAX_URL_LEN = 2000;
 
@@ -475,7 +491,11 @@ async function translate(run: Run, scan: Scanned): Promise<void> {
       return;
     }
     if (!prefetch) setState(run, { phase: 'uploading', message: `Mengirim ${files.length} gambar…` });
-    const stitch = s.autoStitch && looksLikeSlicedWebtoon(scan.images.filter((im) => files.some((f) => f.i === im.i)));
+    // A next chapter is read from its HTML, so its scan has no sizes: take them from the images
+    const sized = prefetch
+      ? await imageSizes(files)
+      : scan.images.filter((im) => files.some((f) => f.i === im.i));
+    const stitch = s.autoStitch && looksLikeSlicedWebtoon(sized);
     const form = jobForm(s, files, { title: scan.title, sourceUrl, stitch, host, prefetch, nextUrl: scan.nextUrl });
     // Prefetch upload outlives the page
     const upload = api.createJob(s, form, prefetch ? undefined : run.abort.signal);
