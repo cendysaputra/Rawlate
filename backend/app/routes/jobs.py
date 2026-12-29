@@ -611,10 +611,11 @@ def change_font(job_id: str, body: FontUpdate, session: DB, worker: WK) -> dict[
     options.font = font
     job.options_json = options.model_dump_json()
     session.add(job)
-    pages = session.exec(select(Page).where(Page.job_id == job_id, Page.status == "done")).all()
+    # A page being rendered right now is marked too: the worker renders it again when it ends
+    pages = session.exec(select(Page).where(Page.job_id == job_id, col(Page.status).in_(("done", "processing")))).all()
     queued = 0
     for page in pages:
-        if page.regions_json is None:
+        if page.status == "done" and page.regions_json is None:
             continue
         page.rerender = True
         session.add(page)

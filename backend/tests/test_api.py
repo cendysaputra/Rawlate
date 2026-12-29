@@ -206,6 +206,28 @@ def test_change_font_rerenders_chapter(env: tuple[TestClient, FakeProcessor]) ->
     assert all(p["edited"] for p in job["pages"])
 
 
+def test_font_change_during_render_renders_the_page_again(env: tuple[TestClient, FakeProcessor]) -> None:
+    client, proc = env
+    font = client.get("/fonts", headers=KEY).json()["fonts"][0]
+    jid = upload(client, [("1.png", png_bytes())])["id"]
+    real = proc.process
+    changed: list[int] = []
+
+    async def process(*args: object, **kwargs: object) -> object:
+        if not changed:
+            # The font changes while page 1 is being rendered with the old one
+            r = client.post(f"/jobs/{jid}/font", headers=KEY, json={"font": font})
+            changed.append(r.json()["rerender_pages"])
+        return await real(*args, **kwargs)  # type: ignore[arg-type]
+
+    proc.process = process  # type: ignore[method-assign]
+    drain(client)
+    assert changed == [1]
+    assert [c["font"] for c in proc.calls] == [None, font]
+    page = client.get(f"/jobs/{jid}", headers=KEY).json()["pages"][0]
+    assert page["status"] == "done" and not page["rerender_pending"]
+
+
 def test_failed_page_and_retry(env: tuple[TestClient, FakeProcessor]) -> None:
     client, proc = env
     proc.fail_next = True

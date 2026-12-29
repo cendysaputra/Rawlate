@@ -376,7 +376,8 @@ class Worker:
             else:
                 page.status = "failed"
                 page.error = error
-            page.rerender = False
+            # A font change made while this page was processed asks for one more render (no LLM)
+            page.rerender = not rerender and page.rerender and page.status == "done"
             s.add(page)
             refresh_job_status(s, job)
             s.commit()
