@@ -276,7 +276,11 @@ function setState(run: Run, state: TabState): void {
 
 // ---------- translate ----------
 
-function jobForm(s: ExtSettings, files: Downloaded[], meta: { title: string; sourceUrl: string; stitch: boolean; host: string }): FormData {
+function jobForm(
+  s: ExtSettings,
+  files: Downloaded[],
+  meta: { title: string; sourceUrl: string; stitch: boolean; host: string; prefetch: boolean },
+): FormData {
   const form = new FormData();
   files.forEach((f, k) => {
     const name = `${String(k + 1).padStart(4, '0')}.${extFromMime(f.mime, '')}`;
@@ -294,6 +298,8 @@ function jobForm(s: ExtSettings, files: Downloaded[], meta: { title: string; sou
     source: 'browser',
     source_url: meta.sourceUrl,
     stitch: meta.stitch ? 'true' : undefined,
+    // The next chapter made ahead waits behind chapters being read (older servers ignore it)
+    prefetch: meta.prefetch ? 'true' : undefined,
   };
   for (const [k, v] of Object.entries(fields)) if (v) form.append(k, v);
   return form;
@@ -463,7 +469,7 @@ async function translate(run: Run, scan: Scanned): Promise<void> {
     }
     if (!prefetch) setState(run, { phase: 'uploading', message: `Mengirim ${files.length} gambar…` });
     const stitch = s.autoStitch && looksLikeSlicedWebtoon(scan.images.filter((im) => files.some((f) => f.i === im.i)));
-    const form = jobForm(s, files, { title: scan.title, sourceUrl, stitch, host });
+    const form = jobForm(s, files, { title: scan.title, sourceUrl, stitch, host, prefetch });
     // Prefetch upload outlives the page
     const upload = api.createJob(s, form, prefetch ? undefined : run.abort.signal);
     uploading.set(

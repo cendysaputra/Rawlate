@@ -275,7 +275,7 @@ How it works and security:
 - The API key is read only by the background (service worker). The content script never reads it; results are sent to the page as images and applied as `blob:` URLs.
 - The background downloads images with the page's `Referer` (session `declarativeNetRequest` rules, only for extension requests). If that fails, images are taken from inside the page (fetch with the page's cookies, then canvas). Images that still fail are skipped.
 - Messages from the content script are validated (type, size, only `http(s)` and `data:` URLs).
-- Next chapter in the background (option, off by default): after a chapter finishes and the tab is being viewed, the next chapter's HTML is fetched once, images are extracted without rendering (`extractImageUrlsFromHtml`), then sent as a job. When it is opened, the result is reused.
+- Next chapter in the background (option, off by default): after a chapter finishes and the tab is being viewed, the next chapter's HTML is fetched once, images are extracted without rendering (`extractImageUrlsFromHtml`), then sent as a job made ahead (`prefetch=true`), so it waits behind chapters being read. When it is opened, the result is reused and the job gets normal priority.
 
 End-to-end test (backend with a fake processor, test site with hotlink protection, Chromium from Playwright):
 
