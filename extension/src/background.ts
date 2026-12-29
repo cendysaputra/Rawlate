@@ -459,7 +459,8 @@ async function translate(run: Run, scan: Scanned): Promise<void> {
       return;
     }
     if (!prefetch) setState(run, { phase: 'downloading', done: 0, total: scan.images.length });
-    const { files, failedHosts } = await downloadAll(run, scan.images, scan.pageUrl, prefetch);
+    // A next chapter download posts nothing to the page, so Chrome could stop the idle worker mid-way
+    const { files, failedHosts } = await keepAlive(downloadAll(run, scan.images, scan.pageUrl, prefetch));
     if (run.cancelled) return;
     if (!files.length) {
       if (!prefetch) {
