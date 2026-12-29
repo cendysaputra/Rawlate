@@ -276,6 +276,9 @@ function setState(run: Run, state: TabState): void {
 
 // ---------- translate ----------
 
+/** Longest link the server accepts (MAX_URL_LEN in backend/app/routes/jobs.py). */
+const MAX_URL_LEN = 2000;
+
 function jobForm(
   s: ExtSettings,
   files: Downloaded[],
@@ -296,9 +299,10 @@ function jobForm(
     title: series || undefined,
     name: meta.title.slice(0, 120) || undefined,
     source: 'browser',
-    source_url: meta.sourceUrl,
-    // The server keeps 2000 characters; a longer link is left out rather than refusing the upload
-    next_url: meta.nextUrl && meta.nextUrl.length <= 2000 ? meta.nextUrl : undefined,
+    // The server keeps 2000 characters and refuses a longer source_url, so a longer
+    // link is left out rather than failing every upload from that reader
+    source_url: meta.sourceUrl.length <= MAX_URL_LEN ? meta.sourceUrl : undefined,
+    next_url: meta.nextUrl && meta.nextUrl.length <= MAX_URL_LEN ? meta.nextUrl : undefined,
     stitch: meta.stitch ? 'true' : undefined,
     // The next chapter made ahead waits behind chapters being read (older servers ignore it)
     prefetch: meta.prefetch ? 'true' : undefined,
