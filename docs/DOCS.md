@@ -265,7 +265,7 @@ In Firefox, results are applied as `data:` URLs (Firefox pages cannot load `blob
 
 Usage:
 - Open a chapter, click the Rawlate icon → **Terjemahkan halaman ini**. The floating button at the bottom right shows progress, **Lihat asli**/**Tampilkan terjemahan** (Show translation), and **Chapter berikutnya** (Next chapter) if its link is found.
-- **Terjemah otomatis di situs ini** (Auto-translate on this site, in the popup) asks for permission for that site only, then every chapter page on that site is translated right away.
+- **Otomatis di situs ini** (Automatic on this site, in the popup) asks for permission for that site only. After that, a page on that site starts translating about 1.5 seconds after it opens when its address or title looks like a chapter and it has at least 3 chapter images; other pages are left alone.
 - If the images are on another host that refuses the request, the popup shows **Izinkan gambar dari …** (Allow images from …); click it, and the translation is repeated. The **Izinkan semua situs** (Allow all sites) option is in Settings (optional).
 - **Judul seri** (Series title) in the popup is saved per site and used for the glossary.
 - A sleeping Railway server: the extension waits up to 90 seconds with the status "Server sedang bangun…" (Server is waking up…).
