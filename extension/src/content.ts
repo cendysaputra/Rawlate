@@ -4,6 +4,7 @@
 import {
   extractImageUrlsFromHtml,
   insertImage,
+  normalizeSourceUrl,
   pickStaticImages,
   readImageInPage,
   restoreImages,
@@ -377,7 +378,11 @@ function main(): void {
   // SPA navigation
   setInterval(() => {
     if (location.href === pageUrl) return;
+    // Readers that write #p12 into the address while scrolling stay on the same chapter;
+    // only a different chapter address (by the same rule as job matching) is a navigation
+    const moved = normalizeSourceUrl(location.href) !== normalizeSourceUrl(pageUrl);
     pageUrl = location.href;
+    if (!moved) return;
     disconnect();
     // Undo previous chapter
     restoreImages(imgs, inserted, new Set(results.values()));
