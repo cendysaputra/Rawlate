@@ -100,7 +100,10 @@ async def create(
     source_url: Annotated[str | None, Form()] = None,
     stitch: Annotated[bool, Form(description="Restitch webtoon strips")] = False,
     next_url: Annotated[str | None, Form(description="Next chapter link")] = None,
+    prefetch: Annotated[bool, Form(description="Next chapter made ahead: lowest priority")] = False,
 ) -> dict[str, Any]:
+    if prefetch:
+        _check_prefetch(session, settings)
     try:
         options = JobOptions(
             source_lang=source_lang,  # type: ignore[arg-type]
@@ -162,6 +165,7 @@ async def create(
         title=title,
         source=source,
         source_url=source_url,
+        prefetch=prefetch,
         next_url=next_link,
     )
     worker.wake()

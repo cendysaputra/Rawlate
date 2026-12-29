@@ -139,3 +139,32 @@ def test_health_reports_chapters_made_ahead(fast_env: tuple[TestClient, OverlayP
     info = client.get("/health", headers=KEY).json()["prefetch"]
     assert info == {"enabled": True, "queued": 1, "max_queued": 2}
     assert "prefetch" not in client.get("/health").json()
+
+
+def test_upload_can_be_a_chapter_made_ahead(fast_env: tuple[TestClient, OverlayProcessor]) -> None:  # noqa: F811
+    client, _ = fast_env
+    ahead = upload(client, [("1.png", png_bytes("red", (40, 40)))], prefetch="true")
+    plain = upload(client, [("1.png", png_bytes("blue", (40, 40)))])
+    assert ahead["prefetch"] is True
+    assert plain["prefetch"] is False
+
+
+def test_upload_made_ahead_is_refused_when_turned_off(tmp_path: Path) -> None:
+    from app.config import Settings
+    from app.main import create_app
+    from tests.test_api import FakeProcessor
+
+    settings = Settings(
+        _env_file=None,
+        api_key="rahasia",
+        storage_dir=tmp_path,
+        database_url=f"sqlite:///{tmp_path}/t.db",
+        prefetch_enabled=False,
+    )
+    app = create_app(settings, processor=FakeProcessor(), db=get_engine(settings.database_url), start_worker=False)
+    with TestClient(app) as client:
+        r = client.post(
+            "/jobs", headers=KEY, files=[("files", ("1.png", png_bytes("red")))], data={"prefetch": "true"}
+        )
+        assert r.status_code == 403
+        assert client.post("/jobs", headers=KEY, files=[("files", ("1.png", png_bytes("red")))]).status_code == 201
