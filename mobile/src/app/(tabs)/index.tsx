@@ -972,7 +972,7 @@ function NativeBrowser() {
                   setAddress(nav?.url ?? address);
                 }}
                 onBlur={() => setEditing(false)}
-                onSubmitEditing={() => open(address)}
+                onSubmitEditing={() => (address.trim() ? open(address) : setAddress(nav?.url ?? url ?? ''))}
                 selectTextOnFocus
                 autoCapitalize="none"
                 autoCorrect={false}
