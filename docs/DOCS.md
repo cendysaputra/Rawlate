@@ -206,7 +206,7 @@ Ad blocking (`src/lib/adblock.ts`, on by default, **Blokir iklan** in Settings):
 6. **Paged viewers** (manga that you swipe or click to change pages): after translation starts, the script watches the images on screen. Newly shown pages are sent automatically to the same job (`POST /jobs/{id}/pages`) and replaced in place, as long as the page address stays the same (query and hash may change). Pages already opened are not sent again. Viewers that redraw on one shared canvas are not detected yet.
 7. Pages laid out in one row are ordered from the right if the viewer is `direction: rtl`.
 
-Images or CBZ files shared from other apps go to the Upload screen; links open in the Browser.
+Images or CBZ files shared from other apps go to the Upload screen; links open in the Browser. This is Android only: the iOS share extension needs an App Group, which a free Apple ID cannot sign, so it is turned off on iOS.
 
 
 Translation results do not leave the app: screenshots, screen recording, and the recent apps preview are blocked (`expo-screen-capture`; Android and iOS 13+), the app has no download or share button, and translated images in the Browser cannot be saved with a long press. Offline copies are kept in the app's private storage. This does not apply to the extension, because browsers cannot block screenshots.
@@ -225,6 +225,15 @@ npx eas-cli@latest build -p android --profile preview    # APK, download it from
 To publish a version: raise the version in `mobile/app.json` (`version`, `versionCode`) and `mobile/package.json`, run **Android APK** in GitHub Actions, then run **Release** with that run's ID and the notes. It checks the version and that the APK has the same signing key as the last release, builds the extension zips, and publishes the tag `v<version>`. Do not create the release by hand as well: a tag can only have one release.
 
 Install the APK on the phone (allow "install from unknown sources"), open Settings, fill in the server address and API key.
+
+iPhone (`.github/workflows/ios-ipa.yml`): run **iOS IPA** in GitHub Actions. It builds an unsigned `rawlate-<version>.ipa` on a macOS runner (no Mac, Apple Developer account or Expo quota needed) and also opens the app in the iOS Simulator to check that it starts. The IPA is signed when it is installed, for example with [Sideloadly](https://sideloadly.io) and a free Apple ID:
+
+1. On a Windows PC, install iTunes and iCloud from apple.com (not the Microsoft Store versions) and Sideloadly.
+2. Download the `rawlate-<version>-b<build>-ipa` artifact from the workflow run and unzip it.
+3. Connect the iPhone with a cable, trust the computer, drop the `.ipa` into Sideloadly, enter your Apple ID and press Start.
+4. On the iPhone, allow the app under Settings > General > VPN & Device Management, and turn on Developer Mode (Settings > Privacy & Security) on iOS 16 or later.
+
+With a free Apple ID the app stops opening after 7 days and has to be installed again the same way; installing over it keeps the app's data. Sharing images into the app and the new version notice are Android only.
 
 The scan logic is shared by the app and the extension: `shared/scan.ts`. After changing it, run `npm run build:scan` in `mobile/` (regenerates `src/lib/scanRuntime.generated.ts`); `npm test` fails if that file is stale. Site pattern fixtures are in `shared/fixtures/`.
 
