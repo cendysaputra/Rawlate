@@ -106,5 +106,9 @@
   {
     "in": "https://s.test/a/%2e/b",
     "out": "https://s.test/a/b"
+  },
+  {
+    "in": "https://s.test/x?😀=1&Ａ=2&b=3",
+    "out": "https://s.test/x?b=3&%F0%9F%98%80=1&%EF%BC%A1=2"
   }
 ]

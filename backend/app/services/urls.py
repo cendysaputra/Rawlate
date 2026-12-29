@@ -37,7 +37,8 @@ def normalize_source_url(raw: str) -> str:
         host = f"{userinfo}@{host}"
     query = sorted(
         ((k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if not TRACKING_PARAMS.match(k)),
-        key=lambda kv: kv[0],
+        # JS compares strings by UTF-16 code units, which differs from code points above U+FFFF
+        key=lambda kv: kv[0].encode("utf-16-be"),
     )
     path = _clean_path(parts.path or "/")
     if len(path) > 1:
