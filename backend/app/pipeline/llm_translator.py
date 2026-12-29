@@ -408,18 +408,20 @@ class OpenAICompatTranslator(LLMTranslator):
         return await self.client.chat.completions.create(**kwargs)
 
     async def _complete(self, system: str, user: str) -> str:
+        # A 400 can have other causes (a bad key, a refused page), so a lower format is kept
+        # for later pages only once it worked, as the Claude translator does
+        formats = list(self._formats)
         while True:
-            kind = self._formats[0]
+            kind = formats[0]
             try:
                 response = await self._create(system, user, kind=kind)
                 break
             except (openai.BadRequestError, openai.UnprocessableEntityError) as e:
-                if len(self._formats) == 1:
+                if len(formats) == 1:
                     raise
-                self._formats.pop(0)
-                logger.warning(
-                    "%s rejected %s output (%s); retrying with %s", self.model, kind, e.message, self._formats[0]
-                )
+                formats.pop(0)
+                logger.warning("%s rejected %s output (%s); retrying with %s", self.model, kind, e.message, formats[0])
+        self._formats = formats
         self.usage.requests += 1
         if response.usage:
             self.usage.input_tokens += response.usage.prompt_tokens or 0

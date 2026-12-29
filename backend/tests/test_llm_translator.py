@@ -581,3 +581,28 @@ def test_openai_provider_still_uses_openai_key() -> None:
     assert tr.client.api_key == "sk-openai"
     direct = OpenAICompatTranslator(Settings(_env_file=None, llm_provider="openai", openai_api_key="sk-openai"))
     assert direct.client.api_key == "sk-openai"
+
+
+async def test_openai_compat_keeps_strict_format_after_an_unrelated_400() -> None:
+    calls: list[str] = []
+    fail = True
+
+    async def create(**kwargs: object) -> SimpleNamespace:
+        calls.append(kwargs.get("response_format", {}).get("type", "text"))  # type: ignore[union-attr]
+        if fail:
+            raise _bad_request(openai.BadRequestError, "API key not valid")
+        return SimpleNamespace(
+            choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content=_resp({0: "Halo"})))],
+            usage=None,
+            model=None,
+        )
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    tr = OpenAICompatTranslator(Settings(_env_file=None, llm_provider="openai"), client=client, model="local")  # type: ignore[arg-type]
+    with pytest.raises(Exception):
+        await tr.translate_page(["你好"], TranslationOptions())
+    fail = False
+    calls.clear()
+    assert await tr.translate_page(["你好"], TranslationOptions()) == ["Halo"]
+    # The failed page did not drop structured output for the pages after it
+    assert calls == ["json_schema"]
