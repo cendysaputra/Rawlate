@@ -923,3 +923,32 @@ def test_pages_get_the_lines_before_them(
         upload(client, [("other.png", png_bytes(color="black"))])
         drain(client)
     assert processor.contexts == [*expected, []]
+
+
+def test_adding_pages_to_a_job_deleted_meanwhile_gives_404(env: tuple[TestClient, FakeProcessor]) -> None:
+    client, _ = env
+    jid = upload(client, [("1.png", png_bytes())])["id"]
+    import app.routes.jobs as routes
+
+    real = routes.run_in_threadpool
+
+    async def delete_then_collect(*args: object, **kwargs: object) -> object:
+        # The job is deleted while its new pages are being read
+        from sqlmodel import Session
+
+        from app.models import Job
+        from app.services.jobs import delete_job_data
+
+        with Session(client.app_state.db) as s:  # type: ignore[attr-defined]
+            job = s.get(Job, jid)
+            assert job is not None
+            delete_job_data(s, client.app_state.storage, job)  # type: ignore[attr-defined]
+        return await real(*args, **kwargs)  # type: ignore[arg-type]
+
+    routes.run_in_threadpool = delete_then_collect  # type: ignore[assignment]
+    try:
+        r = client.post(f"/jobs/{jid}/pages", headers=KEY, files=[("files", ("2.png", png_bytes("red")))])
+    finally:
+        routes.run_in_threadpool = real
+    assert r.status_code == 404
+    assert not (client.app_state.settings.storage_dir / "jobs" / jid).exists()  # type: ignore[attr-defined]

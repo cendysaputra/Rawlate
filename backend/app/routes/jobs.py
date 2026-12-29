@@ -385,8 +385,15 @@ class MoreImages(BaseModel):
     image_urls: list[str] = Field(min_length=1, max_length=1000)
 
 
-def _append(session: Session, storage: Storage, worker: Worker, settings: Settings, job: Job, pages: list[Any]) -> dict[str, Any]:
+def _append(
+    session: Session, storage: Storage, worker: Worker, settings: Settings, job_id: str, pages: list[Any]
+) -> dict[str, Any]:
     """Add pages to a job; `added` holds the page number of each one sent."""
+    # Read again after the upload or download: the job may have been deleted meanwhile,
+    # and pages written for it would stay on disk and end in a 500
+    job = session.get(Job, job_id, populate_existing=True)
+    if job is None:
+        raise HTTPException(404, "Job not found")
     if job.stage in ("fetching", "downloading"):
         raise HTTPException(409, "Job is still fetching its pages")
     current = list(session.exec(select(Page).where(Page.job_id == job.id)))
@@ -433,7 +440,7 @@ async def add_pages_upload(
         )
     except UploadError as e:
         raise HTTPException(422, str(e)) from e
-    return _append(session, storage, worker, settings, job, pages)
+    return _append(session, storage, worker, settings, job_id, pages)
 
 
 @router.post("/{job_id}/pages/from-images", status_code=201)
@@ -472,7 +479,7 @@ async def add_pages_from_images(
         )
     except UploadError as e:
         raise HTTPException(422, str(e)) from e
-    return _append(session, storage, worker, settings, job, pages)
+    return _append(session, storage, worker, settings, job_id, pages)
 
 
 @router.get("/{job_id}")
