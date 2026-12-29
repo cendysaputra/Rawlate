@@ -147,7 +147,7 @@ export default function BrowserScreen() {
 function NativeBrowser() {
   const c = useColors();
   const insets = useSafeAreaInsets();
-  const params = useLocalSearchParams<{ url?: string }>();
+  const params = useLocalSearchParams<{ url?: string; t?: string }>();
   const { settings } = useSettings();
   const data = useBrowserData();
   const [folders] = useFolders();
@@ -294,10 +294,11 @@ function NativeBrowser() {
     setAddress(u);
   };
 
+  // `t` changes on every request, so the same link opens again after the user moved away from it
   useEffect(() => {
     if (params.url) open(params.url);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [params.url]);
+  }, [params.url, params.t]);
 
   const goHome = () => {
     cancel();

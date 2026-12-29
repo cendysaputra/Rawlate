@@ -220,7 +220,7 @@ export default function ReaderScreen() {
               </Text>
               {job.next_url && !processing ? (
                 <Pressable
-                  onPress={() => router.navigate({ pathname: '/', params: { url: job.next_url ?? '' } })}
+                  onPress={() => router.navigate({ pathname: '/', params: { url: job.next_url ?? '', t: String(Date.now()) } })}
                   style={styles.backBtn}
                 >
                   <Text style={styles.text}>Chapter berikutnya</Text>
@@ -269,7 +269,7 @@ export default function ReaderScreen() {
             </Pressable>
             {job.next_url ? (
               <Pressable
-                onPress={() => router.navigate({ pathname: '/', params: { url: job.next_url ?? '' } })}
+                onPress={() => router.navigate({ pathname: '/', params: { url: job.next_url ?? '', t: String(Date.now()) } })}
                 accessibilityLabel="Buka chapter berikutnya di browser"
                 style={styles.iconBtn}
               >
