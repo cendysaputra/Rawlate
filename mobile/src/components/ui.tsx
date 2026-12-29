@@ -3,6 +3,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import {
   ActivityIndicator,
   Modal,
+  Platform,
   ScrollView,
   Pressable,
   StyleSheet,
@@ -123,7 +124,10 @@ export function Field(props: TextInputProps & { label?: string; secret?: boolean
   const c = useColors();
   const { label, style, secret, keyboardType, ...rest } = props;
   const [shown, setShown] = useState(false);
-  const hidden = !!secret && !shown;
+  // iOS empties a password field when typing starts again after it is focused, so a fix to
+  // one character of the saved address would erase it. There the text shows while focused.
+  const [focused, setFocused] = useState(false);
+  const hidden = !!secret && !shown && !(Platform.OS === 'ios' && focused);
   return (
     <View style={{ gap: 6 }}>
       {label ? <Label>{label}</Label> : null}
@@ -134,6 +138,17 @@ export function Field(props: TextInputProps & { label?: string; secret?: boolean
           // A password field ignores the URL keyboard on Android
           keyboardType={hidden ? 'default' : keyboardType}
           secureTextEntry={hidden}
+          // Not a password: no iOS "Save Password?" or strong password offers
+          textContentType={secret ? 'none' : rest.textContentType}
+          autoComplete={secret ? 'off' : rest.autoComplete}
+          onFocus={(e) => {
+            setFocused(true);
+            rest.onFocus?.(e);
+          }}
+          onBlur={(e) => {
+            setFocused(false);
+            rest.onBlur?.(e);
+          }}
           style={[
             styles.input,
             { color: c.text, borderColor: c.surface, backgroundColor: c.surface },
