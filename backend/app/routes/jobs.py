@@ -189,7 +189,9 @@ class FromUrl(BaseModel):
 
 
 @router.post("/from-url", status_code=202)
-async def create_from_url(body: FromUrl, session: DB, storage: ST, settings: CFG, fetcher: FT) -> dict[str, Any]:
+async def create_from_url(
+    body: FromUrl, session: DB, storage: ST, settings: CFG, fetcher: FT, worker: WK
+) -> dict[str, Any]:
     """Server fetches the chapter (fallback when no app/extension)."""
     if settings.fetch_max_jobs_per_hour <= 0:
         raise HTTPException(403, "Fetching from links is disabled on this server")
@@ -225,6 +227,8 @@ async def create_from_url(body: FromUrl, session: DB, storage: ST, settings: CFG
             promote_job(session, existing)
             session.commit()
             session.refresh(existing)
+            # Pages held back by the daily reserve can start now, as on /open
+            worker.wake()
         return job_to_dict(session, existing, with_pages=True) | {"reused": True}
     if body.prefetch:
         _check_prefetch(session, settings)
